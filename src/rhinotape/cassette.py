@@ -79,6 +79,15 @@ def _finite_sort_key(value: Any) -> tuple[int, float]:
     return (1, 0.0)
 
 
+def _is_valid_non_neg_float(value: object) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and float(value) >= 0.0
+    )
+
+
 def _meta_values_equal(a: Any, b: Any) -> bool:
     if isinstance(a, bool) != isinstance(b, bool):
         return False
@@ -167,6 +176,10 @@ def cassette_json_schema() -> dict[str, Any]:
                                     "type": ["array", "null"],
                                     "items": {"type": "string"},
                                 },
+                                "chunk_delays_ms": {
+                                    "type": ["array", "null"],
+                                    "items": {"type": "number", "minimum": 0},
+                                },
                             },
                         },
                         "latency_ms": {"type": "number", "minimum": 0},
@@ -202,6 +215,8 @@ def cassette_json_schema() -> dict[str, Any]:
                                 "text": {"type": "string"},
                                 "thinking": {"type": "string"},
                                 "is_stream": {"type": "boolean"},
+                                "ttft_ms": {"type": ["number", "null"], "minimum": 0},
+                                "tokens_per_second": {"type": ["number", "null"], "minimum": 0},
                             },
                         },
                     },
@@ -543,7 +558,17 @@ class Cassette:
         return self
 
     def stats(self) -> dict[str, Any]:
-        """Return summary statistics (calls, token breakdown, cost, latency, tools)."""
+        """Return summary statistics (calls, token breakdown, cost, latency, TTFT, TPS, tools)."""
+        ttfts = [
+            i.llm.ttft_ms
+            for i in self.interactions
+            if i.llm.ttft_ms is not None and math.isfinite(i.llm.ttft_ms)
+        ]
+        tps_vals = [
+            i.llm.tokens_per_second
+            for i in self.interactions
+            if i.llm.tokens_per_second is not None and math.isfinite(i.llm.tokens_per_second)
+        ]
         return {
             "path": str(self.path),
             "recorded_at": self.recorded_at,
@@ -557,9 +582,20 @@ class Cassette:
             "reasoning_tokens": sum(i.llm.usage.reasoning_tokens for i in self.interactions),
             "total_tokens": sum(i.llm.usage.total_tokens for i in self.interactions),
             "estimated_cost_usd": round(
-                sum(i.llm.estimated_cost_usd for i in self.interactions), 8
+                sum(
+                    i.llm.estimated_cost_usd
+                    for i in self.interactions
+                    if math.isfinite(i.llm.estimated_cost_usd)
+                ),
+                8,
             ),
-            "latency_ms": round(sum(i.latency_ms for i in self.interactions), 2),
+            "latency_ms": round(
+                sum(i.latency_ms for i in self.interactions if math.isfinite(i.latency_ms)), 2
+            ),
+            "avg_ttft_ms": round(sum(ttfts) / len(ttfts), 2) if ttfts else None,
+            "avg_tokens_per_second": (
+                round(sum(tps_vals) / len(tps_vals), 2) if tps_vals else None
+            ),
             "tools": [tc.name for i in self.interactions for tc in i.llm.tool_calls],
         }
 
@@ -610,8 +646,34 @@ class Cassette:
                     f"interactions[{idx}].response has body_encoding='stream' "
                     "but stream_chunks is None"
                 )
-            if not math.isfinite(inter.latency_ms) or inter.latency_ms < 0:
+            if inter.response.chunk_delays_ms is not None:
+                if inter.response.stream_chunks is None:
+                    issues.append(
+                        f"interactions[{idx}].response has chunk_delays_ms without stream_chunks"
+                    )
+                elif len(inter.response.chunk_delays_ms) != len(inter.response.stream_chunks):
+                    issues.append(
+                        f"interactions[{idx}].response.chunk_delays_ms length "
+                        f"({len(inter.response.chunk_delays_ms)}) != stream_chunks length "
+                        f"({len(inter.response.stream_chunks)})"
+                    )
+                for d_idx, d_val in enumerate(inter.response.chunk_delays_ms):
+                    if not _is_valid_non_neg_float(d_val):
+                        issues.append(
+                            f"interactions[{idx}].response.chunk_delays_ms[{d_idx}] is invalid: "
+                            f"{d_val!r}"
+                        )
+            if not _is_valid_non_neg_float(inter.latency_ms):
                 issues.append(f"interactions[{idx}].latency_ms is invalid: {inter.latency_ms}")
+            if inter.llm.ttft_ms is not None and not _is_valid_non_neg_float(inter.llm.ttft_ms):
+                issues.append(f"interactions[{idx}].llm.ttft_ms is invalid: {inter.llm.ttft_ms!r}")
+            if inter.llm.tokens_per_second is not None and not _is_valid_non_neg_float(
+                inter.llm.tokens_per_second
+            ):
+                issues.append(
+                    f"interactions[{idx}].llm.tokens_per_second is invalid: "
+                    f"{inter.llm.tokens_per_second!r}"
+                )
         return issues
 
     def to_json(self, *, indent: int | None = 2) -> str:
@@ -624,7 +686,12 @@ class Cassette:
                 "calls": len(self.interactions),
                 "total_tokens": sum(i.llm.usage.total_tokens for i in self.interactions),
                 "estimated_cost_usd": round(
-                    sum(i.llm.estimated_cost_usd for i in self.interactions), 8
+                    sum(
+                        i.llm.estimated_cost_usd
+                        for i in self.interactions
+                        if math.isfinite(i.llm.estimated_cost_usd)
+                    ),
+                    8,
                 ),
             },
             "interactions": [i.to_dict() for i in self.interactions],

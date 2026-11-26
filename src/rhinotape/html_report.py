@@ -131,6 +131,16 @@ def _render_interaction_card(
         f"<span class='badge'>{html.escape(cassette_name)}</span>" if show_cassette_badge else ""
     )
     stream_badge = "<span class='badge'>SSE</span>" if inter.llm.is_stream else ""
+    ttft_badge = (
+        f"<span class='badge'>TTFT {inter.llm.ttft_ms:.1f}ms</span>"
+        if inter.llm.ttft_ms is not None and math.isfinite(inter.llm.ttft_ms)
+        else ""
+    )
+    tps_badge = (
+        f"<span class='badge'>{inter.llm.tokens_per_second:.1f} tok/s</span>"
+        if inter.llm.tokens_per_second is not None and math.isfinite(inter.llm.tokens_per_second)
+        else ""
+    )
     raw_tools = ", ".join(tc.name for tc in inter.llm.tool_calls)
 
     details: list[str] = []
@@ -167,6 +177,7 @@ def _render_interaction_card(
         f"{inter.request.url} {raw_tools} {inter.llm.text[:_MAX_SEARCH_CHARS]}"
     ).lower()[:_MAX_SEARCH_CHARS]
     search_blob = html.escape(raw_search, quote=True)
+    cost_val = inter.llm.estimated_cost_usd if math.isfinite(inter.llm.estimated_cost_usd) else 0.0
     return (
         f"<div class='card' data-provider='{provider}' data-status='{status}' "
         f"data-search='{search_blob}'>"
@@ -174,10 +185,10 @@ def _render_interaction_card(
         f"{cassette_badge}"
         f"<span class='badge {status_cls}'>{status}</span>"
         f"<span class='badge'>{provider}</span>"
-        f"<span class='badge'>{model}</span>{stream_badge}"
+        f"<span class='badge'>{model}</span>{stream_badge}{ttft_badge}{tps_badge}"
         f"<strong>[{idx}] {method} {url}</strong> "
         f"<span style='color:var(--muted)'>({lat_label} | "
-        f"{inter.llm.usage.total_tokens} tok | ${inter.llm.estimated_cost_usd:.6f})</span>"
+        f"{inter.llm.usage.total_tokens} tok | ${cost_val:.6f})</span>"
         f"</summary>"
         f"<div class='bar-wrap'><div class='bar' style='width:{pct:.1f}%'></div></div>"
         + "".join(details)

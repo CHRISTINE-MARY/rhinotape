@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 import contextvars
+import dataclasses
 import fnmatch
 import functools
 import inspect
@@ -28,6 +29,7 @@ from rhinotape.aiohttp_adapter import acquire_aiohttp_patch, release_aiohttp_pat
 from rhinotape.cassette import Cassette
 from rhinotape.models import (
     Interaction,
+    LLMCallSummary,
     RecordedRequest,
     RecordedResponse,
     TapeAssertionError,
@@ -36,6 +38,8 @@ from rhinotape.models import (
     ToolCall,
     UnmatchedRequestError,
     Usage,
+    compute_ttft_from_chunks,
+    is_meaningful_stream_chunk,
 )
 from rhinotape.parsers import parse_llm_interaction, redact_stream_chunks
 from rhinotape.pricing import ModelPrice
@@ -67,6 +71,41 @@ _HANDLED_EXT_KEY = "_rhinotape_handled"
 _UNSET: Any = object()
 
 
+def _validate_non_neg_float(name: str, value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number >= 0.0")
+    fval = float(value)
+    if not math.isfinite(fval) or fval < 0.0:
+        raise ValueError(f"{name} must be a finite number >= 0.0")
+    return fval
+
+
+def _with_perf_metrics(
+    summary: LLMCallSummary,
+    *,
+    latency_ms: float,
+    ttft_ms: float | None,
+) -> LLMCallSummary:
+    clean_lat = round(latency_ms, 2) if (math.isfinite(latency_ms) and latency_ms >= 0.0) else None
+    clean_ttft: float | None = None
+    if ttft_ms is not None and math.isfinite(ttft_ms) and ttft_ms >= 0.0:
+        capped = min(ttft_ms, clean_lat) if clean_lat is not None else ttft_ms
+        clean_ttft = round(capped, 2)
+
+    tps: float | None = None
+    out_tokens = summary.usage.output_tokens
+    if out_tokens > 0 and clean_lat is not None:
+        if clean_ttft is not None and (clean_lat - clean_ttft) >= 1.0:
+            decode_s = (clean_lat - clean_ttft) / 1000.0
+            tps = round(out_tokens / decode_s, 2)
+        elif clean_lat > 0.0:
+            tps = round(out_tokens / (clean_lat / 1000.0), 2)
+
+    if clean_ttft == summary.ttft_ms and tps == summary.tokens_per_second:
+        return summary
+    return dataclasses.replace(summary, ttft_ms=clean_ttft, tokens_per_second=tps)
+
+
 def replace_response(
     interaction: Interaction,
     *,
@@ -87,11 +126,18 @@ def replace_response(
     chunks_changed = stream_chunks is not _UNSET
 
     if chunks_changed and stream_chunks is not None:
-        new_chunks: tuple[str, ...] | None = tuple(stream_chunks)
+        chunks_tuple = tuple(stream_chunks)
+        new_chunks: tuple[str, ...] | None = chunks_tuple
         new_body: Any = None
         new_encoding = "stream"
+        new_delays = (
+            orig.chunk_delays_ms[: len(chunks_tuple)]
+            if (orig.chunk_delays_ms is not None and len(chunks_tuple) <= len(orig.chunk_delays_ms))
+            else None
+        )
     elif body_changed:
         new_chunks = None
+        new_delays = None
         if isinstance(body, (bytes, bytearray, memoryview)):
             new_body, new_encoding = decode_body_with_encoding(bytes(body))
         elif body is None:
@@ -107,6 +153,7 @@ def replace_response(
         new_chunks = orig.stream_chunks if stream_chunks is _UNSET else stream_chunks
         new_body = orig.body
         new_encoding = orig.body_encoding
+        new_delays = orig.chunk_delays_ms if new_chunks is not None else None
         if new_chunks is None and new_encoding == "stream":
             new_encoding = "empty" if new_body is None else "text"
 
@@ -116,6 +163,7 @@ def replace_response(
         body=new_body,
         body_encoding=new_encoding,
         stream_chunks=new_chunks,
+        chunk_delays_ms=new_delays,
     )
     if body_changed or chunks_changed:
         ct = ""
@@ -123,13 +171,24 @@ def replace_response(
             if k.lower() == "content-type":
                 ct = v
                 break
-        new_llm = parse_llm_interaction(
+        parsed_llm = parse_llm_interaction(
             url=interaction.request.url,
             request_body=interaction.request.body,
             response_body=new_body,
             custom_pricing=custom_pricing,
             stream_chunks=new_chunks,
             content_type=ct,
+        )
+        if new_chunks is not None and new_delays is not None:
+            eff_ttft = compute_ttft_from_chunks(new_chunks, new_delays)
+        elif new_chunks is not None and any(is_meaningful_stream_chunk(c) for c in new_chunks):
+            eff_ttft = interaction.llm.ttft_ms
+        else:
+            eff_ttft = None
+        new_llm = _with_perf_metrics(parsed_llm, latency_ms=new_latency, ttft_ms=eff_ttft)
+    elif latency_ms is not None:
+        new_llm = _with_perf_metrics(
+            interaction.llm, latency_ms=new_latency, ttft_ms=interaction.llm.ttft_ms
         )
     else:
         new_llm = interaction.llm
@@ -429,17 +488,36 @@ class _StreamContentDecoder:
 class _ReplayByteStream(httpx.SyncByteStream, httpx.AsyncByteStream):
     """Yields recorded SSE/stream chunks lazily for both sync and async httpx replay."""
 
-    def __init__(self, chunks: tuple[str, ...], *, chunk_delay_s: float = 0.0) -> None:
+    def __init__(
+        self,
+        chunks: tuple[str, ...],
+        *,
+        chunk_delay_s: float = 0.0,
+        chunk_delays_s: tuple[float, ...] | None = None,
+    ) -> None:
         self._chunks = chunks
         self._chunk_delay_s = max(0.0, chunk_delay_s)
+        self._chunk_delays_s = chunk_delays_s
 
     def __iter__(self) -> Iterator[bytes]:
+        if self._chunk_delays_s is not None and len(self._chunk_delays_s) == len(self._chunks):
+            for chunk, delay_s in zip(self._chunks, self._chunk_delays_s, strict=True):
+                if delay_s > 0.0:
+                    time.sleep(delay_s)
+                yield chunk.encode("utf-8")
+            return
         for chunk in self._chunks:
             if self._chunk_delay_s > 0.0:
                 time.sleep(self._chunk_delay_s)
             yield chunk.encode("utf-8")
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
+        if self._chunk_delays_s is not None and len(self._chunk_delays_s) == len(self._chunks):
+            for chunk, delay_s in zip(self._chunks, self._chunk_delays_s, strict=True):
+                if delay_s > 0.0:
+                    await asyncio.sleep(delay_s)
+                yield chunk.encode("utf-8")
+            return
         for chunk in self._chunks:
             if self._chunk_delay_s > 0.0:
                 await asyncio.sleep(self._chunk_delay_s)
@@ -467,32 +545,46 @@ class _RecordingSyncStream(httpx.SyncByteStream):
     def __init__(
         self,
         upstream_stream: httpx.SyncByteStream,
-        on_complete: Callable[[list[str]], None],
+        on_complete: Callable[[list[str], list[float], float | None], None],
         *,
         on_abort: Callable[[], None] | None = None,
         content_encoding: str = "",
+        start_time: float | None = None,
     ) -> None:
         self._upstream = upstream_stream
         self._on_complete = on_complete
         self._on_abort = on_abort
         self._content_decoder = _StreamContentDecoder(content_encoding)
         self._utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._start_time = time.perf_counter() if start_time is None else start_time
+        self._last_ts = self._start_time
         self._chunks: list[str] = []
+        self._chunk_delays_ms: list[float] = []
+        self._ttft_ms: float | None = None
         self._reached_eof = False
         self._settled = False
+
+    def _record_text_piece(self, text: str, now: float) -> None:
+        delay_ms = max(0.0, (now - self._last_ts) * 1000.0)
+        self._last_ts = now
+        self._chunks.append(text)
+        self._chunk_delays_ms.append(round(delay_ms, 2))
+        if self._ttft_ms is None and is_meaningful_stream_chunk(text):
+            self._ttft_ms = round(max(0.0, (now - self._start_time) * 1000.0), 2)
 
     def __iter__(self) -> Iterator[bytes]:
         try:
             for chunk in self._upstream:
+                now = time.perf_counter()
                 decoded_bytes = self._content_decoder.decompress(chunk)
                 text = self._utf8_decoder.decode(decoded_bytes, final=False)
                 if text:
-                    self._chunks.append(text)
+                    self._record_text_piece(text, now)
                 yield chunk
             flushed = self._content_decoder.flush()
             tail = self._utf8_decoder.decode(flushed, final=True)
             if tail:
-                self._chunks.append(tail)
+                self._record_text_piece(tail, time.perf_counter())
             self._reached_eof = True
             self._commit()
         except BaseException:
@@ -511,7 +603,7 @@ class _RecordingSyncStream(httpx.SyncByteStream):
     def _commit(self) -> None:
         if not self._settled:
             self._settled = True
-            self._on_complete(self._chunks)
+            self._on_complete(self._chunks, self._chunk_delays_ms, self._ttft_ms)
 
     def _abort(self) -> None:
         if not self._settled:
@@ -526,32 +618,46 @@ class _RecordingAsyncStream(httpx.AsyncByteStream):
     def __init__(
         self,
         upstream_stream: httpx.AsyncByteStream,
-        on_complete: Callable[[list[str]], None],
+        on_complete: Callable[[list[str], list[float], float | None], None],
         *,
         on_abort: Callable[[], None] | None = None,
         content_encoding: str = "",
+        start_time: float | None = None,
     ) -> None:
         self._upstream = upstream_stream
         self._on_complete = on_complete
         self._on_abort = on_abort
         self._content_decoder = _StreamContentDecoder(content_encoding)
         self._utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._start_time = time.perf_counter() if start_time is None else start_time
+        self._last_ts = self._start_time
         self._chunks: list[str] = []
+        self._chunk_delays_ms: list[float] = []
+        self._ttft_ms: float | None = None
         self._reached_eof = False
         self._settled = False
+
+    def _record_text_piece(self, text: str, now: float) -> None:
+        delay_ms = max(0.0, (now - self._last_ts) * 1000.0)
+        self._last_ts = now
+        self._chunks.append(text)
+        self._chunk_delays_ms.append(round(delay_ms, 2))
+        if self._ttft_ms is None and is_meaningful_stream_chunk(text):
+            self._ttft_ms = round(max(0.0, (now - self._start_time) * 1000.0), 2)
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         try:
             async for chunk in self._upstream:
+                now = time.perf_counter()
                 decoded_bytes = self._content_decoder.decompress(chunk)
                 text = self._utf8_decoder.decode(decoded_bytes, final=False)
                 if text:
-                    self._chunks.append(text)
+                    self._record_text_piece(text, now)
                 yield chunk
             flushed = self._content_decoder.flush()
             tail = self._utf8_decoder.decode(flushed, final=True)
             if tail:
-                self._chunks.append(tail)
+                self._record_text_piece(tail, time.perf_counter())
             self._reached_eof = True
             self._commit()
         except BaseException:
@@ -570,7 +676,7 @@ class _RecordingAsyncStream(httpx.AsyncByteStream):
     def _commit(self) -> None:
         if not self._settled:
             self._settled = True
-            self._on_complete(self._chunks)
+            self._on_complete(self._chunks, self._chunk_delays_ms, self._ttft_ms)
 
     def _abort(self) -> None:
         if not self._settled:
@@ -1182,6 +1288,7 @@ class TapeSession:
         *,
         stream: bool = False,
         chunk_delay_s: float = 0.0,
+        chunk_delays_s: tuple[float, ...] | None = None,
     ) -> httpx.Response:
         replay_headers = {
             k: v
@@ -1194,7 +1301,9 @@ class TapeSession:
                     status_code=interaction.response.status_code,
                     headers=replay_headers,
                     stream=_ReplayByteStream(
-                        interaction.response.stream_chunks, chunk_delay_s=chunk_delay_s
+                        interaction.response.stream_chunks,
+                        chunk_delay_s=chunk_delay_s,
+                        chunk_delays_s=chunk_delays_s,
                     ),
                     request=request,
                 )
@@ -1221,15 +1330,29 @@ class TapeSession:
         *,
         stream: bool = False,
     ) -> httpx.Response:
+        scale = self.replay_latency_scale
+        chunks = interaction.response.stream_chunks
+        delays_ms = interaction.response.chunk_delays_ms
+        if (
+            scale > 0.0
+            and stream
+            and chunks
+            and delays_ms is not None
+            and len(delays_ms) == len(chunks)
+        ):
+            chunk_delays_s = tuple(max(0.0, (d * scale) / 1000.0) for d in delays_ms)
+            return self._build_replay_httpx_response(
+                request, interaction, stream=stream, chunk_delays_s=chunk_delays_s
+            )
         delay_s = (
-            (interaction.latency_ms * self.replay_latency_scale) / 1000.0
-            if self.replay_latency_scale > 0.0 and interaction.latency_ms > 0.0
+            (interaction.latency_ms * scale) / 1000.0
+            if scale > 0.0 and interaction.latency_ms > 0.0
             else 0.0
         )
         chunk_delay_s = 0.0
         if delay_s > 0.0:
-            if stream and interaction.response.stream_chunks:
-                chunk_delay_s = delay_s / len(interaction.response.stream_chunks)
+            if stream and chunks:
+                chunk_delay_s = delay_s / len(chunks)
             else:
                 time.sleep(delay_s)
         return self._build_replay_httpx_response(
@@ -1243,15 +1366,29 @@ class TapeSession:
         *,
         stream: bool = False,
     ) -> httpx.Response:
+        scale = self.replay_latency_scale
+        chunks = interaction.response.stream_chunks
+        delays_ms = interaction.response.chunk_delays_ms
+        if (
+            scale > 0.0
+            and stream
+            and chunks
+            and delays_ms is not None
+            and len(delays_ms) == len(chunks)
+        ):
+            chunk_delays_s = tuple(max(0.0, (d * scale) / 1000.0) for d in delays_ms)
+            return self._build_replay_httpx_response(
+                request, interaction, stream=stream, chunk_delays_s=chunk_delays_s
+            )
         delay_s = (
-            (interaction.latency_ms * self.replay_latency_scale) / 1000.0
-            if self.replay_latency_scale > 0.0 and interaction.latency_ms > 0.0
+            (interaction.latency_ms * scale) / 1000.0
+            if scale > 0.0 and interaction.latency_ms > 0.0
             else 0.0
         )
         chunk_delay_s = 0.0
         if delay_s > 0.0:
-            if stream and interaction.response.stream_chunks:
-                chunk_delay_s = delay_s / len(interaction.response.stream_chunks)
+            if stream and chunks:
+                chunk_delay_s = delay_s / len(chunks)
             else:
                 await asyncio.sleep(delay_s)
         return self._build_replay_httpx_response(
@@ -1267,6 +1404,8 @@ class TapeSession:
         response_bytes: bytes | None,
         latency_ms: float,
         stream_chunks: list[str] | None = None,
+        chunk_delays_ms: Sequence[float] | None = None,
+        ttft_ms: float | None = None,
         release_slot: bool = False,
     ) -> Interaction:
         slot_settled = False
@@ -1285,20 +1424,38 @@ class TapeSession:
                 chunks_tuple = tuple(
                     redact_stream_chunks(stream_chunks, self._compiled_redact_patterns)
                 )
+                delays_tuple: tuple[float, ...] | None = (
+                    tuple(round(float(d), 2) for d in chunk_delays_ms)
+                    if (chunk_delays_ms is not None and len(chunk_delays_ms) == len(chunks_tuple))
+                    else None
+                )
                 recorded_resp = RecordedResponse(
                     status_code=status_code,
                     headers=clean_resp_headers,
                     body=None,
                     body_encoding="stream",
                     stream_chunks=chunks_tuple,
+                    chunk_delays_ms=delays_tuple,
                 )
-                llm_summary = parse_llm_interaction(
+                parsed_summary = parse_llm_interaction(
                     url=recorded_req.url,
                     request_body=recorded_req.body,
                     response_body=None,
                     custom_pricing=self.custom_pricing,
                     stream_chunks=chunks_tuple,
                     content_type=content_type,
+                )
+                eff_ttft = (
+                    ttft_ms
+                    if ttft_ms is not None
+                    else (
+                        compute_ttft_from_chunks(chunks_tuple, delays_tuple)
+                        if delays_tuple is not None
+                        else None
+                    )
+                )
+                llm_summary = _with_perf_metrics(
+                    parsed_summary, latency_ms=latency_ms, ttft_ms=eff_ttft
                 )
             else:
                 decoded_resp_body, resp_encoding = decode_body_with_encoding(response_bytes or b"")
@@ -1315,12 +1472,15 @@ class TapeSession:
                     body=decoded_resp_body,
                     body_encoding=resp_encoding,
                 )
-                llm_summary = parse_llm_interaction(
+                parsed_summary = parse_llm_interaction(
                     url=recorded_req.url,
                     request_body=recorded_req.body,
                     response_body=decoded_resp_body,
                     custom_pricing=self.custom_pricing,
                     content_type=content_type,
+                )
+                llm_summary = _with_perf_metrics(
+                    parsed_summary, latency_ms=latency_ms, ttft_ms=None
                 )
 
             interaction = Interaction(
@@ -1388,6 +1548,8 @@ class TapeSession:
         latency_ms: float,
         *,
         stream_chunks: list[str] | None = None,
+        chunk_delays_ms: Sequence[float] | None = None,
+        ttft_ms: float | None = None,
         release_slot: bool = False,
     ) -> Interaction:
         return self._record_interaction_parts(
@@ -1397,6 +1559,8 @@ class TapeSession:
             response_bytes=response_bytes,
             latency_ms=latency_ms,
             stream_chunks=stream_chunks,
+            chunk_delays_ms=chunk_delays_ms,
+            ttft_ms=ttft_ms,
             release_slot=release_slot,
         )
 
@@ -1440,14 +1604,20 @@ class TapeSession:
             if should_wrap_stream:
                 content_encoding = response.headers.get("content-encoding", "")
 
-                def _on_complete(chunks: list[str]) -> None:
-                    latency_ms = (time.perf_counter() - start) * 1000.0
+                def _on_complete(
+                    chunks: list[str],
+                    delays_ms: list[float],
+                    ttft_val: float | None,
+                ) -> None:
+                    latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
                     self._record_interaction(
                         recorded_req,
                         response,
                         None,
                         latency_ms,
                         stream_chunks=chunks,
+                        chunk_delays_ms=delays_ms,
+                        ttft_ms=ttft_val,
                         release_slot=slot_for_call,
                     )
 
@@ -1457,12 +1627,13 @@ class TapeSession:
                     _on_complete,
                     on_abort=self._release_recording_slot if slot_for_call else None,
                     content_encoding=content_encoding,
+                    start_time=start,
                 )
                 slot_owned = False
                 return response
 
             response_bytes = response.content if response.is_stream_consumed else response.read()
-            latency_ms = (time.perf_counter() - start) * 1000.0
+            latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
             slot_owned = False
             if is_sse:
                 text_chunk = response_bytes.decode("utf-8", errors="replace")
@@ -1542,14 +1713,20 @@ class TapeSession:
             if should_wrap_stream:
                 content_encoding = response.headers.get("content-encoding", "")
 
-                def _on_complete(chunks: list[str]) -> None:
-                    latency_ms = (time.perf_counter() - start) * 1000.0
+                def _on_complete(
+                    chunks: list[str],
+                    delays_ms: list[float],
+                    ttft_val: float | None,
+                ) -> None:
+                    latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
                     self._record_interaction(
                         recorded_req,
                         response,
                         None,
                         latency_ms,
                         stream_chunks=chunks,
+                        chunk_delays_ms=delays_ms,
+                        ttft_ms=ttft_val,
                         release_slot=slot_for_call,
                     )
 
@@ -1559,6 +1736,7 @@ class TapeSession:
                     _on_complete,
                     on_abort=self._release_recording_slot if slot_for_call else None,
                     content_encoding=content_encoding,
+                    start_time=start,
                 )
                 slot_owned = False
                 return response
@@ -1566,7 +1744,7 @@ class TapeSession:
             response_bytes = (
                 response.content if response.is_stream_consumed else await response.aread()
             )
-            latency_ms = (time.perf_counter() - start) * 1000.0
+            latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
             slot_owned = False
             if is_sse:
                 text_chunk = response_bytes.decode("utf-8", errors="replace")
@@ -1671,6 +1849,35 @@ class TapeSession:
     def is_replaying(self) -> bool:
         return self._is_replaying
 
+    @property
+    def avg_ttft_ms(self) -> float | None:
+        with self._lock:
+            vals = [
+                i.llm.ttft_ms
+                for i in self._interactions
+                if i.llm.ttft_ms is not None and math.isfinite(i.llm.ttft_ms)
+            ]
+        return round(sum(vals) / len(vals), 2) if vals else None
+
+    @property
+    def avg_tokens_per_second(self) -> float | None:
+        with self._lock:
+            vals = [
+                i.llm.tokens_per_second
+                for i in self._interactions
+                if i.llm.tokens_per_second is not None and math.isfinite(i.llm.tokens_per_second)
+            ]
+        return round(sum(vals) / len(vals), 2) if vals else None
+
+    @property
+    def p95_latency_ms(self) -> float | None:
+        with self._lock:
+            vals = sorted(i.latency_ms for i in self._interactions if math.isfinite(i.latency_ms))
+        if not vals:
+            return None
+        idx = max(0, min(len(vals) - 1, math.ceil(0.95 * len(vals)) - 1))
+        return round(vals[idx], 2)
+
     def export_summary(self) -> dict[str, Any]:
         """Return a JSON-serializable summary of interactions observed in this session."""
         interactions = self.interactions
@@ -1684,8 +1891,20 @@ class TapeSession:
             "output_tokens": usage.output_tokens,
             "reasoning_tokens": usage.reasoning_tokens,
             "total_tokens": usage.total_tokens,
-            "estimated_cost_usd": round(sum(i.llm.estimated_cost_usd for i in interactions), 8),
-            "latency_ms": round(sum(i.latency_ms for i in interactions), 2),
+            "estimated_cost_usd": round(
+                sum(
+                    i.llm.estimated_cost_usd
+                    for i in interactions
+                    if math.isfinite(i.llm.estimated_cost_usd)
+                ),
+                8,
+            ),
+            "latency_ms": round(
+                sum(i.latency_ms for i in interactions if math.isfinite(i.latency_ms)), 2
+            ),
+            "p95_latency_ms": self.p95_latency_ms,
+            "avg_ttft_ms": self.avg_ttft_ms,
+            "avg_tokens_per_second": self.avg_tokens_per_second,
             "providers": sorted({i.llm.provider for i in interactions}),
             "models": sorted({i.llm.model for i in interactions if i.llm.model}),
             "tools": [tc.name for i in interactions for tc in i.llm.tool_calls],
@@ -1883,6 +2102,82 @@ class TapeSession:
             raise TapeAssertionError(
                 f"Latency budget exceeded: slowest call took {max(slow):.2f}ms "
                 f"(limit: {max_ms:.2f}ms)."
+            )
+
+    def assert_ttft_under(self, max_ttft_ms: float) -> None:
+        """Assert that at least one call recorded TTFT and no call exceeded `max_ttft_ms`."""
+        limit = _validate_non_neg_float("max_ttft_ms", max_ttft_ms)
+        interactions = self.interactions
+        measured: list[tuple[int, float]] = []
+        for idx, inter in enumerate(interactions):
+            ttft = inter.llm.ttft_ms
+            if ttft is None:
+                continue
+            if not math.isfinite(ttft):
+                raise TapeAssertionError(
+                    f"TTFT SLA check failed: call[{idx}] has non-finite ttft_ms={ttft!r}."
+                )
+            measured.append((idx, ttft))
+        if not measured:
+            raise TapeAssertionError(
+                "Expected TTFT metric (ttft_ms) on at least one interaction, but none was recorded."
+            )
+        over = [(idx, val) for idx, val in measured if val > limit]
+        if over:
+            worst_idx, worst_val = max(over, key=lambda pair: pair[1])
+            raise TapeAssertionError(
+                f"TTFT SLA exceeded: call[{worst_idx}] had ttft_ms={worst_val:.2f}ms "
+                f"(limit: {limit:.2f}ms)."
+            )
+
+    def assert_tps_at_least(self, min_tps: float) -> None:
+        """Assert that at least one call recorded tok/s and none fell below `min_tps`."""
+        floor = _validate_non_neg_float("min_tps", min_tps)
+        interactions = self.interactions
+        measured: list[tuple[int, float]] = []
+        for idx, inter in enumerate(interactions):
+            tps = inter.llm.tokens_per_second
+            if tps is None:
+                continue
+            if not math.isfinite(tps):
+                raise TapeAssertionError(
+                    f"Throughput SLA check failed: call[{idx}] has non-finite "
+                    f"tokens_per_second={tps!r}."
+                )
+            measured.append((idx, tps))
+        if not measured:
+            raise TapeAssertionError(
+                "Expected throughput metric (tokens_per_second) on at least one interaction, "
+                "but none was recorded."
+            )
+        under = [(idx, val) for idx, val in measured if val < floor]
+        if under:
+            worst_idx, worst_val = min(under, key=lambda pair: pair[1])
+            raise TapeAssertionError(
+                f"Throughput SLA missed: call[{worst_idx}] achieved {worst_val:.2f} tok/s "
+                f"(minimum: {floor:.2f} tok/s)."
+            )
+
+    def assert_p95_latency_under(self, max_p95_ms: float) -> None:
+        """Assert that p95 latency across observed interactions is <= `max_p95_ms`."""
+        limit = _validate_non_neg_float("max_p95_ms", max_p95_ms)
+        interactions = self.interactions
+        if not interactions:
+            raise TapeAssertionError(
+                "Expected interactions to evaluate p95 latency, but none occurred."
+            )
+        for idx, inter in enumerate(interactions):
+            if not math.isfinite(inter.latency_ms):
+                raise TapeAssertionError(
+                    f"p95 latency check failed: call[{idx}] has non-finite latency "
+                    f"{inter.latency_ms!r}ms."
+                )
+        ordered = sorted(i.latency_ms for i in interactions)
+        p95_idx = max(0, min(len(ordered) - 1, math.ceil(0.95 * len(ordered)) - 1))
+        p95_val = ordered[p95_idx]
+        if p95_val > limit:
+            raise TapeAssertionError(
+                f"p95 latency SLA exceeded: p95={p95_val:.2f}ms (limit: {limit:.2f}ms)."
             )
 
     def assert_json_output(

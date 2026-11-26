@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -171,16 +172,28 @@ def _cmd_inspect(
                 "method": inter.request.method,
                 "url": inter.request.url,
                 "status_code": inter.response.status_code,
-                "latency_ms": inter.latency_ms,
+                "latency_ms": (
+                    round(inter.latency_ms, 2) if math.isfinite(inter.latency_ms) else None
+                ),
                 "provider": inter.llm.provider,
                 "model": inter.llm.model,
                 "is_stream": inter.llm.is_stream,
                 "tokens": inter.llm.usage.total_tokens,
                 "cached_input_tokens": inter.llm.usage.cached_input_tokens,
                 "reasoning_tokens": inter.llm.usage.reasoning_tokens,
-                "estimated_cost_usd": inter.llm.estimated_cost_usd,
+                "estimated_cost_usd": (
+                    round(inter.llm.estimated_cost_usd, 8)
+                    if math.isfinite(inter.llm.estimated_cost_usd)
+                    else None
+                ),
                 "tools": [tc.name for tc in inter.llm.tool_calls],
             }
+            if inter.llm.ttft_ms is not None and math.isfinite(inter.llm.ttft_ms):
+                row["ttft_ms"] = round(inter.llm.ttft_ms, 2)
+            if inter.llm.tokens_per_second is not None and math.isfinite(
+                inter.llm.tokens_per_second
+            ):
+                row["tokens_per_second"] = round(inter.llm.tokens_per_second, 2)
             if show_thinking:
                 row["text"] = inter.llm.text
                 row["thinking"] = inter.llm.thinking
@@ -194,7 +207,7 @@ def _cmd_inspect(
             "content_hash": content_hash,
             "interactions": items,
         }
-        print(json.dumps(payload, indent=2))
+        print(json.dumps(payload, indent=2, allow_nan=False))
         return 0
 
     print(f"Cassette : {cassette.path}")
@@ -203,6 +216,10 @@ def _cmd_inspect(
     print(f"Calls    : {stats['calls']}")
     print(f"Tokens   : {stats['total_tokens']}")
     print(f"Est. Cost: ${stats['estimated_cost_usd']:.6f}")
+    if stats.get("avg_ttft_ms") is not None:
+        print(f"Avg TTFT : {stats['avg_ttft_ms']:.1f}ms")
+    if stats.get("avg_tokens_per_second") is not None:
+        print(f"Avg Speed: {stats['avg_tokens_per_second']:.1f} tok/s")
 
     if indexed:
         print("\nInteractions:")
@@ -210,11 +227,19 @@ def _cmd_inspect(
             tools = ", ".join(tc.name for tc in inter.llm.tool_calls) or "-"
             model = inter.llm.model or "-"
             stream_tag = " [SSE]" if inter.llm.is_stream else ""
+            perf_parts: list[str] = []
+            if inter.llm.ttft_ms is not None and math.isfinite(inter.llm.ttft_ms):
+                perf_parts.append(f"ttft={inter.llm.ttft_ms:.1f}ms")
+            if inter.llm.tokens_per_second is not None and math.isfinite(
+                inter.llm.tokens_per_second
+            ):
+                perf_parts.append(f"tps={inter.llm.tokens_per_second:.1f}tok/s")
+            perf_suffix = (" " + " ".join(perf_parts)) if perf_parts else ""
             print(
                 f"  [{idx}] {inter.request.method} {inter.request.url} -> "
                 f"{inter.response.status_code}{stream_tag} ({inter.latency_ms:.1f}ms) | "
                 f"provider={inter.llm.provider} model={model} "
-                f"tokens={inter.llm.usage.total_tokens} "
+                f"tokens={inter.llm.usage.total_tokens}{perf_suffix} "
                 f"cost=${inter.llm.estimated_cost_usd:.6f} tools=[{tools}]"
             )
             if show_thinking:
@@ -1396,6 +1421,7 @@ def _cmd_redact(
                 body=new_resp_body,
                 body_encoding=inter.response.body_encoding,
                 stream_chunks=new_chunks,
+                chunk_delays_ms=inter.response.chunk_delays_ms,
             )
             if new_resp != inter.response:
                 reparsed = parse_llm_interaction(
@@ -1444,6 +1470,8 @@ def _cmd_redact(
                 text=new_llm_text,
                 thinking=new_llm_thinking,
                 is_stream=inter.llm.is_stream,
+                ttft_ms=inter.llm.ttft_ms,
+                tokens_per_second=inter.llm.tokens_per_second,
             )
             new_inter = Interaction(
                 request=new_req,
@@ -1961,6 +1989,8 @@ def _cmd_stats(target: Path, *, as_json: bool = False) -> int:
     buckets: dict[tuple[str, str], dict[str, Any]] = {}
     errors: list[dict[str, str]] = []
     all_latencies: list[float] = []
+    all_ttfts: list[float] = []
+    all_tps: list[float] = []
 
     for file_path in files:
         try:
@@ -1986,6 +2016,8 @@ def _cmd_stats(target: Path, *, as_json: bool = False) -> int:
                     "estimated_cost_usd": 0.0,
                     "cache_savings_usd": 0.0,
                     "latencies": [],
+                    "ttfts": [],
+                    "tps_vals": [],
                 },
             )
             b["calls"] += 1
@@ -1994,7 +2026,8 @@ def _cmd_stats(target: Path, *, as_json: bool = False) -> int:
             b["output_tokens"] += inter.llm.usage.output_tokens
             b["reasoning_tokens"] += inter.llm.usage.reasoning_tokens
             b["total_tokens"] += inter.llm.usage.total_tokens
-            b["estimated_cost_usd"] += inter.llm.estimated_cost_usd
+            if math.isfinite(inter.llm.estimated_cost_usd):
+                b["estimated_cost_usd"] += inter.llm.estimated_cost_usd
             b["cache_savings_usd"] += estimate_cache_savings_usd(
                 inter.llm.model,
                 inter.llm.usage.input_tokens,
@@ -2002,12 +2035,23 @@ def _cmd_stats(target: Path, *, as_json: bool = False) -> int:
                 cached_input_tokens=inter.llm.usage.cached_input_tokens,
                 cache_creation_tokens=inter.llm.usage.cache_creation_tokens,
             )
-            b["latencies"].append(inter.latency_ms)
-            all_latencies.append(inter.latency_ms)
+            if math.isfinite(inter.latency_ms):
+                b["latencies"].append(inter.latency_ms)
+                all_latencies.append(inter.latency_ms)
+            if inter.llm.ttft_ms is not None and math.isfinite(inter.llm.ttft_ms):
+                b["ttfts"].append(inter.llm.ttft_ms)
+                all_ttfts.append(inter.llm.ttft_ms)
+            if inter.llm.tokens_per_second is not None and math.isfinite(
+                inter.llm.tokens_per_second
+            ):
+                b["tps_vals"].append(inter.llm.tokens_per_second)
+                all_tps.append(inter.llm.tokens_per_second)
 
     rows: list[dict[str, Any]] = []
     for b in buckets.values():
         lats: list[float] = b["latencies"]
+        ttfts: list[float] = b["ttfts"]
+        tps_vals: list[float] = b["tps_vals"]
         inp = int(b["input_tokens"])
         cached = int(b["cached_input_tokens"])
         cache_pct = round((cached / inp) * 100.0, 1) if inp > 0 else 0.0
@@ -2026,6 +2070,10 @@ def _cmd_stats(target: Path, *, as_json: bool = False) -> int:
                 "cache_savings_usd": round(float(b["cache_savings_usd"]), 8),
                 "avg_latency_ms": round(sum(lats) / len(lats), 2) if lats else 0.0,
                 "p95_latency_ms": round(_percentile(lats, 95.0), 2),
+                "avg_ttft_ms": round(sum(ttfts) / len(ttfts), 2) if ttfts else None,
+                "avg_tokens_per_second": (
+                    round(sum(tps_vals) / len(tps_vals), 2) if tps_vals else None
+                ),
             }
         )
     rows.sort(key=lambda r: (-float(r["estimated_cost_usd"]), -int(r["calls"]), str(r["model"])))
@@ -2051,31 +2099,62 @@ def _cmd_stats(target: Path, *, as_json: bool = False) -> int:
             round(sum(all_latencies) / len(all_latencies), 2) if all_latencies else 0.0
         ),
         "p95_latency_ms": round(_percentile(all_latencies, 95.0), 2),
+        "avg_ttft_ms": round(sum(all_ttfts) / len(all_ttfts), 2) if all_ttfts else None,
+        "avg_tokens_per_second": round(sum(all_tps) / len(all_tps), 2) if all_tps else None,
     }
 
     if as_json:
-        print(json.dumps({"models": rows, "errors": errors, "totals": totals}, indent=2))
+        print(
+            json.dumps(
+                {"models": rows, "errors": errors, "totals": totals},
+                indent=2,
+                allow_nan=False,
+            )
+        )
         return 1 if errors else 0
 
+    show_perf = bool(all_ttfts or all_tps)
+    perf_hdr = f" {'TTFT ms':>8} {'Tok/s':>7}" if show_perf else ""
+    sep_len = 108 if show_perf else 91
     print(
         f"{'Provider':<11} {'Model':<26} {'Calls':>5} {'Tokens':>9} "
-        f"{'Cache%':>6} {'Cost':>11} {'Avg ms':>8} {'p95 ms':>8}"
+        f"{'Cache%':>6} {'Cost':>11} {'Avg ms':>8} {'p95 ms':>8}{perf_hdr}"
     )
-    print("-" * 91)
+    print("-" * sep_len)
     for r in rows:
         model_label = str(r["model"])
         if len(model_label) > 26:
             model_label = model_label[:23] + "..."
+        perf_cols = ""
+        if show_perf:
+            ttft_s = f"{r['avg_ttft_ms']:>8.1f}" if r["avg_ttft_ms"] is not None else f"{'-':>8}"
+            tps_s = (
+                f"{r['avg_tokens_per_second']:>7.1f}"
+                if r["avg_tokens_per_second"] is not None
+                else f"{'-':>7}"
+            )
+            perf_cols = f" {ttft_s} {tps_s}"
         print(
             f"{r['provider']:<11} {model_label:<26} {r['calls']:>5} {r['total_tokens']:>9} "
             f"{r['cache_hit_pct']:>5.1f}% ${r['estimated_cost_usd']:>10.6f} "
-            f"{r['avg_latency_ms']:>8.1f} {r['p95_latency_ms']:>8.1f}"
+            f"{r['avg_latency_ms']:>8.1f} {r['p95_latency_ms']:>8.1f}{perf_cols}"
         )
-    print("-" * 91)
+    print("-" * sep_len)
+    tot_perf_cols = ""
+    if show_perf:
+        tot_ttft_s = (
+            f"{totals['avg_ttft_ms']:>8.1f}" if totals["avg_ttft_ms"] is not None else f"{'-':>8}"
+        )
+        tot_tps_s = (
+            f"{totals['avg_tokens_per_second']:>7.1f}"
+            if totals["avg_tokens_per_second"] is not None
+            else f"{'-':>7}"
+        )
+        tot_perf_cols = f" {tot_ttft_s} {tot_tps_s}"
     print(
         f"{'TOTAL':<38} {total_calls:>5} {total_tokens:>9} "
         f"{totals['cache_hit_pct']:>5.1f}% ${total_cost:>10.6f} "
-        f"{totals['avg_latency_ms']:>8.1f} {totals['p95_latency_ms']:>8.1f}"
+        f"{totals['avg_latency_ms']:>8.1f} {totals['p95_latency_ms']:>8.1f}{tot_perf_cols}"
     )
     if total_cache_savings:
         print(f"Estimated cache savings: ${total_cache_savings:.6f}")
@@ -2329,6 +2408,35 @@ def _cmd_reparse(target: Path, *, dry_run: bool = False) -> int:
                 stream_chunks=inter.response.stream_chunks,
                 content_type=ct,
             )
+            from rhinotape.models import compute_ttft_from_chunks
+            from rhinotape.session import _with_perf_metrics
+
+            eff_ttft = (
+                inter.llm.ttft_ms
+                if inter.llm.ttft_ms is not None
+                else (
+                    compute_ttft_from_chunks(
+                        inter.response.stream_chunks, inter.response.chunk_delays_ms
+                    )
+                    if (
+                        inter.response.stream_chunks is not None
+                        and inter.response.chunk_delays_ms is not None
+                    )
+                    else None
+                )
+            )
+            if reparsed.usage != inter.llm.usage or (
+                inter.llm.tokens_per_second is None and reparsed.usage.output_tokens > 0
+            ):
+                reparsed = _with_perf_metrics(
+                    reparsed, latency_ms=inter.latency_ms, ttft_ms=eff_ttft
+                )
+            elif eff_ttft is not None or inter.llm.tokens_per_second is not None:
+                reparsed = replace(
+                    reparsed,
+                    ttft_ms=eff_ttft,
+                    tokens_per_second=inter.llm.tokens_per_second,
+                )
             if reparsed != inter.llm:
                 changed = True
                 new_interactions.append(

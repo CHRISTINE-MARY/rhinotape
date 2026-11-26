@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -64,6 +67,110 @@ def _require_int(value: Any, field_name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"{field_name} must be an int, got {type(value).__name__}")
     return value
+
+
+def _require_non_neg_finite_float(value: object, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{field_name} must be a number, got {type(value).__name__}")
+    fval = float(value)
+    if not math.isfinite(fval) or fval < 0.0:
+        raise ValueError(f"{field_name} must be a finite number >= 0.0, got {value!r}")
+    return fval
+
+
+def is_meaningful_stream_chunk(text: str) -> bool:
+    """Return True if a streamed chunk carries actual token/content data rather than keepalives."""
+    if not text or not text.strip():
+        return False
+    payloads: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith(":"):
+            continue
+        low = line.lower()
+        if low.startswith(("id:", "retry:", "event:")):
+            continue
+        if low.startswith("data:"):
+            val = line[5:].strip()
+            if not val or val == "[DONE]":
+                continue
+            payloads.append(val)
+        else:
+            payloads.append(line)
+
+    if not payloads:
+        return False
+
+    for payload in payloads:
+        if not payload.startswith("{"):
+            return True
+        try:
+            obj = json.loads(payload)
+        except json.JSONDecodeError:
+            return True
+        if not isinstance(obj, dict):
+            return True
+        ev_type = obj.get("type")
+        if ev_type in {
+            "ping",
+            "keepalive",
+            "heartbeat",
+            "message_start",
+            "message_stop",
+            "content_block_stop",
+        }:
+            continue
+        choices = obj.get("choices")
+        if isinstance(choices, list):
+            if not choices:
+                continue
+            has_choice_token = False
+            for choice in choices:
+                if not isinstance(choice, dict):
+                    continue
+                if choice.get("text"):
+                    has_choice_token = True
+                    break
+                delta = choice.get("delta")
+                if isinstance(delta, dict):
+                    if any(
+                        bool(delta.get(k))
+                        for k in (
+                            "content",
+                            "reasoning_content",
+                            "reasoning",
+                            "tool_calls",
+                            "function_call",
+                            "refusal",
+                            "audio",
+                        )
+                    ):
+                        has_choice_token = True
+                        break
+                elif "message" in choice:
+                    has_choice_token = True
+                    break
+            if has_choice_token:
+                return True
+            continue
+        return True
+    return False
+
+
+def compute_ttft_from_chunks(
+    chunks: Sequence[str],
+    delays_ms: Sequence[float],
+) -> float | None:
+    """Compute cumulative TTFT (ms) up to and including the first meaningful content chunk."""
+    if not chunks or len(chunks) != len(delays_ms):
+        return None
+    elapsed = 0.0
+    for chunk, delay in zip(chunks, delays_ms, strict=True):
+        if math.isfinite(delay) and delay >= 0.0:
+            elapsed += float(delay)
+        if is_meaningful_stream_chunk(chunk):
+            return round(elapsed, 2)
+    return None
 
 
 def _validate_headers(raw_headers: Any) -> dict[str, str]:
@@ -158,6 +265,8 @@ class LLMCallSummary:
     text: str = ""
     thinking: str = ""
     is_stream: bool = False
+    ttft_ms: float | None = None
+    tokens_per_second: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -171,6 +280,10 @@ class LLMCallSummary:
         }
         if self.thinking:
             payload["thinking"] = self.thinking
+        if self.ttft_ms is not None:
+            payload["ttft_ms"] = round(self.ttft_ms, 2)
+        if self.tokens_per_second is not None:
+            payload["tokens_per_second"] = round(self.tokens_per_second, 2)
         return payload
 
     @classmethod
@@ -185,6 +298,16 @@ class LLMCallSummary:
         if not isinstance(raw_tool_calls, list):
             raise TypeError("tool_calls must be a list")
         raw_model = data.get("model")
+        raw_ttft = data.get("ttft_ms")
+        ttft_ms = (
+            _require_non_neg_finite_float(raw_ttft, "ttft_ms") if raw_ttft is not None else None
+        )
+        raw_tps = data.get("tokens_per_second")
+        tokens_per_second = (
+            _require_non_neg_finite_float(raw_tps, "tokens_per_second")
+            if raw_tps is not None
+            else None
+        )
         return cls(
             provider=str(data.get("provider", "unknown")),
             model=None if raw_model is None else str(raw_model),
@@ -194,6 +317,8 @@ class LLMCallSummary:
             text=str(data.get("text", "")),
             thinking=str(data.get("thinking", "")),
             is_stream=bool(data.get("is_stream", False)),
+            ttft_ms=ttft_ms,
+            tokens_per_second=tokens_per_second,
         )
 
 
@@ -245,6 +370,7 @@ class RecordedResponse:
     body: Any
     body_encoding: str = "json"  # "json" | "text" | "base64" | "empty" | "stream"
     stream_chunks: tuple[str, ...] | None = None
+    chunk_delays_ms: tuple[float, ...] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -255,6 +381,8 @@ class RecordedResponse:
         }
         if self.stream_chunks is not None:
             payload["stream_chunks"] = list(self.stream_chunks)
+        if self.chunk_delays_ms is not None:
+            payload["chunk_delays_ms"] = [round(d, 2) for d in self.chunk_delays_ms]
         return payload
 
     @classmethod
@@ -266,6 +394,23 @@ class RecordedResponse:
         if raw_chunks is not None and not isinstance(raw_chunks, (list, tuple)):
             raise TypeError("stream_chunks must be a list or None")
         chunks = tuple(str(c) for c in raw_chunks) if raw_chunks is not None else None
+        raw_delays = data.get("chunk_delays_ms")
+        if raw_delays is not None:
+            if not isinstance(raw_delays, (list, tuple)):
+                raise TypeError("chunk_delays_ms must be a list or None")
+            if chunks is None:
+                raise ValueError("chunk_delays_ms cannot be set when stream_chunks is None")
+            parsed_delays = tuple(
+                _require_non_neg_finite_float(d, "chunk_delays_ms item") for d in raw_delays
+            )
+            if len(parsed_delays) != len(chunks):
+                raise ValueError(
+                    f"chunk_delays_ms length ({len(parsed_delays)}) must match "
+                    f"stream_chunks length ({len(chunks)})"
+                )
+            chunk_delays_ms: tuple[float, ...] | None = parsed_delays
+        else:
+            chunk_delays_ms = None
         if chunks is not None:
             default_enc = "stream"
         elif body is None:
@@ -280,6 +425,7 @@ class RecordedResponse:
             body=body,
             body_encoding=str(data.get("body_encoding", default_enc)),
             stream_chunks=chunks,
+            chunk_delays_ms=chunk_delays_ms,
         )
 
 

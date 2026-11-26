@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
-from rhinotape.models import Interaction, TapeMode
+from rhinotape.models import Interaction, TapeMode, is_meaningful_stream_chunk
 from rhinotape.scrubbing import encode_body_with_encoding
 
 if TYPE_CHECKING:
@@ -86,9 +86,20 @@ def _extract_request_body(kwargs: dict[str, Any]) -> bytes:
 class _ReplayAiohttpStreamReader:
     """Async stream reader compatible with aiohttp's response.content interface."""
 
-    def __init__(self, chunks: tuple[bytes, ...], *, chunk_delay_s: float = 0.0) -> None:
+    def __init__(
+        self,
+        chunks: tuple[bytes, ...],
+        *,
+        chunk_delay_s: float = 0.0,
+        chunk_delays_s: tuple[float, ...] | None = None,
+    ) -> None:
         self._chunks = chunks
         self._chunk_delay_s = max(0.0, chunk_delay_s)
+        self._chunk_delays_s = (
+            chunk_delays_s
+            if (chunk_delays_s is not None and len(chunk_delays_s) == len(chunks))
+            else None
+        )
         self._idx = 0
         self._buf = bytearray()
         self._eof = False
@@ -96,12 +107,18 @@ class _ReplayAiohttpStreamReader:
     def at_eof(self) -> bool:
         return self._eof and not self._buf
 
+    async def _sleep_for(self, idx: int) -> None:
+        delay = (
+            self._chunk_delays_s[idx] if self._chunk_delays_s is not None else self._chunk_delay_s
+        )
+        if delay > 0.0:
+            await asyncio.sleep(delay)
+
     async def _fill_next(self) -> bool:
         if self._idx >= len(self._chunks):
             self._eof = True
             return False
-        if self._chunk_delay_s > 0.0:
-            await asyncio.sleep(self._chunk_delay_s)
+        await self._sleep_for(self._idx)
         self._buf.extend(self._chunks[self._idx])
         self._idx += 1
         return True
@@ -140,8 +157,7 @@ class _ReplayAiohttpStreamReader:
             self._buf.clear()
             yield out
         while self._idx < len(self._chunks):
-            if self._chunk_delay_s > 0.0:
-                await asyncio.sleep(self._chunk_delay_s)
+            await self._sleep_for(self._idx)
             chunk = self._chunks[self._idx]
             self._idx += 1
             if chunk:
@@ -198,6 +214,7 @@ class _ReplayAiohttpResponse:
         url: str,
         interaction: Interaction,
         chunk_delay_s: float = 0.0,
+        chunk_delays_s: tuple[float, ...] | None = None,
     ) -> None:
         aiohttp_mod: Any = importlib.import_module("aiohttp")
         multidict_mod: Any = importlib.import_module("multidict")
@@ -233,7 +250,9 @@ class _ReplayAiohttpResponse:
             )
             chunks = (raw_bytes,) if raw_bytes else ()
 
-        self.content = _ReplayAiohttpStreamReader(chunks, chunk_delay_s=chunk_delay_s)
+        self.content = _ReplayAiohttpStreamReader(
+            chunks, chunk_delay_s=chunk_delay_s, chunk_delays_s=chunk_delays_s
+        )
         self._body: bytes | None = None
 
     @property
@@ -304,29 +323,47 @@ class _RecordingAiohttpStreamReader:
         on_complete: Callable[[list[str]], None],
         *,
         on_abort: Callable[[], None] | None = None,
+        on_timing: Callable[[list[float], float | None], None] | None = None,
+        start_time: float | None = None,
     ) -> None:
         self._upstream = upstream
         self._on_complete = on_complete
         self._on_abort = on_abort
+        self._on_timing = on_timing
         self._utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._start_time = time.perf_counter() if start_time is None else start_time
+        self._last_ts = self._start_time
         self._chunks: list[str] = []
+        self._chunk_delays_ms: list[float] = []
+        self._ttft_ms: float | None = None
         self._reached_eof = False
         self._settled = False
 
+    def _record_piece(self, text: str, now: float) -> None:
+        delay_ms = max(0.0, (now - self._last_ts) * 1000.0)
+        self._last_ts = now
+        self._chunks.append(text)
+        self._chunk_delays_ms.append(round(delay_ms, 2))
+        if self._ttft_ms is None and is_meaningful_stream_chunk(text):
+            self._ttft_ms = round(max(0.0, (now - self._start_time) * 1000.0), 2)
+
     def _record_bytes(self, data: bytes) -> None:
         if data:
+            now = time.perf_counter()
             text = self._utf8_decoder.decode(data, final=False)
             if text:
-                self._chunks.append(text)
+                self._record_piece(text, now)
 
     def _finish(self) -> None:
         if not self._reached_eof:
             tail = self._utf8_decoder.decode(b"", final=True)
             if tail:
-                self._chunks.append(tail)
+                self._record_piece(tail, time.perf_counter())
             self._reached_eof = True
         if not self._settled:
             self._settled = True
+            if self._on_timing is not None:
+                self._on_timing(self._chunk_delays_ms, self._ttft_ms)
             self._on_complete(self._chunks)
 
     def _abort(self) -> None:
@@ -475,22 +512,30 @@ async def _dispatched_aiohttp_request(
     matched, slot_owned = session._match_or_acquire_slot(recorded_req)
     if matched is not None:
         interaction = matched
-        delay_s = (
-            (interaction.latency_ms * session.replay_latency_scale) / 1000.0
-            if session.replay_latency_scale > 0.0 and interaction.latency_ms > 0.0
-            else 0.0
-        )
+        scale = session.replay_latency_scale
+        chunks = interaction.response.stream_chunks
+        delays_ms = interaction.response.chunk_delays_ms
+        chunk_delays_s: tuple[float, ...] | None = None
         chunk_delay_s = 0.0
-        if delay_s > 0.0:
-            if interaction.response.stream_chunks:
-                chunk_delay_s = delay_s / len(interaction.response.stream_chunks)
-            else:
-                await asyncio.sleep(delay_s)
+        if scale > 0.0 and chunks and delays_ms is not None and len(delays_ms) == len(chunks):
+            chunk_delays_s = tuple(max(0.0, (d * scale) / 1000.0) for d in delays_ms)
+        else:
+            delay_s = (
+                (interaction.latency_ms * scale) / 1000.0
+                if scale > 0.0 and interaction.latency_ms > 0.0
+                else 0.0
+            )
+            if delay_s > 0.0:
+                if chunks:
+                    chunk_delay_s = delay_s / len(chunks)
+                else:
+                    await asyncio.sleep(delay_s)
         replay_resp = _ReplayAiohttpResponse(
             method=method.upper(),
             url=url,
             interaction=interaction,
             chunk_delay_s=chunk_delay_s,
+            chunk_delays_s=chunk_delays_s,
         )
         rfs = kwargs.get("raise_for_status")
         if rfs is None:
@@ -516,6 +561,11 @@ async def _dispatched_aiohttp_request(
         if is_sse and response.status < 400 and getattr(response, "content", None) is not None:
             resp_headers_items = list(response.headers.items())
             resp_status = int(response.status)
+            recorded_timing: dict[str, Any] = {"delays": None, "ttft": None}
+
+            def on_timing(delays_ms: list[float], ttft_val: float | None) -> None:
+                recorded_timing["delays"] = delays_ms
+                recorded_timing["ttft"] = ttft_val
 
             def on_complete(chunks: list[str]) -> None:
                 latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
@@ -526,6 +576,8 @@ async def _dispatched_aiohttp_request(
                     response_bytes=None,
                     latency_ms=latency_ms,
                     stream_chunks=chunks,
+                    chunk_delays_ms=recorded_timing["delays"],
+                    ttft_ms=recorded_timing["ttft"],
                     release_slot=slot_for_call,
                 )
 
@@ -533,6 +585,8 @@ async def _dispatched_aiohttp_request(
                 response.content,
                 on_complete,
                 on_abort=session._release_recording_slot if slot_for_call else None,
+                on_timing=on_timing,
+                start_time=start,
             )
             response.content = reader
 

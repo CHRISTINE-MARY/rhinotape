@@ -45,8 +45,21 @@ def _finite_sum(values: Iterable[float], ndigits: int) -> float:
     return round(sum(v for v in values if math.isfinite(v)), ndigits)
 
 
+def _finite_avg(values: Iterable[float | None], ndigits: int) -> float | None:
+    clean = [v for v in values if v is not None and math.isfinite(v)]
+    if not clean:
+        return None
+    return round(sum(clean) / len(clean), ndigits)
+
+
 def _safe_json_float(value: float, ndigits: int) -> float | None:
     if not math.isfinite(value):
+        return None
+    return round(value, ndigits)
+
+
+def _safe_opt_json_float(value: float | None, ndigits: int) -> float | None:
+    if value is None or not math.isfinite(value):
         return None
     return round(value, ndigits)
 
@@ -136,6 +149,10 @@ class CassettePairComparison:
     baseline_errors: int
     candidate_errors: int
     text_similarity: float
+    baseline_avg_ttft_ms: float | None = None
+    candidate_avg_ttft_ms: float | None = None
+    baseline_avg_tokens_per_second: float | None = None
+    candidate_avg_tokens_per_second: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -160,6 +177,14 @@ class CassettePairComparison:
             "baseline_errors": self.baseline_errors,
             "candidate_errors": self.candidate_errors,
             "text_similarity": _safe_json_float(self.text_similarity, 6),
+            "baseline_avg_ttft_ms": _safe_opt_json_float(self.baseline_avg_ttft_ms, 2),
+            "candidate_avg_ttft_ms": _safe_opt_json_float(self.candidate_avg_ttft_ms, 2),
+            "baseline_avg_tokens_per_second": _safe_opt_json_float(
+                self.baseline_avg_tokens_per_second, 2
+            ),
+            "candidate_avg_tokens_per_second": _safe_opt_json_float(
+                self.candidate_avg_tokens_per_second, 2
+            ),
         }
 
 
@@ -191,6 +216,10 @@ class MigrationReport:
     candidate_errors: int
     tool_drift_count: int
     avg_text_similarity: float
+    baseline_avg_ttft_ms: float | None = None
+    candidate_avg_ttft_ms: float | None = None
+    baseline_avg_tokens_per_second: float | None = None
+    candidate_avg_tokens_per_second: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -218,6 +247,14 @@ class MigrationReport:
             "candidate_errors": self.candidate_errors,
             "tool_drift_count": self.tool_drift_count,
             "avg_text_similarity": _safe_json_float(self.avg_text_similarity, 6),
+            "baseline_avg_ttft_ms": _safe_opt_json_float(self.baseline_avg_ttft_ms, 2),
+            "candidate_avg_ttft_ms": _safe_opt_json_float(self.candidate_avg_ttft_ms, 2),
+            "baseline_avg_tokens_per_second": _safe_opt_json_float(
+                self.baseline_avg_tokens_per_second, 2
+            ),
+            "candidate_avg_tokens_per_second": _safe_opt_json_float(
+                self.candidate_avg_tokens_per_second, 2
+            ),
             "pairs": [p.to_dict() for p in self.pairs],
         }
 
@@ -262,6 +299,14 @@ def _compare_pair(name: str, base: Cassette, cand: Cassette) -> CassettePairComp
         baseline_errors=b_errs,
         candidate_errors=c_errs,
         text_similarity=_compute_text_similarity(base, cand),
+        baseline_avg_ttft_ms=_finite_avg((i.llm.ttft_ms for i in base.interactions), 2),
+        candidate_avg_ttft_ms=_finite_avg((i.llm.ttft_ms for i in cand.interactions), 2),
+        baseline_avg_tokens_per_second=_finite_avg(
+            (i.llm.tokens_per_second for i in base.interactions), 2
+        ),
+        candidate_avg_tokens_per_second=_finite_avg(
+            (i.llm.tokens_per_second for i in cand.interactions), 2
+        ),
     )
 
 
@@ -297,11 +342,13 @@ def compare_cassettes(baseline: str | Path, candidate: str | Path) -> MigrationR
     pairs: list[CassettePairComparison] = []
     only_base: list[str] = []
     only_cand: list[str] = []
+    matched_cassettes: list[tuple[Cassette, Cassette]] = []
 
     if both_files:
         base_cassette = Cassette.load(base_path)
         cand_cassette = Cassette.load(cand_path)
         pair_name = _normalize_cassette_stem(base_path.name)
+        matched_cassettes.append((base_cassette, cand_cassette))
         pairs.append(_compare_pair(pair_name, base_cassette, cand_cassette))
     else:
         base_map = _index_cassette_dir(base_path)
@@ -309,13 +356,10 @@ def compare_cassettes(baseline: str | Path, candidate: str | Path) -> MigrationR
         only_base = sorted(set(base_map) - set(cand_map))
         only_cand = sorted(set(cand_map) - set(base_map))
         for key in sorted(set(base_map) & set(cand_map)):
-            pairs.append(
-                _compare_pair(
-                    key,
-                    Cassette.load(base_map[key]),
-                    Cassette.load(cand_map[key]),
-                )
-            )
+            base_c = Cassette.load(base_map[key])
+            cand_c = Cassette.load(cand_map[key])
+            matched_cassettes.append((base_c, cand_c))
+            pairs.append(_compare_pair(key, base_c, cand_c))
 
     all_base_models = sorted({m for p in pairs for m in p.baseline_models})
     all_cand_models = sorted({m for p in pairs for m in p.candidate_models})
@@ -334,6 +378,18 @@ def compare_cassettes(baseline: str | Path, candidate: str | Path) -> MigrationR
     drift_count = sum(1 for p in pairs if not p.tools_match)
     finite_sims = [p.text_similarity for p in pairs if math.isfinite(p.text_similarity)]
     avg_sim = round(sum(finite_sims) / len(finite_sims), 6) if finite_sims else 0.0
+    avg_b_ttft = _finite_avg(
+        (i.llm.ttft_ms for bc, _ in matched_cassettes for i in bc.interactions), 2
+    )
+    avg_c_ttft = _finite_avg(
+        (i.llm.ttft_ms for _, cc in matched_cassettes for i in cc.interactions), 2
+    )
+    avg_b_tps = _finite_avg(
+        (i.llm.tokens_per_second for bc, _ in matched_cassettes for i in bc.interactions), 2
+    )
+    avg_c_tps = _finite_avg(
+        (i.llm.tokens_per_second for _, cc in matched_cassettes for i in cc.interactions), 2
+    )
 
     return MigrationReport(
         baseline_path=str(base_path),
@@ -360,6 +416,10 @@ def compare_cassettes(baseline: str | Path, candidate: str | Path) -> MigrationR
         candidate_errors=tot_c_errs,
         tool_drift_count=drift_count,
         avg_text_similarity=avg_sim,
+        baseline_avg_ttft_ms=avg_b_ttft,
+        candidate_avg_ttft_ms=avg_c_ttft,
+        baseline_avg_tokens_per_second=avg_b_tps,
+        candidate_avg_tokens_per_second=avg_c_tps,
     )
 
 
@@ -461,10 +521,67 @@ def render_compare_text(report: MigrationReport) -> str:
             f"{report.candidate_latency_ms:.1f}ms "
             f"({report.latency_delta_ms:+.1f}ms, {_format_pct(report.latency_change_pct)})"
         ),
-        f"  Avg Similarity: {sim_label}",
-        f"  Tool Drift    : {report.tool_drift_count}/{len(report.pairs)} cassette(s)",
-        f"  HTTP Errors   : {report.baseline_errors} -> {report.candidate_errors}",
     ]
+    if report.baseline_avg_ttft_ms is not None or report.candidate_avg_ttft_ms is not None:
+        b_ttft_s = (
+            f"{report.baseline_avg_ttft_ms:.1f}ms"
+            if report.baseline_avg_ttft_ms is not None
+            and math.isfinite(report.baseline_avg_ttft_ms)
+            else "n/a"
+        )
+        c_ttft_s = (
+            f"{report.candidate_avg_ttft_ms:.1f}ms"
+            if report.candidate_avg_ttft_ms is not None
+            and math.isfinite(report.candidate_avg_ttft_ms)
+            else "n/a"
+        )
+        ttft_delta_s = ""
+        if (
+            report.baseline_avg_ttft_ms is not None
+            and report.candidate_avg_ttft_ms is not None
+            and math.isfinite(report.baseline_avg_ttft_ms)
+            and math.isfinite(report.candidate_avg_ttft_ms)
+        ):
+            ttft_d = report.candidate_avg_ttft_ms - report.baseline_avg_ttft_ms
+            ttft_pct = _pct_change(report.baseline_avg_ttft_ms, report.candidate_avg_ttft_ms)
+            ttft_delta_s = f" ({ttft_d:+.1f}ms, {_format_pct(ttft_pct)})"
+        lines.append(f"  Avg TTFT      : {b_ttft_s} -> {c_ttft_s}{ttft_delta_s}")
+    if (
+        report.baseline_avg_tokens_per_second is not None
+        or report.candidate_avg_tokens_per_second is not None
+    ):
+        b_tps_s = (
+            f"{report.baseline_avg_tokens_per_second:.1f} tok/s"
+            if report.baseline_avg_tokens_per_second is not None
+            and math.isfinite(report.baseline_avg_tokens_per_second)
+            else "n/a"
+        )
+        c_tps_s = (
+            f"{report.candidate_avg_tokens_per_second:.1f} tok/s"
+            if report.candidate_avg_tokens_per_second is not None
+            and math.isfinite(report.candidate_avg_tokens_per_second)
+            else "n/a"
+        )
+        tps_delta_s = ""
+        if (
+            report.baseline_avg_tokens_per_second is not None
+            and report.candidate_avg_tokens_per_second is not None
+            and math.isfinite(report.baseline_avg_tokens_per_second)
+            and math.isfinite(report.candidate_avg_tokens_per_second)
+        ):
+            tps_d = report.candidate_avg_tokens_per_second - report.baseline_avg_tokens_per_second
+            tps_pct = _pct_change(
+                report.baseline_avg_tokens_per_second, report.candidate_avg_tokens_per_second
+            )
+            tps_delta_s = f" ({tps_d:+.1f} tok/s, {_format_pct(tps_pct)})"
+        lines.append(f"  Avg Throughput: {b_tps_s} -> {c_tps_s}{tps_delta_s}")
+    lines.extend(
+        [
+            f"  Avg Similarity: {sim_label}",
+            f"  Tool Drift    : {report.tool_drift_count}/{len(report.pairs)} cassette(s)",
+            f"  HTTP Errors   : {report.baseline_errors} -> {report.candidate_errors}",
+        ]
+    )
 
     if report.pairs:
         lines.append("")
@@ -525,13 +642,72 @@ def render_compare_markdown(report: MigrationReport) -> str:
             f"{report.candidate_latency_ms:.1f}ms | "
             f"{report.latency_delta_ms:+.1f}ms ({_format_pct(report.latency_change_pct)}) |"
         ),
-        (
-            f"| HTTP Errors | {report.baseline_errors} | {report.candidate_errors} | "
-            f"{report.candidate_errors - report.baseline_errors:+d} |"
-        ),
-        (f"| Tool Drift | — | — | {report.tool_drift_count}/{len(report.pairs)} |"),
-        f"| Avg Text Similarity | — | — | {sim_label} |",
     ]
+    if report.baseline_avg_ttft_ms is not None or report.candidate_avg_ttft_ms is not None:
+        b_ttft_md = (
+            f"{report.baseline_avg_ttft_ms:.1f}ms"
+            if report.baseline_avg_ttft_ms is not None
+            and math.isfinite(report.baseline_avg_ttft_ms)
+            else "—"
+        )
+        c_ttft_md = (
+            f"{report.candidate_avg_ttft_ms:.1f}ms"
+            if report.candidate_avg_ttft_ms is not None
+            and math.isfinite(report.candidate_avg_ttft_ms)
+            else "—"
+        )
+        if (
+            report.baseline_avg_ttft_ms is not None
+            and report.candidate_avg_ttft_ms is not None
+            and math.isfinite(report.baseline_avg_ttft_ms)
+            and math.isfinite(report.candidate_avg_ttft_ms)
+        ):
+            ttft_d = report.candidate_avg_ttft_ms - report.baseline_avg_ttft_ms
+            ttft_pct = _pct_change(report.baseline_avg_ttft_ms, report.candidate_avg_ttft_ms)
+            d_ttft_md = f"{ttft_d:+.1f}ms ({_format_pct(ttft_pct)})"
+        else:
+            d_ttft_md = "—"
+        lines.append(f"| Avg TTFT | {b_ttft_md} | {c_ttft_md} | {d_ttft_md} |")
+    if (
+        report.baseline_avg_tokens_per_second is not None
+        or report.candidate_avg_tokens_per_second is not None
+    ):
+        b_tps_md = (
+            f"{report.baseline_avg_tokens_per_second:.1f} tok/s"
+            if report.baseline_avg_tokens_per_second is not None
+            and math.isfinite(report.baseline_avg_tokens_per_second)
+            else "—"
+        )
+        c_tps_md = (
+            f"{report.candidate_avg_tokens_per_second:.1f} tok/s"
+            if report.candidate_avg_tokens_per_second is not None
+            and math.isfinite(report.candidate_avg_tokens_per_second)
+            else "—"
+        )
+        if (
+            report.baseline_avg_tokens_per_second is not None
+            and report.candidate_avg_tokens_per_second is not None
+            and math.isfinite(report.baseline_avg_tokens_per_second)
+            and math.isfinite(report.candidate_avg_tokens_per_second)
+        ):
+            tps_d = report.candidate_avg_tokens_per_second - report.baseline_avg_tokens_per_second
+            tps_pct = _pct_change(
+                report.baseline_avg_tokens_per_second, report.candidate_avg_tokens_per_second
+            )
+            d_tps_md = f"{tps_d:+.1f} tok/s ({_format_pct(tps_pct)})"
+        else:
+            d_tps_md = "—"
+        lines.append(f"| Avg Throughput | {b_tps_md} | {c_tps_md} | {d_tps_md} |")
+    lines.extend(
+        [
+            (
+                f"| HTTP Errors | {report.baseline_errors} | {report.candidate_errors} | "
+                f"{report.candidate_errors - report.baseline_errors:+d} |"
+            ),
+            f"| Tool Drift | — | — | {report.tool_drift_count}/{len(report.pairs)} |",
+            f"| Avg Text Similarity | — | — | {sim_label} |",
+        ]
+    )
 
     if report.pairs:
         lines.extend(
