@@ -61,7 +61,9 @@ DEFAULT_SENSITIVE_QUERY_PARAMS: frozenset[str] = frozenset(
     }
 )
 
-PII_EMAIL: re.Pattern[str] = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+PII_EMAIL: re.Pattern[str] = re.compile(
+    r"\b[A-Za-z0-9._%+-]{1,128}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}\b"
+)
 PII_PHONE: re.Pattern[str] = re.compile(
     r"(?<!\d)(?:\+?1[-.\s]?)?(?:\(\d{3}\)|\d{3})[-.\s]\d{3}[-.\s]\d{4}(?!\d)"
 )

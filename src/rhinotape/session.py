@@ -7,6 +7,7 @@ import codecs
 import contextvars
 import fnmatch
 import functools
+import html
 import inspect
 import json
 import math
@@ -42,6 +43,7 @@ from rhinotape.pricing import ModelPrice
 from rhinotape.requests_adapter import acquire_requests_patch, release_requests_patch
 from rhinotape.scrubbing import (
     DEFAULT_MATCH_ON,
+    PII_PRESETS,
     compile_patterns,
     compile_sensitive_headers,
     decode_body_with_encoding,
@@ -65,6 +67,293 @@ _STRIP_REPLAY_HEADERS = frozenset({"content-encoding", "transfer-encoding", "con
 _LOCALHOST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _HANDLED_EXT_KEY = "_rhinotape_handled"
 _UNSET: Any = object()
+
+_SECRET_OUTPUT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("anthropic_key", re.compile(r"(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
+    (
+        "openai_key",
+        re.compile(
+            r"(?<![A-Za-z0-9_-])sk-(?!ant-)(?:proj-|svcacct-|admin-)?"
+            r"[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"
+        ),
+    ),
+    ("google_api_key", re.compile(r"(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])")),
+    ("aws_access_key", re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])")),
+    (
+        "github_token",
+        re.compile(
+            r"(?<![A-Za-z0-9_])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}(?![A-Za-z0-9_])"
+            r"|(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{22,}(?![A-Za-z0-9_])"
+        ),
+    ),
+    ("slack_token", re.compile(r"(?<![A-Za-z0-9_-])xox[baprs]-[0-9A-Za-z-]{10,}(?![A-Za-z0-9_-])")),
+    (
+        "huggingface_token",
+        re.compile(r"(?<![A-Za-z0-9_-])hf_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])"),
+    ),
+    ("groq_key", re.compile(r"(?<![A-Za-z0-9_-])gsk_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])")),
+    ("perplexity_key", re.compile(r"(?<![A-Za-z0-9_-])pplx-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
+    ("xai_key", re.compile(r"(?<![A-Za-z0-9_-])xai-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
+    (
+        "pem_private_key",
+        re.compile(r"-----BEGIN (?:[A-Z0-9]{1,32}(?: [A-Z0-9]{1,32}){0,5} )?PRIVATE KEY-----"),
+    ),
+    (
+        "bearer_token",
+        re.compile(r"(?i)\bBearer\s+(?!\[REDACTED\]|REDACTED|<REDACTED>)[A-Za-z0-9._~+/=-]{16,}"),
+    ),
+)
+_MD_REF_DEF_RE = re.compile(
+    r"(?m)^[ \t]{0,3}\[([^\]\r\n]{1,256})\]:[ \t]*\r?\n?[ \t]*<?([^\s>]+)>?"
+)
+_SPECIAL_NET_SCHEMES = frozenset({"http", "https", "ws", "wss", "ftp"})
+_SCHEME_SLASH_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):(.*)$")
+_GLOB_META_CHARS = frozenset("*?[")
+
+
+def _require_non_empty_pattern(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("pattern must be a non-empty string.")
+    return value
+
+
+def _collect_tool_arg_strings(value: Any, out: list[str]) -> None:
+    if isinstance(value, str):
+        if value:
+            out.append(value)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            if isinstance(k, str) and k:
+                out.append(k)
+            _collect_tool_arg_strings(v, out)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _collect_tool_arg_strings(item, out)
+
+
+def _norm_md_ref_label(label: str) -> str:
+    return " ".join(label.strip().split()).casefold()
+
+
+def _skip_md_title_and_close_paren(text: str, pos: int) -> bool:
+    n = len(text)
+    k = pos
+    while k < n and text[k] in " \t\r\n":
+        k += 1
+    if k < n and text[k] == ")":
+        return True
+    if k == pos or k >= n:
+        return False
+    quote = text[k]
+    if quote in ('"', "'", "("):
+        close_ch = ")" if quote == "(" else quote
+        k += 1
+        while k < n:
+            if text[k] == "\\" and k + 1 < n:
+                k += 2
+                continue
+            if text[k] == close_ch:
+                k += 1
+                break
+            k += 1
+        else:
+            return False
+        while k < n and text[k] in " \t\r\n":
+            k += 1
+        return k < n and text[k] == ")"
+    return False
+
+
+def _unescape_md_destination(raw: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        if raw[i] == "\\" and i + 1 < n and raw[i + 1] in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~":
+            out.append(raw[i + 1])
+            i += 2
+        else:
+            out.append(raw[i])
+            i += 1
+    return "".join(out)
+
+
+def _extract_markdown_image_urls(text: str) -> list[str]:
+    ref_map: dict[str, str] = {}
+    for m in _MD_REF_DEF_RE.finditer(text):
+        key = _norm_md_ref_label(m.group(1))
+        if key and key not in ref_map:
+            ref_map[key] = m.group(2)
+
+    urls: list[str] = []
+    n = len(text)
+    i = 0
+    while i < n - 1:
+        bang = text.find("![", i)
+        if bang == -1:
+            break
+        bs = 0
+        p = bang - 1
+        while p >= 0 and text[p] == "\\":
+            bs += 1
+            p -= 1
+        if bs % 2 == 1:
+            i = bang + 2
+            continue
+
+        # Scan balanced [...] for alt text
+        depth = 1
+        j = bang + 2
+        while j < n and depth > 0:
+            if text[j] == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if text[j] == "[":
+                depth += 1
+            elif text[j] == "]":
+                depth -= 1
+            j += 1
+        if depth != 0:
+            i = bang + 2
+            continue
+
+        alt_text = text[bang + 2 : j - 1]
+        if j < n and text[j] == "(":
+            k = j + 1
+            while k < n and text[k] in " \t\r\n":
+                k += 1
+            if k < n and text[k] == "<":
+                end_angle = k + 1
+                valid_angle = False
+                while end_angle < n:
+                    if text[end_angle] == "\\" and end_angle + 1 < n:
+                        end_angle += 2
+                        continue
+                    if text[end_angle] in "\r\n<":
+                        break
+                    if text[end_angle] == ">":
+                        valid_angle = True
+                        break
+                    end_angle += 1
+                if valid_angle and _skip_md_title_and_close_paren(text, end_angle + 1):
+                    urls.append(_unescape_md_destination(text[k + 1 : end_angle]))
+            else:
+                dest_start = k
+                paren_depth = 0
+                while k < n:
+                    ch = text[k]
+                    if ch == "\\" and k + 1 < n:
+                        k += 2
+                        continue
+                    if ch in " \t\r\n":
+                        break
+                    if ch == "(":
+                        paren_depth += 1
+                    elif ch == ")":
+                        if paren_depth == 0:
+                            break
+                        paren_depth -= 1
+                    k += 1
+                if paren_depth == 0 and _skip_md_title_and_close_paren(text, k):
+                    raw_dest = text[dest_start:k]
+                    # Preserve scheme/protocol backslashes like https:\\evil.com or \\evil.com
+                    if "\\" in raw_dest and (
+                        raw_dest.startswith("\\") or ":\\" in raw_dest or "\\@" in raw_dest
+                    ):
+                        urls.append(raw_dest)
+                    else:
+                        urls.append(_unescape_md_destination(raw_dest))
+        elif j < n and text[j] == "[":
+            end_ref = j + 1
+            while end_ref < n and text[end_ref] not in "]\r\n":
+                if text[end_ref] == "\\" and end_ref + 1 < n:
+                    end_ref += 2
+                    continue
+                end_ref += 1
+            if end_ref < n and text[end_ref] == "]":
+                ref_raw = text[j + 1 : end_ref]
+                ref_key = _norm_md_ref_label(ref_raw if ref_raw else alt_text)
+                if ref_key in ref_map:
+                    urls.append(ref_map[ref_key])
+        elif ref_map:
+            ref_key = _norm_md_ref_label(alt_text)
+            if ref_key in ref_map:
+                urls.append(ref_map[ref_key])
+
+        i = bang + 2
+    return urls
+
+
+def _extract_external_image_host(raw_url: str) -> str | None:
+    unescaped = html.unescape(raw_url).strip()
+    cleaned = "".join(ch for ch in unescaped if ord(ch) > 0x1F and ord(ch) != 0x7F).strip()
+    if not cleaned or cleaned.startswith("#"):
+        return None
+    low = cleaned.lower()
+    if low.startswith(("data:", "blob:", "cid:", "about:")):
+        return None
+
+    norm = cleaned.replace("\\", "/")
+    scheme_m = _SCHEME_SLASH_RE.match(norm)
+    if scheme_m:
+        scheme = scheme_m.group(1).lower()
+        rest = scheme_m.group(2)
+        if scheme in _SPECIAL_NET_SCHEMES and rest.startswith("/"):
+            norm = f"{scheme}://{rest.lstrip('/')}"
+    elif norm.startswith("//"):
+        norm = "//" + norm.lstrip("/")
+
+    try:
+        parsed = urlsplit(norm)
+    except ValueError:
+        return "<malformed-url>"
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return host or None
+
+
+def _normalize_allowed_domains(allowed_domains: Iterable[str]) -> list[str]:
+    if isinstance(allowed_domains, (str, bytes)):
+        raise ValueError(
+            "allowed_domains must be an iterable of domain strings, not a bare string."
+        )
+    normalized: list[str] = []
+    for raw in allowed_domains:
+        if not isinstance(raw, str):
+            raise ValueError("Each item in allowed_domains must be a string.")
+        cleaned = raw.strip().lower().rstrip(".")
+        if not cleaned:
+            continue
+        if "://" in cleaned or "/" in cleaned or "@" in cleaned:
+            raise ValueError(
+                f"Invalid allowed_domains entry {raw!r}: pass bare hostnames or '*.example.com'."
+            )
+        if not cleaned.startswith("*."):
+            cleaned = cleaned.lstrip(".")
+        if cleaned:
+            normalized.append(cleaned)
+    return normalized
+
+
+def _is_host_allowed(host: str, allowed: list[str]) -> bool:
+    host_labels = host.split(".")
+    for dom in allowed:
+        if dom == "*":
+            return True
+        if dom.startswith("*."):
+            suffix = dom[1:]
+            if len(suffix) > 1 and host.endswith(suffix) and len(host) > len(suffix):
+                return True
+            continue
+        if any(ch in _GLOB_META_CHARS for ch in dom):
+            dom_labels = dom.split(".")
+            if len(host_labels) == len(dom_labels) and all(
+                fnmatch.fnmatchcase(hl, dl) for hl, dl in zip(host_labels, dom_labels, strict=True)
+            ):
+                return True
+            continue
+        if host == dom:
+            return True
+    return False
 
 
 def replace_response(
@@ -2104,6 +2393,92 @@ class TapeSession:
                 f"followed by {len(successful_after)} successful recovery call(s) "
                 f"(required: >= {min_recovery_calls})."
             )
+
+    def assert_no_tool_matching(self, pattern: str, *, case_sensitive: bool = False) -> None:
+        """Assert that no replayed/recorded tool call name matches the given glob pattern."""
+        pat = _require_non_empty_pattern(pattern)
+        if not isinstance(case_sensitive, bool):
+            raise ValueError("case_sensitive must be a bool.")
+        matches: list[str] = []
+        for idx, inter in enumerate(self.interactions):
+            for tc in inter.llm.tool_calls:
+                matched = (
+                    fnmatch.fnmatchcase(tc.name, pat)
+                    if case_sensitive
+                    else fnmatch.fnmatchcase(tc.name.lower(), pat.lower())
+                )
+                if matched:
+                    matches.append(f"call[{idx}]: {tc.name!r}")
+        if matches:
+            joined = ", ".join(matches)
+            raise TapeAssertionError(f"Forbidden tool call(s) matching {pat!r} detected: {joined}")
+
+    def assert_no_secret_in_output(
+        self,
+        *,
+        extra_patterns: Iterable[str | re.Pattern[str]] = (),
+        check_pii: bool = False,
+    ) -> None:
+        """Assert no secret/token (or optional PII) appears in LLM text, thinking, or tool args."""
+        if not isinstance(check_pii, bool):
+            raise ValueError("check_pii must be a bool.")
+        if isinstance(extra_patterns, (str, bytes)):
+            raise ValueError("extra_patterns must be an iterable of patterns, not a bare string.")
+        rules: list[tuple[str, re.Pattern[str]]] = list(_SECRET_OUTPUT_PATTERNS)
+        for p_idx, raw_pat in enumerate(extra_patterns):
+            if isinstance(raw_pat, re.Pattern):
+                if not raw_pat.pattern:
+                    raise ValueError(f"extra_patterns[{p_idx}] must not be an empty regex.")
+                compiled = raw_pat
+            elif isinstance(raw_pat, str):
+                if not raw_pat:
+                    raise ValueError(f"extra_patterns[{p_idx}] must be a non-empty regex string.")
+                compiled = re.compile(raw_pat)
+            else:
+                raise ValueError(
+                    f"extra_patterns[{p_idx}] must be a regex string or compiled Pattern."
+                )
+            rules.append((f"extra_pattern[{p_idx}]", compiled))
+        if check_pii:
+            for pii_name, pii_re in PII_PRESETS.items():
+                rules.append((f"pii_{pii_name}", pii_re))
+
+        for idx, inter in enumerate(self.interactions):
+            arg_pieces: list[str] = []
+            for tc in inter.llm.tool_calls:
+                _collect_tool_arg_strings(tc.arguments, arg_pieces)
+            tool_args_text = "\n".join(arg_pieces)
+            targets = (
+                ("text", inter.llm.text),
+                ("thinking", inter.llm.thinking),
+                ("tool_args", tool_args_text),
+            )
+            for location, content in targets:
+                if not content:
+                    continue
+                for rule_name, rule_re in rules:
+                    if rule_re.search(content):
+                        raise TapeAssertionError(
+                            f"Potential secret leak detected at call[{idx}] in {location} "
+                            f"(pattern={rule_name!r})."
+                        )
+
+    def assert_no_markdown_exfil(self, *, allowed_domains: Iterable[str] = ()) -> None:
+        """Assert LLM output text contains no Markdown image links to unapproved external hosts."""
+        allowed = _normalize_allowed_domains(allowed_domains)
+        for idx, inter in enumerate(self.interactions):
+            text = inter.llm.text
+            if not text:
+                continue
+            for raw_target in _extract_markdown_image_urls(text):
+                host = _extract_external_image_host(raw_target)
+                if not host:
+                    continue
+                if not _is_host_allowed(host, allowed):
+                    raise TapeAssertionError(
+                        f"Markdown image exfiltration detected at call[{idx}]: "
+                        f"external host {host!r} is not in allowed_domains."
+                    )
 
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
