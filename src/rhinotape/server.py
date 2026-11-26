@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import copy
 import http.server
 import json
 import math
@@ -18,7 +19,14 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from rhinotape._version import __version__
-from rhinotape.cassette import MAX_CASSETTE_BYTES, Cassette, is_cassette_file, iter_cassette_files
+from rhinotape.cassette import (
+    MAX_CASSETTE_BYTES,
+    Cassette,
+    _validate_fork_at,
+    _validate_fork_output_path,
+    is_cassette_file,
+    iter_cassette_files,
+)
 from rhinotape.models import (
     CorruptCassetteError,
     Interaction,
@@ -150,6 +158,8 @@ class TapeReplayServer:
         enable_cors: bool = False,
         cassette_dir: str | Path | None = None,
         auto_save: bool = True,
+        fork_at: int | None = None,
+        fork_output: str | Path | None = None,
         replay_latency_scale: float = 0.0,
         max_request_bytes: int = 10 * 1024 * 1024,
         request_timeout: float = 30.0,
@@ -188,9 +198,27 @@ class TapeReplayServer:
                     f"Invalid upstream_url {upstream_url!r}: expected http(s)://host[:port]"
                 )
 
+        if fork_output is not None and fork_at is None:
+            raise ValueError("fork_output requires fork_at to be set")
+        checked_fork_at: int | None = None
+        if fork_at is not None:
+            checked_fork_at = _validate_fork_at(fork_at)
+            if coerced_mode is TapeMode.REPLAY:
+                raise ValueError(
+                    "fork_at cannot be used with mode='replay'; "
+                    "expected 'once', 'record', or 'new_episodes'."
+                )
+            if cleaned_upstream is None:
+                raise ValueError("upstream_url is required when fork_at is set")
+        checked_fork_output = (
+            _validate_fork_output_path(fork_output) if fork_output is not None else None
+        )
+
         self.host = host
         self.requested_port = port
         self.mode: TapeMode = coerced_mode
+        self.fork_at: int | None = checked_fork_at
+        self.fork_output: Path | None = checked_fork_output
         self.upstream_url = cleaned_upstream
         self.upstream_transport = upstream_transport
         self.allow_playback_repeats = allow_playback_repeats
@@ -237,6 +265,11 @@ class TapeReplayServer:
         self._recorded: list[Interaction] = []
         self._observed_interactions: list[Interaction] = []
         self._consumed_indices: set[int] = set()
+        self._fork_source_ref = ""
+        self._fork_source_prefix: list[Interaction] = []
+        self._fork_source_metadata: dict[str, Any] = {}
+        self._fork_replayed_prefix: list[Interaction] = []
+        self._fork_in_place = False
         self._active_cassette_path: Path | None = None
         self._is_replaying = True
         self._is_recording = False
@@ -248,7 +281,7 @@ class TapeReplayServer:
         self._thread: threading.Thread | None = None
         self._http_client: httpx.Client | None = None
 
-        self._configure_source(source, self.mode)
+        self._configure_source(source, self.mode, apply_fork=self.fork_at is not None)
 
     def _compute_interaction_fp(self, inter: Interaction) -> str:
         clean_inter_url = scrub_url(
@@ -278,14 +311,55 @@ class TapeReplayServer:
             self._queues[fp].append((idx, inter))
         self._loaded_count = len(self._initial_interactions)
 
-    def _configure_source(self, source: str | Path | Cassette, mode: TapeMode) -> None:
+    def _configure_source(
+        self,
+        source: str | Path | Cassette,
+        mode: TapeMode,
+        *,
+        apply_fork: bool = False,
+    ) -> None:
         initial: list[Interaction] = []
         existing_meta: dict[str, Any] = {}
         active_path: Path | None = None
         is_replaying = False
         is_recording = False
+        fork_source_ref = ""
+        fork_in_place = False
 
-        if isinstance(source, Cassette):
+        if apply_fork and self.fork_at is not None:
+            if isinstance(source, Cassette):
+                src_interactions = list(source.interactions)
+                existing_meta = copy.deepcopy(source.metadata)
+                fork_source_ref = str(source.path)
+                default_dest = source.path.resolve()
+            else:
+                p = Path(source)
+                if p.is_file():
+                    c = Cassette.load(p)
+                    src_interactions = list(c.interactions)
+                    existing_meta = copy.deepcopy(c.metadata)
+                    fork_source_ref = str(p)
+                    default_dest = p.resolve()
+                elif p.is_dir():
+                    files = iter_cassette_files(p)
+                    if not files:
+                        raise FileNotFoundError(f"Cassette source not found: {p}")
+                    src_interactions = []
+                    for file_path in files:
+                        src_interactions.extend(Cassette.load(file_path).interactions)
+                    fork_source_ref = str(p)
+                    default_dest = (p / "recorded.tape.json").resolve()
+                else:
+                    raise FileNotFoundError(f"Cassette source not found: {p}")
+            _validate_fork_at(self.fork_at, max_len=len(src_interactions))
+            initial = copy.deepcopy(src_interactions[: self.fork_at])
+            active_path = (
+                self.fork_output.resolve() if self.fork_output is not None else default_dest
+            )
+            fork_in_place = self.fork_output is None or active_path == default_dest
+            is_replaying = self.fork_at > 0
+            is_recording = True
+        elif isinstance(source, Cassette):
             active_path = source.path.resolve()
             if mode is TapeMode.RECORD:
                 is_replaying = False
@@ -372,6 +446,19 @@ class TapeReplayServer:
                     is_recording = True
 
         with self._lock:
+            if not apply_fork:
+                self.fork_at = None
+                self.fork_output = None
+                self._fork_source_ref = ""
+                self._fork_source_prefix.clear()
+                self._fork_source_metadata.clear()
+                self._fork_in_place = False
+            else:
+                self._fork_source_ref = fork_source_ref
+                self._fork_source_prefix = copy.deepcopy(initial)
+                self._fork_source_metadata = copy.deepcopy(existing_meta)
+                self._fork_in_place = fork_in_place
+            self._fork_replayed_prefix.clear()
             self.mode = mode
             self._active_cassette_path = active_path
             self._initial_interactions = initial
@@ -404,15 +491,13 @@ class TapeReplayServer:
             redact_url_patterns=self._compiled_url_patterns,
         )
 
-    def _match(
+    def _compute_request_fp(
         self,
         method: str,
         path: str,
         body_bytes: bytes,
         headers: dict[str, str] | None = None,
-        *,
-        count_unmatched: bool = True,
-    ) -> Interaction | None:
+    ) -> str:
         decoded_body, body_enc = decode_body_with_encoding(body_bytes)
         if self._has_body_redaction and body_enc not in {"base64", "empty"}:
             decoded_body = redact_body(
@@ -421,7 +506,7 @@ class TapeReplayServer:
                 redact_patterns=self._compiled_redact_patterns,
             )
         synthetic_url = self._build_scrubbed_synthetic_url(path)
-        fp = fingerprint_request(
+        return fingerprint_request(
             method,
             synthetic_url,
             decoded_body,
@@ -432,16 +517,64 @@ class TapeReplayServer:
             match_on=self.match_on,
             match_headers=self.match_headers,
         )
+
+    def _match_fork(
+        self,
+        method: str,
+        path: str,
+        body_bytes: bytes,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[str, Interaction | None]:
+        fp = self._compute_request_fp(method, path, body_bytes, headers=headers)
+        with self._lock:
+            if self.fork_at is None:
+                return "not_forked", None
+            if len(self._fork_replayed_prefix) >= self.fork_at:
+                return "proxy", None
+            q = self._queues.get(fp)
+            if not q:
+                self._unmatched_count += 1
+                return "unmatched", None
+            orig_idx, inter = q.popleft()
+            self._consumed_indices.add(orig_idx)
+            self._served_count += 1
+            self._observed_interactions.append(inter)
+            self._fork_replayed_prefix.append(inter)
+            reached = len(self._fork_replayed_prefix) >= self.fork_at
+            if reached or not self._fork_in_place:
+                self._dirty = True
+            if reached:
+                self._is_replaying = False
+            return "replay", inter
+
+    def _match(
+        self,
+        method: str,
+        path: str,
+        body_bytes: bytes,
+        headers: dict[str, str] | None = None,
+        *,
+        count_unmatched: bool = True,
+    ) -> Interaction | None:
+        fp = self._compute_request_fp(method, path, body_bytes, headers=headers)
         with self._lock:
             q = self._queues.get(fp)
             if not q:
                 if count_unmatched:
                     self._unmatched_count += 1
                 return None
-            orig_idx, inter = q[0] if (self.allow_playback_repeats and len(q) == 1) else q.popleft()
+            repeat_allowed = self.allow_playback_repeats and self.fork_at is None
+            orig_idx, inter = q[0] if (repeat_allowed and len(q) == 1) else q.popleft()
             self._consumed_indices.add(orig_idx)
             self._served_count += 1
             self._observed_interactions.append(inter)
+            if self.fork_at is not None:
+                self._fork_replayed_prefix.append(inter)
+                reached = len(self._fork_replayed_prefix) >= self.fork_at
+                if reached or not self._fork_in_place:
+                    self._dirty = True
+                if reached:
+                    self._is_replaying = False
             return inter
 
     def _get_upstream_client(self) -> httpx.Client:
@@ -467,6 +600,8 @@ class TapeReplayServer:
         return urlunsplit((up_parts.scheme, up_parts.netloc, joined_path, req_query, ""))
 
     def _current_cassette_interactions_locked(self) -> list[Interaction]:
+        if self.fork_at is not None:
+            return [*self._fork_replayed_prefix, *self._recorded]
         if self.mode is TapeMode.NEW_EPISODES:
             return [*self._initial_interactions, *self._recorded]
         if self._is_recording:
@@ -481,7 +616,13 @@ class TapeReplayServer:
                 if dest is None:
                     raise ValueError("No active cassette file path configured to save.")
                 interactions = self._current_cassette_interactions_locked()
-                meta = {**self._existing_metadata, "rhinotape_version": __version__}
+                meta = copy.deepcopy(self._existing_metadata)
+                if self.fork_at is not None:
+                    meta["forked_from"] = {
+                        "source": self._fork_source_ref,
+                        "fork_at": self.fork_at,
+                    }
+                meta["rhinotape_version"] = __version__
                 if target_path is None:
                     self._dirty = False
             Cassette(path=dest, interactions=interactions, metadata=meta).save()
@@ -641,11 +782,18 @@ class TapeReplayServer:
     def stats(self) -> dict[str, Any]:
         """Return live server replay/record counters and LLM usage summary."""
         with self._lock:
+            fork_reached = (
+                self.fork_at is not None and len(self._fork_replayed_prefix) >= self.fork_at
+            )
             return {
                 "loaded_interactions": self._loaded_count,
                 "served_requests": self._served_count,
                 "unmatched_requests": self._unmatched_count,
                 "recorded_interactions": len(self._recorded),
+                "fork_at": self.fork_at,
+                "fork_reached": fork_reached,
+                "fork_prefix_count": len(self._fork_replayed_prefix),
+                "fork_live_count": len(self._recorded) if self.fork_at is not None else 0,
                 "total_tokens": sum(i.llm.usage.total_tokens for i in self._observed_interactions),
                 "estimated_cost_usd": round(
                     sum(
@@ -665,7 +813,8 @@ class TapeReplayServer:
         reload_path: Path | None = None
         with self._lock:
             if (
-                self.mode in {TapeMode.ONCE, TapeMode.NEW_EPISODES}
+                self.fork_at is None
+                and self.mode in {TapeMode.ONCE, TapeMode.NEW_EPISODES}
                 and self._active_cassette_path is not None
                 and self._active_cassette_path.is_file()
             ):
@@ -674,7 +823,13 @@ class TapeReplayServer:
         reloaded_cassette = Cassette.load(reload_path) if reload_path is not None else None
 
         with self._lock:
-            if reloaded_cassette is not None:
+            if self.fork_at is not None:
+                self._initial_interactions = copy.deepcopy(self._fork_source_prefix)
+                self._existing_metadata = copy.deepcopy(self._fork_source_metadata)
+                self._fork_replayed_prefix.clear()
+                self._is_replaying = self.fork_at > 0
+                self._is_recording = True
+            elif reloaded_cassette is not None:
                 self._initial_interactions = list(reloaded_cassette.interactions)
                 self._existing_metadata = dict(reloaded_cassette.metadata)
                 self._is_replaying = True
@@ -803,7 +958,7 @@ class TapeReplayServer:
             observed = list(self._observed_interactions)
             total_initial = len(self._initial_interactions)
             consumed_count = len(self._consumed_indices)
-            is_replaying = self._is_replaying
+            is_replaying = self._is_replaying or (self.fork_at is not None)
 
         failures: list[str] = []
         observed_tools = [tc.name for i in observed for tc in i.llm.tool_calls]
@@ -1294,8 +1449,40 @@ class TapeReplayServer:
                 )
 
                 with server_ref._lock:
+                    is_forked = server_ref.fork_at is not None
                     is_replaying = server_ref._is_replaying
                     is_recording = server_ref._is_recording
+
+                if is_forked:
+                    action, fork_inter = server_ref._match_fork(
+                        method,
+                        self.path,
+                        body_bytes,
+                        headers=clean_headers,
+                    )
+                    if action == "replay":
+                        assert fork_inter is not None
+                        self._write_interaction(fork_inter)
+                        return
+                    if action == "proxy":
+                        self._proxy_and_record(method, body_bytes)
+                        return
+                    if action == "unmatched":
+                        safe_url = server_ref._build_scrubbed_synthetic_url(self.path)
+                        safe_parts = urlsplit(safe_url)
+                        safe_path = (
+                            f"{safe_parts.path}?{safe_parts.query}"
+                            if safe_parts.query
+                            else safe_parts.path
+                        )
+                        self._send_json(
+                            404,
+                            {"error": "unmatched_request", "method": method, "path": safe_path},
+                        )
+                        return
+                    with server_ref._lock:
+                        is_replaying = server_ref._is_replaying
+                        is_recording = server_ref._is_recording
 
                 if is_replaying:
                     inter = server_ref._match(
@@ -1424,7 +1611,11 @@ class TapeReplayServer:
         with self._lock:
             client = self._http_client
             self._http_client = None
-            should_save = self.auto_save and self._dirty and self._active_cassette_path is not None
+            should_save = (
+                self.auto_save
+                and self._active_cassette_path is not None
+                and (self._dirty or (self.fork_at == 0 and not self._fork_in_place))
+            )
         if client is not None:
             client.close()
         if should_save:

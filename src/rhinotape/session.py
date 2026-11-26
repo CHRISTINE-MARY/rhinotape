@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 import contextvars
+import copy
 import fnmatch
 import functools
 import inspect
@@ -25,7 +26,7 @@ import httpx
 import rhinotape.cassette as _cassette_mod
 from rhinotape._version import __version__
 from rhinotape.aiohttp_adapter import acquire_aiohttp_patch, release_aiohttp_patch
-from rhinotape.cassette import Cassette
+from rhinotape.cassette import Cassette, _validate_fork_at, _validate_fork_output_path
 from rhinotape.models import (
     Interaction,
     RecordedRequest,
@@ -616,6 +617,8 @@ class TapeSession:
         replay_latency_scale: float = 0.0,
         allow_playback_repeats: bool = False,
         save_on_error: bool = False,
+        fork_at: int | None = None,
+        fork_output: str | Path | None = None,
         patch_httpx: bool = True,
         patch_requests: bool = True,
         patch_aiohttp: bool = True,
@@ -635,8 +638,37 @@ class TapeSession:
             isinstance(max_cost_usd, bool) or not math.isfinite(max_cost_usd) or max_cost_usd < 0.0
         ):
             raise ValueError("max_cost_usd must be a finite number >= 0.0")
+        coerced_mode = TapeMode.coerce(mode)
+        if fork_output is not None and fork_at is None:
+            raise ValueError("fork_output requires fork_at to be set")
+        checked_fork_at: int | None = None
+        if fork_at is not None:
+            checked_fork_at = _validate_fork_at(fork_at)
+            if coerced_mode in {TapeMode.REPLAY, TapeMode.NONE}:
+                raise ValueError(
+                    f"fork_at cannot be used with mode={coerced_mode.value!r}; "
+                    "expected 'once', 'record', or 'new_episodes'"
+                )
+        checked_fork_output: Path | None = None
+        checked_fork_output_key: str | None = None
+        if fork_output is not None:
+            if store is not None:
+                raw_out_key = str(fork_output)
+                if not raw_out_key.strip() or Path(raw_out_key).name in {"", ".", ".."}:
+                    raise ValueError("fork_output must be a non-empty store key")
+                resolve_fn = getattr(store, "_resolve_key", None)
+                if callable(resolve_fn):
+                    resolve_fn(raw_out_key)
+                checked_fork_output = Path(raw_out_key)
+                checked_fork_output_key = raw_out_key
+            else:
+                checked_fork_output = _validate_fork_output_path(fork_output)
+                checked_fork_output_key = str(fork_output)
         self.cassette_path = Path(cassette_path)
-        self.mode = TapeMode.coerce(mode)
+        self.mode = coerced_mode
+        self.fork_at: int | None = checked_fork_at
+        self.fork_output: Path | None = checked_fork_output
+        self._fork_output_key: str | None = checked_fork_output_key
         self.custom_pricing = custom_pricing
         self.extra_sensitive_headers = tuple(extra_sensitive_headers)
         self._compiled_sensitive_headers = compile_sensitive_headers(self.extra_sensitive_headers)
@@ -665,7 +697,7 @@ class TapeSession:
         self.custom_matcher = custom_matcher
         self.on_replay = on_replay
         self.on_record = on_record
-        self.metadata: dict[str, Any] = dict(metadata) if metadata else {}
+        self.metadata: dict[str, Any] = copy.deepcopy(metadata) if metadata else {}
         self.store = store
         self._store_key = str(cassette_path)
         self.max_interactions = max_interactions
@@ -691,6 +723,8 @@ class TapeSession:
         self._replay_call_seq = 0
         self._known_fingerprints: dict[str, int] = {}
         self._all_loaded_requests: list[RecordedRequest] = []
+        self._fork_slot_seq = 0
+        self._fork_prefix_slots: dict[int, Interaction] = {}
         self._is_replaying = False
         self._is_recording = False
         self._active = False
@@ -721,11 +755,28 @@ class TapeSession:
             self._replay_call_seq = 0
             self._known_fingerprints.clear()
             self._all_loaded_requests.clear()
+            self._fork_slot_seq = 0
+            self._fork_prefix_slots.clear()
 
         try:
             if self.mode is TapeMode.NONE:
                 self._is_replaying = False
                 self._is_recording = False
+                return
+
+            if self.fork_at is not None:
+                cassette = self._load_cassette()
+                _validate_fork_at(self.fork_at, max_len=len(cassette.interactions))
+                prefix_cassette = Cassette(
+                    path=cassette.path,
+                    interactions=copy.deepcopy(cassette.interactions[: self.fork_at]),
+                    recorded_at=cassette.recorded_at,
+                    metadata=copy.deepcopy(cassette.metadata),
+                )
+                self._load_replay_queues(prefix_cassette)
+                self._existing_metadata = copy.deepcopy(cassette.metadata)
+                self._is_replaying = self.fork_at > 0
+                self._is_recording = True
                 return
 
             if self.mode is TapeMode.REPLAY:
@@ -848,6 +899,55 @@ class TapeSession:
                                 pass
                             self._ctx_token = None
 
+    def _is_in_place_fork(self) -> bool:
+        if self.fork_at is None:
+            return False
+        if self.store is not None:
+            if self._fork_output_key is None or self._fork_output_key == self._store_key:
+                return True
+            resolve_fn = getattr(self.store, "_resolve_key", None)
+            if callable(resolve_fn):
+                return bool(resolve_fn(self._fork_output_key) == resolve_fn(self._store_key))
+            return False
+        if self.fork_output is None:
+            return True
+        return self.fork_output.resolve() == self.cassette_path.resolve()
+
+    def _build_cassette_for_save(
+        self, target: Path
+    ) -> tuple[Cassette, list[Interaction], list[Interaction]]:
+        with self._lock:
+            recorded_copy = list(self._recorded)
+            existing_copy = list(self._existing_interactions)
+            existing_meta_copy = copy.deepcopy(self._existing_metadata)
+            prefix_copy = [self._fork_prefix_slots[k] for k in sorted(self._fork_prefix_slots)]
+
+        if self.fork_at is not None:
+            combined = [*prefix_copy, *recorded_copy]
+            source_ref = self._store_key if self.store is not None else str(self.cassette_path)
+            merged_meta: dict[str, Any] = {
+                **existing_meta_copy,
+                **copy.deepcopy(self.metadata),
+                "forked_from": {"source": source_ref, "fork_at": self.fork_at},
+                "rhinotape_version": __version__,
+            }
+        elif self.mode is TapeMode.NEW_EPISODES:
+            combined = [*existing_copy, *recorded_copy]
+            merged_meta = {
+                **existing_meta_copy,
+                **copy.deepcopy(self.metadata),
+                "rhinotape_version": __version__,
+            }
+        else:
+            combined = recorded_copy if self._is_recording else list(self.interactions)
+            merged_meta = {**copy.deepcopy(self.metadata), "rhinotape_version": __version__}
+
+        return (
+            Cassette(path=target, interactions=combined, metadata=merged_meta),
+            prefix_copy,
+            recorded_copy,
+        )
+
     def _finalize(self, *, exc_occurred: bool = False) -> None:
         try:
             self._uninstall_httpx_patch()
@@ -860,49 +960,49 @@ class TapeSession:
             return
         if exc_occurred and not self.save_on_error:
             return
-        with self._lock:
-            recorded_copy = list(self._recorded)
-            existing_copy = list(self._existing_interactions)
-            existing_meta_copy = dict(self._existing_metadata)
-        should_save = bool(recorded_copy) or (self.mode is TapeMode.RECORD and not exc_occurred)
+        default_target = (
+            self.fork_output
+            if (self.fork_at is not None and self.fork_output is not None)
+            else self.cassette_path
+        )
+        cassette, prefix_copy, recorded_copy = self._build_cassette_for_save(default_target)
+        if self.fork_at is not None:
+            if self._is_in_place_fork():
+                if exc_occurred:
+                    should_save = bool(recorded_copy)
+                else:
+                    should_save = len(prefix_copy) >= self.fork_at or bool(recorded_copy)
+            else:
+                should_save = not exc_occurred or bool(prefix_copy or recorded_copy)
+        else:
+            should_save = bool(recorded_copy) or (self.mode is TapeMode.RECORD and not exc_occurred)
         if should_save:
-            combined = (
-                [*existing_copy, *recorded_copy]
-                if self.mode is TapeMode.NEW_EPISODES
-                else recorded_copy
-            )
-            merged_meta = (
-                {**existing_meta_copy, **self.metadata, "rhinotape_version": __version__}
-                if self.mode is TapeMode.NEW_EPISODES
-                else {**self.metadata, "rhinotape_version": __version__}
-            )
-            cassette = Cassette(
-                path=self.cassette_path,
-                interactions=combined,
-                metadata=merged_meta,
-            )
-            self._save_cassette(cassette)
+            if self.store is not None:
+                dest_key = (
+                    self._fork_output_key
+                    if (self.fork_at is not None and self._fork_output_key is not None)
+                    else self._store_key
+                )
+                self.store.save(dest_key, cassette)
+            else:
+                cassette.save()
 
     def save(self, path: str | Path | None = None) -> Path:
         """Explicitly flush recorded interactions to disk or store (default: self.cassette_path)."""
-        target = Path(path) if path is not None else self.cassette_path
-        with self._lock:
-            recorded_copy = list(self._recorded)
-            existing_copy = list(self._existing_interactions)
-            existing_meta_copy = dict(self._existing_metadata)
-        combined = (
-            [*existing_copy, *recorded_copy]
-            if self.mode is TapeMode.NEW_EPISODES
-            else (recorded_copy if self._is_recording else list(self.interactions))
+        default_target = (
+            self.fork_output
+            if (self.fork_at is not None and self.fork_output is not None)
+            else self.cassette_path
         )
-        merged_meta = (
-            {**existing_meta_copy, **self.metadata, "rhinotape_version": __version__}
-            if self.mode is TapeMode.NEW_EPISODES
-            else {**self.metadata, "rhinotape_version": __version__}
-        )
-        cassette = Cassette(path=target, interactions=combined, metadata=merged_meta)
+        target = Path(path) if path is not None else default_target
+        cassette, _, _ = self._build_cassette_for_save(target)
         if path is None and self.store is not None:
-            self.store.save(self._store_key, cassette)
+            dest_key = (
+                self._fork_output_key
+                if (self.fork_at is not None and self._fork_output_key is not None)
+                else self._store_key
+            )
+            self.store.save(dest_key, cassette)
         else:
             cassette.save()
         return target
@@ -1003,23 +1103,44 @@ class TapeSession:
             body_bytes=body_bytes,
         )
 
-    def _pop_replay_interaction(self, recorded_req: RecordedRequest) -> Interaction:
+    def _pop_replay_or_fork_slot(
+        self,
+        recorded_req: RecordedRequest,
+        *,
+        acquire_slot: bool,
+    ) -> tuple[Interaction | None, bool]:
+        repeat_allowed = self.allow_playback_repeats and self.fork_at is None
+        on_replay_cb = self.on_replay
+        custom_pos: int | None = None
+        popped_from_custom = False
+        target_queue: deque[tuple[int, Interaction]] | None = None
+        popped_from_queue = False
+        fork_slot_id: int | None = None
+
         with self._lock:
+            if self.fork_at is not None and len(self._fork_prefix_slots) >= self.fork_at:
+                self._check_recording_guardrails_locked(include_inflight=True)
+                if acquire_slot and self._is_recording:
+                    self._inflight_recordings += 1
+                    return None, True
+                return None, False
+
             if self.custom_matcher is not None:
-                matched: Interaction | None = None
-                for pos, (orig_idx, candidate) in enumerate(self._custom_replay_list):
+                matched_pair: tuple[int, Interaction] | None = None
+                for pos, (candidate_idx, candidate) in enumerate(self._custom_replay_list):
                     if self.custom_matcher(candidate.request, recorded_req):
-                        has_later_match = self.allow_playback_repeats and any(
+                        has_later_match = repeat_allowed and any(
                             self.custom_matcher(later.request, recorded_req)
                             for _, later in self._custom_replay_list[pos + 1 :]
                         )
-                        if self.allow_playback_repeats and not has_later_match:
-                            matched = candidate
+                        if repeat_allowed and not has_later_match:
+                            matched_pair = (candidate_idx, candidate)
                         else:
-                            _, matched = self._custom_replay_list.pop(pos)
-                        self._consumed_indices.add(orig_idx)
+                            custom_pos = pos
+                            popped_from_custom = True
+                            matched_pair = self._custom_replay_list.pop(pos)
                         break
-                if matched is None:
+                if matched_pair is None:
                     closest = find_closest_request(
                         recorded_req,
                         self._all_loaded_requests,
@@ -1040,7 +1161,7 @@ class TapeSession:
                         closest=closest,
                         diff_text=diff_text,
                     )
-                interaction = matched
+                orig_idx, orig_interaction = matched_pair
             else:
                 queue = self._replay_queues.get(recorded_req.fingerprint)
                 if not queue:
@@ -1075,18 +1196,30 @@ class TapeSession:
                         diff_text=diff_text,
                     )
 
-                orig_idx, interaction = (
-                    queue[0]
-                    if (self.allow_playback_repeats and len(queue) == 1)
-                    else queue.popleft()
-                )
-                self._consumed_indices.add(orig_idx)
+                if repeat_allowed and len(queue) == 1:
+                    orig_idx, orig_interaction = queue[0]
+                else:
+                    target_queue = queue
+                    popped_from_queue = True
+                    orig_idx, orig_interaction = queue.popleft()
 
+            was_already_consumed = orig_idx in self._consumed_indices
+            self._consumed_indices.add(orig_idx)
             call_idx = self._replay_call_seq
             self._replay_call_seq += 1
+            if self.fork_at is not None:
+                fork_slot_id = self._fork_slot_seq
+                self._fork_slot_seq += 1
+                self._fork_prefix_slots[fork_slot_id] = orig_interaction
+                self._is_replaying = len(self._fork_prefix_slots) < self.fork_at
 
-        if self.on_replay is not None:
-            transformed = self.on_replay(interaction, call_idx)
+            if on_replay_cb is None:
+                self._interactions.append(orig_interaction)
+                return orig_interaction, False
+
+        interaction = orig_interaction
+        try:
+            transformed = on_replay_cb(interaction, call_idx)
             if transformed is not None:
                 if not isinstance(transformed, Interaction):
                     raise TypeError(
@@ -1094,10 +1227,35 @@ class TapeSession:
                         f"got {type(transformed).__name__}"
                     )
                 interaction = transformed
+        except BaseException:
+            with self._lock:
+                if popped_from_custom and custom_pos is not None:
+                    insert_at = min(custom_pos, len(self._custom_replay_list))
+                    self._custom_replay_list.insert(insert_at, (orig_idx, orig_interaction))
+                elif popped_from_queue and target_queue is not None:
+                    target_queue.appendleft((orig_idx, orig_interaction))
+                if not was_already_consumed:
+                    self._consumed_indices.discard(orig_idx)
+                if fork_slot_id is not None and self.fork_at is not None:
+                    self._fork_prefix_slots.pop(fork_slot_id, None)
+                    self._is_replaying = len(self._fork_prefix_slots) < self.fork_at
+            raise
 
         with self._lock:
             self._interactions.append(interaction)
-        return interaction
+            if fork_slot_id is not None:
+                self._fork_prefix_slots[fork_slot_id] = interaction
+        return interaction, False
+
+    def _pop_replay_interaction(self, recorded_req: RecordedRequest) -> Interaction:
+        matched, _ = self._pop_replay_or_fork_slot(recorded_req, acquire_slot=False)
+        if matched is None:
+            raise UnmatchedRequestError(
+                f"Replay prefix already exhausted at fork_at={self.fork_at} for "
+                f"{recorded_req.method} {recorded_req.url}.",
+                incoming=recorded_req,
+            )
+        return matched
 
     def _check_recording_guardrails_locked(self, *, include_inflight: bool = True) -> None:
         recorded_count = len(self._recorded)
@@ -1152,6 +1310,8 @@ class TapeSession:
         self, recorded_req: RecordedRequest
     ) -> tuple[Interaction | None, bool]:
         """Match replay queue or atomically acquire a live recording slot."""
+        if self.fork_at is not None:
+            return self._pop_replay_or_fork_slot(recorded_req, acquire_slot=True)
         if not self._is_replaying:
             return None, self._acquire_recording_slot()
         if self._is_recording:
@@ -1163,6 +1323,9 @@ class TapeSession:
 
     def _match_replay_or_none(self, recorded_req: RecordedRequest) -> Interaction | None:
         """Return matched replay Interaction, None if recording/new_episodes miss, or raise."""
+        if self.fork_at is not None:
+            matched, _ = self._pop_replay_or_fork_slot(recorded_req, acquire_slot=False)
+            return matched
         if not self._is_replaying:
             if self._is_recording:
                 self._check_recording_guardrails()
@@ -1669,7 +1832,33 @@ class TapeSession:
 
     @property
     def is_replaying(self) -> bool:
-        return self._is_replaying
+        with self._lock:
+            return self._is_replaying
+
+    @property
+    def is_forked(self) -> bool:
+        return self.fork_at is not None
+
+    @property
+    def fork_reached(self) -> bool:
+        if self.fork_at is None:
+            return False
+        with self._lock:
+            return len(self._fork_prefix_slots) >= self.fork_at
+
+    @property
+    def fork_prefix_count(self) -> int:
+        if self.fork_at is None:
+            return 0
+        with self._lock:
+            return len(self._fork_prefix_slots)
+
+    @property
+    def fork_live_count(self) -> int:
+        if self.fork_at is None:
+            return 0
+        with self._lock:
+            return len(self._recorded)
 
     def export_summary(self) -> dict[str, Any]:
         """Return a JSON-serializable summary of interactions observed in this session."""
@@ -1856,7 +2045,7 @@ class TapeSession:
 
     def assert_no_unused_interactions(self) -> None:
         """Assert that all recorded interactions in the cassette were consumed during replay."""
-        if not self._is_replaying:
+        if not self._is_replaying and self.fork_at is None:
             return
         with self._lock:
             remaining = max(0, self._total_loaded_count - len(self._consumed_indices))
@@ -2220,6 +2409,8 @@ def tape(
     replay_latency_scale: float = 0.0,
     allow_playback_repeats: bool = False,
     save_on_error: bool = False,
+    fork_at: int | None = None,
+    fork_output: str | Path | None = None,
     patch_httpx: bool = True,
     patch_requests: bool = True,
     patch_aiohttp: bool = True,
@@ -2255,6 +2446,8 @@ def tape(
         replay_latency_scale=replay_latency_scale,
         allow_playback_repeats=allow_playback_repeats,
         save_on_error=save_on_error,
+        fork_at=fork_at,
+        fork_output=fork_output,
         patch_httpx=patch_httpx,
         patch_requests=patch_requests,
         patch_aiohttp=patch_aiohttp,
@@ -2266,6 +2459,8 @@ def use_tape(
     cassette_path: str | Path,
     *,
     mode: TapeMode | str = TapeMode.ONCE,
+    fork_at: int | None = None,
+    fork_output: str | Path | None = None,
     **session_kwargs: Any,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """Decorator that wraps a sync or async function inside a TapeSession."""
@@ -2275,14 +2470,26 @@ def use_tape(
 
             @functools.wraps(fn)
             async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
-                async with TapeSession(cassette_path, mode=mode, **session_kwargs):
+                async with TapeSession(
+                    cassette_path,
+                    mode=mode,
+                    fork_at=fork_at,
+                    fork_output=fork_output,
+                    **session_kwargs,
+                ):
                     return await fn(*args, **kwargs)
 
             return async_wrapper  # type: ignore[return-value]
 
         @functools.wraps(fn)
         def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-            with TapeSession(cassette_path, mode=mode, **session_kwargs):
+            with TapeSession(
+                cassette_path,
+                mode=mode,
+                fork_at=fork_at,
+                fork_output=fork_output,
+                **session_kwargs,
+            ):
                 return fn(*args, **kwargs)
 
         return sync_wrapper
