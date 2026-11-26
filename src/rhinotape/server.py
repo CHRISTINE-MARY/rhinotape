@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import codecs
+import copy
 import http.server
 import json
 import math
+import random
 import re
+import select
+import socket
 import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import httpx
 
@@ -41,6 +45,7 @@ from rhinotape.scrubbing import (
     scrub_url,
     validate_match_on,
 )
+from rhinotape.server_ui import render_live_console_html
 
 _STRIP_HEADERS = frozenset(
     {"content-encoding", "transfer-encoding", "content-length", "connection"}
@@ -79,6 +84,91 @@ _VALID_ASSERT_KEYS = frozenset(
         "no_unused_interactions",
     }
 )
+_VALID_CHAOS_KEYS = frozenset(
+    {
+        "enabled",
+        "fail_status",
+        "fail_rate",
+        "seed",
+        "extra_latency_ms",
+        "corrupt_json",
+        "truncate_stream_chunks",
+    }
+)
+_VALID_PATCH_KEYS = frozenset({"status_code", "body", "headers", "latency_ms"})
+_MAX_EVENT_HISTORY = 200
+_MAX_SSE_SUBSCRIBERS = 16
+_CORRUPT_JSON_BYTES = b'{"choices":[{"message":'
+_UI_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'"
+)
+
+
+_SSE_EVENT_BOUNDARY_RE = re.compile(rb"\r?\n\r?\n")
+
+
+def _extract_complete_sse_events(buf: bytearray) -> list[bytes]:
+    """Pop complete SSE frames (delimited by blank lines) from `buf` in place."""
+    events: list[bytes] = []
+    while True:
+        match = _SSE_EVENT_BOUNDARY_RE.search(buf)
+        if match is None:
+            break
+        end = match.end()
+        events.append(bytes(buf[:end]))
+        del buf[:end]
+    return events
+
+
+def _default_chaos_state() -> dict[str, Any]:
+    return {
+        "enabled": False,
+        "fail_status": None,
+        "fail_rate": 1.0,
+        "seed": None,
+        "extra_latency_ms": 0.0,
+        "corrupt_json": False,
+        "truncate_stream_chunks": None,
+    }
+
+
+def _serialize_interaction_detail(
+    inter: Interaction,
+    *,
+    index: int | None = None,
+    source: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "method": inter.request.method,
+        "url": inter.request.url,
+        "status_code": inter.response.status_code,
+        "latency_ms": round(inter.latency_ms, 2) if math.isfinite(inter.latency_ms) else 0.0,
+        "provider": inter.llm.provider,
+        "model": inter.llm.model,
+        "usage": inter.llm.usage.to_dict(),
+        "estimated_cost_usd": round(inter.llm.estimated_cost_usd, 8)
+        if math.isfinite(inter.llm.estimated_cost_usd)
+        else 0.0,
+        "tool_calls": [tc.to_dict() for tc in inter.llm.tool_calls],
+        "text": inter.llm.text,
+        "thinking": inter.llm.thinking,
+        "is_stream": inter.llm.is_stream,
+        "request_headers": dict(inter.request.headers),
+        "request_body": inter.request.body,
+        "response_headers": dict(inter.response.headers),
+        "response_body": inter.response.body,
+        "body_encoding": inter.response.body_encoding,
+        "stream_chunks": (
+            list(inter.response.stream_chunks) if inter.response.stream_chunks is not None else None
+        ),
+    }
+    if index is not None:
+        payload["index"] = index
+    if source is not None:
+        payload["source"] = source
+    return payload
 
 
 def _extract_path_and_query(raw_target: str) -> tuple[str, str]:
@@ -148,6 +238,7 @@ class TapeReplayServer:
         redact_url_patterns: Iterable[str | re.Pattern[str]] = (),
         custom_pricing: dict[str, ModelPrice] | None = None,
         enable_cors: bool = False,
+        enable_ui: bool = False,
         cassette_dir: str | Path | None = None,
         auto_save: bool = True,
         replay_latency_scale: float = 0.0,
@@ -214,6 +305,7 @@ class TapeReplayServer:
         self._has_body_redaction = bool(self.redact_fields or self._compiled_redact_patterns)
         self.custom_pricing = custom_pricing
         self.enable_cors = bool(enable_cors)
+        self.enable_ui = bool(enable_ui)
         self.auto_save = bool(auto_save)
         self.replay_latency_scale = float(replay_latency_scale)
         self.max_request_bytes = max_request_bytes
@@ -247,6 +339,15 @@ class TapeReplayServer:
         self._httpd: http.server.ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._http_client: httpx.Client | None = None
+        self._chaos: dict[str, Any] = _default_chaos_state()
+        self._chaos_rng = random.Random()
+        self._stop_event = threading.Event()
+        self._events_cond = threading.Condition()
+        self._event_history: deque[tuple[int, str, dict[str, Any]]] = deque(
+            maxlen=_MAX_EVENT_HISTORY
+        )
+        self._next_event_seq = 1
+        self._active_sse_subscribers = 0
 
         self._configure_source(source, self.mode)
 
@@ -604,6 +705,13 @@ class TapeReplayServer:
             should_autosave = self.auto_save and self._active_cassette_path is not None
         if should_autosave:
             self.save_cassette()
+        self._publish_event(
+            "interaction",
+            {
+                "type": "interaction",
+                **_serialize_interaction_detail(inter, source="live"),
+            },
+        )
         return inter
 
     def _resolve_safe_cassette_path(self, raw_rel: Any) -> Path | None:
@@ -664,8 +772,12 @@ class TapeReplayServer:
         """Reset replay queues, counters, and observed interactions."""
         reload_path: Path | None = None
         with self._lock:
+            should_reload_disk = (not self._is_replaying) or (
+                bool(self._recorded) and self.auto_save
+            )
             if (
-                self.mode in {TapeMode.ONCE, TapeMode.NEW_EPISODES}
+                should_reload_disk
+                and self.mode in {TapeMode.ONCE, TapeMode.NEW_EPISODES}
                 and self._active_cassette_path is not None
                 and self._active_cassette_path.is_file()
             ):
@@ -690,33 +802,329 @@ class TapeReplayServer:
             self._unmatched_count = 0
             self._dirty = False
             self._rebuild_queues_locked()
-            return {"status": "reset", "loaded_interactions": self._loaded_count}
+            loaded_after = self._loaded_count
+        self._publish_event("reset", {"type": "reset", "loaded_interactions": loaded_after})
+        return {"status": "reset", "loaded_interactions": loaded_after}
+
+    def _publish_event(self, event_type: str, payload: dict[str, Any]) -> None:
+        with self._events_cond:
+            seq = self._next_event_seq
+            self._next_event_seq += 1
+            self._event_history.append((seq, event_type, payload))
+            self._events_cond.notify_all()
+
+    def chaos_state(self) -> dict[str, Any]:
+        """Return a snapshot of the active live chaos configuration."""
+        with self._lock:
+            return dict(self._chaos)
+
+    def update_chaos(self, spec: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        """Validate and atomically replace live chaos configuration."""
+        unknown = [k for k in spec if k not in _VALID_CHAOS_KEYS]
+        if unknown:
+            return (
+                400,
+                {
+                    "error": "invalid_chaos_config",
+                    "detail": f"Unknown chaos key(s): {sorted(unknown)}",
+                },
+            )
+
+        enabled = spec.get("enabled", True)
+        if not isinstance(enabled, bool):
+            return 400, {"error": "invalid_chaos_config", "detail": "enabled must be a boolean."}
+
+        fail_status = spec.get("fail_status", None)
+        if fail_status is not None and (
+            isinstance(fail_status, bool)
+            or not isinstance(fail_status, int)
+            or not (400 <= fail_status <= 599)
+        ):
+            return (
+                400,
+                {
+                    "error": "invalid_chaos_config",
+                    "detail": "fail_status must be an integer in 400..599 or null.",
+                },
+            )
+
+        raw_rate = spec.get("fail_rate", 1.0)
+        if (
+            isinstance(raw_rate, bool)
+            or not isinstance(raw_rate, (int, float))
+            or not math.isfinite(raw_rate)
+            or not (0.0 <= float(raw_rate) <= 1.0)
+        ):
+            return (
+                400,
+                {
+                    "error": "invalid_chaos_config",
+                    "detail": "fail_rate must be a finite float between 0.0 and 1.0.",
+                },
+            )
+        fail_rate = float(raw_rate)
+
+        seed = spec.get("seed", None)
+        if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
+            return (
+                400,
+                {"error": "invalid_chaos_config", "detail": "seed must be an integer or null."},
+            )
+
+        raw_lat = spec.get("extra_latency_ms", 0.0)
+        if (
+            isinstance(raw_lat, bool)
+            or not isinstance(raw_lat, (int, float))
+            or not math.isfinite(raw_lat)
+            or float(raw_lat) < 0.0
+        ):
+            return (
+                400,
+                {
+                    "error": "invalid_chaos_config",
+                    "detail": "extra_latency_ms must be a finite float >= 0.0.",
+                },
+            )
+        extra_latency_ms = float(raw_lat)
+
+        corrupt_json = spec.get("corrupt_json", False)
+        if not isinstance(corrupt_json, bool):
+            return (
+                400,
+                {"error": "invalid_chaos_config", "detail": "corrupt_json must be a boolean."},
+            )
+
+        trunc = spec.get("truncate_stream_chunks", None)
+        if trunc is not None and (
+            isinstance(trunc, bool) or not isinstance(trunc, int) or trunc < 0
+        ):
+            return (
+                400,
+                {
+                    "error": "invalid_chaos_config",
+                    "detail": "truncate_stream_chunks must be an integer >= 0 or null.",
+                },
+            )
+
+        new_state: dict[str, Any] = {
+            "enabled": enabled,
+            "fail_status": fail_status,
+            "fail_rate": fail_rate,
+            "seed": seed,
+            "extra_latency_ms": extra_latency_ms,
+            "corrupt_json": corrupt_json,
+            "truncate_stream_chunks": trunc,
+        }
+        with self._lock:
+            self._chaos = dict(new_state)
+            self._chaos_rng = random.Random(seed)
+        self._publish_event("chaos", {"type": "chaos", "chaos": new_state})
+        return 200, new_state
+
+    def reset_chaos(self) -> dict[str, Any]:
+        """Reset and disable live chaos configuration."""
+        clean = _default_chaos_state()
+        with self._lock:
+            self._chaos = dict(clean)
+            self._chaos_rng = random.Random()
+        self._publish_event("chaos", {"type": "chaos", "chaos": clean})
+        return clean
+
+    def _sample_chaos_action(self) -> dict[str, Any]:
+        with self._lock:
+            cfg = self._chaos
+            if not cfg["enabled"]:
+                return {"enabled": False}
+            fail_status: int | None = cfg["fail_status"]
+            chosen_fail: int | None = None
+            if fail_status is not None:
+                rate = float(cfg["fail_rate"])
+                if rate >= 1.0 or (rate > 0.0 and self._chaos_rng.random() < rate):
+                    chosen_fail = fail_status
+            return {
+                "enabled": True,
+                "fail_status": chosen_fail,
+                "extra_latency_ms": float(cfg["extra_latency_ms"]),
+                "corrupt_json": bool(cfg["corrupt_json"]),
+                "truncate_stream_chunks": cfg["truncate_stream_chunks"],
+            }
+
+    def patch_interaction(self, index: int, spec: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        """Patch a loaded cassette interaction in memory without modifying source file on disk."""
+        unknown = [k for k in spec if k not in _VALID_PATCH_KEYS]
+        if unknown:
+            return (
+                400,
+                {
+                    "error": "invalid_patch_payload",
+                    "detail": f"Unknown patch field(s): {sorted(unknown)}",
+                },
+            )
+
+        if "status_code" in spec:
+            sc = spec["status_code"]
+            if isinstance(sc, bool) or not isinstance(sc, int) or not (100 <= sc <= 599):
+                return (
+                    400,
+                    {
+                        "error": "invalid_patch_payload",
+                        "detail": "status_code must be an integer in 100..599.",
+                    },
+                )
+
+        if "latency_ms" in spec:
+            lat = spec["latency_ms"]
+            if (
+                isinstance(lat, bool)
+                or not isinstance(lat, (int, float))
+                or not math.isfinite(lat)
+                or float(lat) < 0.0
+            ):
+                return (
+                    400,
+                    {
+                        "error": "invalid_patch_payload",
+                        "detail": "latency_ms must be a finite float >= 0.0.",
+                    },
+                )
+
+        if "headers" in spec:
+            hdrs = spec["headers"]
+            if not isinstance(hdrs, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in hdrs.items()
+            ):
+                return (
+                    400,
+                    {
+                        "error": "invalid_patch_payload",
+                        "detail": "headers must be a JSON object mapping string keys to strings.",
+                    },
+                )
+            for hk, hv in hdrs.items():
+                if (
+                    not hk
+                    or any(ch in hk for ch in " \t\r\n:")
+                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in hk)
+                    or "\r" in hv
+                    or "\n" in hv
+                ):
+                    return (
+                        400,
+                        {
+                            "error": "invalid_patch_payload",
+                            "detail": "headers contain invalid characters or CRLF sequences.",
+                        },
+                    )
+
+        with self._lock:
+            if index < 0 or index >= len(self._initial_interactions):
+                return 404, {"error": "interaction_not_found", "index": index}
+            orig = self._initial_interactions[index]
+
+        new_status = (
+            int(spec["status_code"]) if "status_code" in spec else orig.response.status_code
+        )
+        new_latency = float(spec["latency_ms"]) if "latency_ms" in spec else orig.latency_ms
+        new_headers = dict(spec["headers"]) if "headers" in spec else dict(orig.response.headers)
+
+        if "body" in spec:
+            raw_new_body = spec["body"]
+            new_chunks: tuple[str, ...] | None = None
+            if raw_new_body is None:
+                new_body: Any = None
+                new_encoding = "empty"
+            elif isinstance(raw_new_body, str):
+                new_body = raw_new_body
+                new_encoding = "text"
+            else:
+                try:
+                    json.dumps(raw_new_body, allow_nan=False)
+                except (TypeError, ValueError):
+                    return (
+                        400,
+                        {
+                            "error": "invalid_patch_payload",
+                            "detail": "body must be valid JSON-serializable data.",
+                        },
+                    )
+                new_body = copy.deepcopy(raw_new_body)
+                new_encoding = "json"
+            if "headers" not in spec:
+                ct_keys = [k for k in new_headers if k.lower() == "content-type"]
+                for k in ct_keys:
+                    del new_headers[k]
+                if new_encoding == "json":
+                    new_headers["content-type"] = "application/json"
+                elif new_encoding == "text":
+                    new_headers["content-type"] = "text/plain; charset=utf-8"
+        else:
+            new_body = orig.response.body
+            new_encoding = orig.response.body_encoding
+            new_chunks = orig.response.stream_chunks
+
+        ct = ""
+        for k, v in new_headers.items():
+            if k.lower() == "content-type":
+                ct = v
+                break
+        new_llm = parse_llm_interaction(
+            url=orig.request.url,
+            request_body=orig.request.body,
+            response_body=None if new_chunks is not None else new_body,
+            custom_pricing=self.custom_pricing,
+            stream_chunks=new_chunks,
+            content_type=ct,
+        )
+        patched = Interaction(
+            request=orig.request,
+            response=RecordedResponse(
+                status_code=new_status,
+                headers=new_headers,
+                body=new_body,
+                body_encoding=new_encoding,
+                stream_chunks=new_chunks,
+            ),
+            latency_ms=new_latency,
+            llm=new_llm,
+        )
+
+        with self._lock:
+            if index < 0 or index >= len(self._initial_interactions):
+                return 404, {"error": "interaction_not_found", "index": index}
+            self._initial_interactions[index] = patched
+            fp = self._compute_interaction_fp(patched)
+            found_in_queue = False
+            for q in self._queues.values():
+                for pos, (orig_idx, _old_inter) in enumerate(q):
+                    if orig_idx == index:
+                        q[pos] = (orig_idx, patched)
+                        found_in_queue = True
+            if not found_in_queue:
+                self._queues[fp].append((index, patched))
+                self._consumed_indices.discard(index)
+
+        serialized = _serialize_interaction_detail(patched, index=index)
+        self._publish_event(
+            "patch",
+            {
+                "type": "patch",
+                "index": index,
+                "status_code": patched.response.status_code,
+                "interaction": serialized,
+            },
+        )
+        return 200, {"status": "patched", "index": index, "interaction": serialized}
 
     def interactions_summary(self) -> dict[str, Any]:
         with self._lock:
             snapshot = list(self._observed_interactions)
-        items = [
-            {
-                "method": inter.request.method,
-                "url": inter.request.url,
-                "status_code": inter.response.status_code,
-                "latency_ms": round(inter.latency_ms, 2)
-                if math.isfinite(inter.latency_ms)
-                else 0.0,
-                "provider": inter.llm.provider,
-                "model": inter.llm.model,
-                "usage": inter.llm.usage.to_dict(),
-                "estimated_cost_usd": round(inter.llm.estimated_cost_usd, 8)
-                if math.isfinite(inter.llm.estimated_cost_usd)
-                else 0.0,
-                "tool_calls": [tc.to_dict() for tc in inter.llm.tool_calls],
-                "text": inter.llm.text,
-                "thinking": inter.llm.thinking,
-                "is_stream": inter.llm.is_stream,
-            }
-            for inter in snapshot
+            loaded_snapshot = list(self._initial_interactions)
+        items = [_serialize_interaction_detail(inter) for inter in snapshot]
+        loaded_items = [
+            _serialize_interaction_detail(inter, index=idx)
+            for idx, inter in enumerate(loaded_snapshot)
         ]
-        return {"interactions": items}
+        return {"interactions": items, "loaded": loaded_items}
 
     def evaluate_assertions(self, spec: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         unknown = [k for k in spec if k not in _VALID_ASSERT_KEYS]
@@ -932,6 +1340,7 @@ class TapeReplayServer:
                 status_code: int,
                 payload: dict[str, Any],
                 *,
+                extra_headers: dict[str, str] | None = None,
                 close_conn: bool = False,
             ) -> None:
                 data = json.dumps(payload).encode("utf-8")
@@ -940,6 +1349,9 @@ class TapeReplayServer:
                 try:
                     self.send_response(status_code)
                     self._send_cors_headers()
+                    if extra_headers:
+                        for hk, hv in extra_headers.items():
+                            self.send_header(hk, hv)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(data)))
                     if close_conn:
@@ -949,6 +1361,142 @@ class TapeReplayServer:
                         self.wfile.write(data)
                 except (BrokenPipeError, ConnectionResetError):
                     self.close_connection = True
+
+            def _serve_ui(self) -> None:
+                if not server_ref.enable_ui:
+                    self._send_json(
+                        404,
+                        {
+                            "error": "ui_disabled",
+                            "detail": (
+                                "Live web console is disabled; pass enable_ui=True or "
+                                "start with `rhinotape serve --ui`."
+                            ),
+                        },
+                    )
+                    return
+                html_bytes = render_live_console_html().encode("utf-8")
+                try:
+                    self.send_response(200)
+                    self._send_cors_headers()
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(html_bytes)))
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Security-Policy", _UI_CSP)
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        self.wfile.write(html_bytes)
+                except (BrokenPipeError, ConnectionResetError):
+                    self.close_connection = True
+
+            def _is_client_disconnected(self) -> bool:
+                try:
+                    readable, _, _ = select.select([self.connection], [], [], 0.0)
+                    if not readable:
+                        return False
+                    peeked = self.connection.recv(1, socket.MSG_PEEK)
+                    return bool(peeked == b"")
+                except (BlockingIOError, InterruptedError):
+                    return False
+                except (OSError, ValueError):
+                    return True
+
+            def _serve_sse_events(self, req_query: str) -> None:
+                qs = parse_qs(req_query, keep_blank_values=True)
+                raw_replay = (qs.get("replay_history", ["0"])[0] or "0").strip().lower()
+                replay_history = raw_replay in {"1", "true", "yes", "on"}
+
+                max_events: int | None = None
+                if "max_events" in qs:
+                    raw_max = (qs["max_events"][0] or "").strip()
+                    if (
+                        not raw_max
+                        or not raw_max.isascii()
+                        or not re.fullmatch(r"[+-]?\d+", raw_max)
+                    ):
+                        self._send_json(400, {"error": "invalid_max_events"}, close_conn=True)
+                        return
+                    parsed_max = int(raw_max)
+                    if parsed_max <= 0:
+                        self._send_json(400, {"error": "invalid_max_events"}, close_conn=True)
+                        return
+                    max_events = parsed_max
+
+                with server_ref._events_cond:
+                    if server_ref._stop_event.is_set():
+                        self._send_json(503, {"error": "server_shutting_down"}, close_conn=True)
+                        return
+                    if server_ref._active_sse_subscribers >= _MAX_SSE_SUBSCRIBERS:
+                        self._send_json(
+                            503,
+                            {
+                                "error": "too_many_subscribers",
+                                "max_subscribers": _MAX_SSE_SUBSCRIBERS,
+                            },
+                            close_conn=True,
+                        )
+                        return
+                    server_ref._active_sse_subscribers += 1
+                    cursor = 0 if replay_history else server_ref._next_event_seq
+
+                try:
+                    self.close_connection = True
+                    self.send_response(200)
+                    self._send_cors_headers()
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache, no-store")
+                    self.send_header("Connection", "close")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.end_headers()
+                    if self.command == "HEAD":
+                        return
+                    self.wfile.write(b": connected\n\n")
+                    self.wfile.flush()
+
+                    emitted = 0
+                    idle_ticks = 0
+                    while not server_ref._stop_event.is_set():
+                        if self._is_client_disconnected():
+                            return
+                        with server_ref._events_cond:
+                            pending = [
+                                item for item in server_ref._event_history if item[0] >= cursor
+                            ]
+                            if not pending and not server_ref._stop_event.is_set():
+                                server_ref._events_cond.wait(timeout=0.1)
+                                pending = [
+                                    item for item in server_ref._event_history if item[0] >= cursor
+                                ]
+                        if server_ref._stop_event.is_set() or self._is_client_disconnected():
+                            return
+
+                        if pending:
+                            idle_ticks = 0
+                            for seq, ev_type, ev_data in pending:
+                                cursor = seq + 1
+                                frame = (
+                                    f"id: {seq}\nevent: {ev_type}\ndata: {json.dumps(ev_data)}\n\n"
+                                ).encode()
+                                self.wfile.write(frame)
+                                self.wfile.flush()
+                                emitted += 1
+                                if max_events is not None and emitted >= max_events:
+                                    return
+                                if server_ref._stop_event.is_set():
+                                    return
+                        else:
+                            idle_ticks += 1
+                            if idle_ticks >= 5:
+                                idle_ticks = 0
+                                self.wfile.write(b": keepalive\n\n")
+                                self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    self.close_connection = True
+                finally:
+                    with server_ref._events_cond:
+                        if server_ref._active_sse_subscribers > 0:
+                            server_ref._active_sse_subscribers -= 1
 
             def _read_exact(self, n: int) -> bytes | None:
                 chunks: list[bytes] = []
@@ -1031,10 +1579,18 @@ class TapeReplayServer:
                     return None
                 return self.rfile.read(length) if length > 0 else b""
 
-            def _handle_control_plane(self, method: str, req_path: str) -> bool:
+            def _handle_control_plane(
+                self, method: str, req_path: str, req_query: str = ""
+            ) -> bool:
                 if not req_path.startswith("/__tape__/"):
                     return False
 
+                if method in {"GET", "HEAD"} and req_path in {"/__tape__/ui", "/__tape__/ui/"}:
+                    self._serve_ui()
+                    return True
+                if method in {"GET", "HEAD"} and req_path == "/__tape__/events":
+                    self._serve_sse_events(req_query)
+                    return True
                 if method in {"GET", "HEAD"} and req_path == "/__tape__/health":
                     self._send_json(200, server_ref.health_payload())
                     return True
@@ -1043,6 +1599,45 @@ class TapeReplayServer:
                     return True
                 if method in {"GET", "HEAD"} and req_path == "/__tape__/interactions":
                     self._send_json(200, server_ref.interactions_summary())
+                    return True
+                if method in {"GET", "HEAD"} and req_path == "/__tape__/chaos":
+                    self._send_json(200, server_ref.chaos_state())
+                    return True
+
+                if method == "POST" and req_path == "/__tape__/chaos":
+                    body = self._read_request_body()
+                    if body is None:
+                        return True
+                    spec = _parse_json_object_strict(body) if body.strip() else {}
+                    if spec is None:
+                        self._send_json(400, {"error": "invalid_json"})
+                        return True
+                    code, chaos_res = server_ref.update_chaos(spec)
+                    self._send_json(code, chaos_res)
+                    return True
+
+                if method == "DELETE" and req_path == "/__tape__/chaos":
+                    body = self._read_request_body()
+                    if body is None:
+                        return True
+                    self._send_json(200, server_ref.reset_chaos())
+                    return True
+
+                if method in {"PATCH", "POST"} and req_path.startswith("/__tape__/interactions/"):
+                    raw_idx = req_path[len("/__tape__/interactions/") :]
+                    body = self._read_request_body()
+                    if body is None:
+                        return True
+                    if not re.fullmatch(r"-?\d+", raw_idx):
+                        self._send_json(400, {"error": "invalid_interaction_index"})
+                        return True
+                    idx = int(raw_idx)
+                    payload = _parse_json_object_strict(body)
+                    if payload is None:
+                        self._send_json(400, {"error": "invalid_json"})
+                        return True
+                    code, patch_res = server_ref.patch_interaction(idx, payload)
+                    self._send_json(code, patch_res)
                     return True
 
                 if method == "POST" and req_path == "/__tape__/reset":
@@ -1161,7 +1756,14 @@ class TapeReplayServer:
                 self._send_json(404, {"error": "unknown_control_endpoint", "path": req_path})
                 return True
 
-            def _proxy_and_record(self, method: str, body_bytes: bytes) -> None:
+            def _proxy_and_record(
+                self,
+                method: str,
+                body_bytes: bytes,
+                *,
+                corrupt_json: bool = False,
+                truncate_chunks: int | None = None,
+            ) -> None:
                 if server_ref.upstream_url is None:
                     self._send_json(502, {"error": "upstream_not_configured"})
                     return
@@ -1201,17 +1803,21 @@ class TapeReplayServer:
                     )
 
                     if is_sse:
-                        self.close_connection = True
-                        self.send_response(up_resp.status_code)
-                        self._send_cors_headers()
-                        self._write_filtered_headers(resp_headers_list)
-                        self.send_header("Connection", "close")
-                        self.end_headers()
-
                         utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
                         text_chunks: list[str] = []
                         recorded_bytes = 0
                         oversized = False
+                        sent_chunks = 0
+                        sse_wire_buf = bytearray()
+
+                        if not corrupt_json:
+                            self.close_connection = True
+                            self.send_response(up_resp.status_code)
+                            self._send_cors_headers()
+                            self._write_filtered_headers(resp_headers_list)
+                            self.send_header("Connection", "close")
+                            self.end_headers()
+
                         for raw_chunk in up_resp.iter_bytes():
                             if not raw_chunk:
                                 continue
@@ -1222,11 +1828,42 @@ class TapeReplayServer:
                                     text_chunks.append(decoded_piece)
                             else:
                                 oversized = True
+
+                            if corrupt_json:
+                                continue
+                            if truncate_chunks is None:
+                                try:
+                                    self.wfile.write(raw_chunk)
+                                    self.wfile.flush()
+                                except (BrokenPipeError, ConnectionResetError, OSError):
+                                    self.close_connection = True
+                                    return
+                            elif sent_chunks < truncate_chunks:
+                                sse_wire_buf.extend(raw_chunk)
+                                for event_bytes in _extract_complete_sse_events(sse_wire_buf):
+                                    if sent_chunks >= truncate_chunks:
+                                        break
+                                    try:
+                                        self.wfile.write(event_bytes)
+                                        self.wfile.flush()
+                                        sent_chunks += 1
+                                    except (BrokenPipeError, ConnectionResetError, OSError):
+                                        self.close_connection = True
+                                        return
+
+                        if (
+                            not corrupt_json
+                            and truncate_chunks is not None
+                            and sent_chunks < truncate_chunks
+                            and sse_wire_buf
+                        ):
                             try:
-                                self.wfile.write(raw_chunk)
+                                self.wfile.write(bytes(sse_wire_buf))
                                 self.wfile.flush()
-                            except (BrokenPipeError, ConnectionResetError):
+                            except (BrokenPipeError, ConnectionResetError, OSError):
+                                self.close_connection = True
                                 return
+
                         if not oversized:
                             tail = utf8_decoder.decode(b"", final=True)
                             if tail:
@@ -1243,6 +1880,24 @@ class TapeReplayServer:
                                 latency_ms=latency_ms,
                                 stream_chunks=text_chunks,
                             )
+
+                        if corrupt_json:
+                            try:
+                                self.send_response(up_resp.status_code)
+                                self._send_cors_headers()
+                                filtered_ct = [
+                                    (k, v)
+                                    for k, v in resp_headers_list
+                                    if k.lower() != "content-type"
+                                ]
+                                self._write_filtered_headers(filtered_ct)
+                                self.send_header("Content-Type", "application/json")
+                                self.send_header("Content-Length", str(len(_CORRUPT_JSON_BYTES)))
+                                self.end_headers()
+                                if self.command != "HEAD":
+                                    self.wfile.write(_CORRUPT_JSON_BYTES)
+                            except (BrokenPipeError, ConnectionResetError, OSError):
+                                self.close_connection = True
                         return
 
                     buf: list[bytes] = []
@@ -1271,19 +1926,30 @@ class TapeReplayServer:
                         resp_bytes=resp_bytes,
                         latency_ms=latency_ms,
                     )
-                    self.send_response(up_resp.status_code)
-                    self._send_cors_headers()
-                    self._write_filtered_headers(resp_headers_list)
-                    self.send_header("Content-Length", str(len(resp_bytes)))
-                    self.end_headers()
-                    if self.command != "HEAD" and resp_bytes:
-                        self.wfile.write(resp_bytes)
+                    wire_bytes = _CORRUPT_JSON_BYTES if corrupt_json else resp_bytes
+                    try:
+                        self.send_response(up_resp.status_code)
+                        self._send_cors_headers()
+                        if corrupt_json:
+                            filtered_hdrs = [
+                                (k, v) for k, v in resp_headers_list if k.lower() != "content-type"
+                            ]
+                            self._write_filtered_headers(filtered_hdrs)
+                            self.send_header("Content-Type", "application/json")
+                        else:
+                            self._write_filtered_headers(resp_headers_list)
+                        self.send_header("Content-Length", str(len(wire_bytes)))
+                        self.end_headers()
+                        if self.command != "HEAD" and wire_bytes:
+                            self.wfile.write(wire_bytes)
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        self.close_connection = True
                 finally:
                     up_resp.close()
 
             def _handle(self, method: str) -> None:
-                req_path, _req_query = _extract_path_and_query(self.path)
-                if self._handle_control_plane(method, req_path):
+                req_path, req_query = _extract_path_and_query(self.path)
+                if self._handle_control_plane(method, req_path, req_query):
                     return
 
                 body_bytes = self._read_request_body()
@@ -1292,6 +1958,60 @@ class TapeReplayServer:
                 clean_headers = scrub_headers(
                     self.headers.items(), compiled=server_ref._compiled_sensitive_headers
                 )
+
+                chaos_act = server_ref._sample_chaos_action()
+                extra_lat_ms = float(chaos_act.get("extra_latency_ms", 0.0))
+                if chaos_act.get("enabled") and extra_lat_ms > 0.0:
+                    if server_ref._stop_event.wait(timeout=extra_lat_ms / 1000.0):
+                        self._send_json(503, {"error": "server_shutting_down"}, close_conn=True)
+                        return
+
+                chaos_fail_status: int | None = chaos_act.get("fail_status")
+                if chaos_act.get("enabled") and chaos_fail_status is not None:
+                    fault_body = {
+                        "error": {
+                            "message": f"Chaos fault injected (HTTP {chaos_fail_status})",
+                            "type": "chaos_fault",
+                            "status": chaos_fail_status,
+                        }
+                    }
+                    fault_headers = {"Retry-After": "1"} if chaos_fail_status == 429 else None
+                    self._send_json(chaos_fail_status, fault_body, extra_headers=fault_headers)
+                    decoded_req, req_enc = decode_body_with_encoding(body_bytes)
+                    if server_ref._has_body_redaction and req_enc not in {"base64", "empty"}:
+                        decoded_req = redact_body(
+                            decoded_req,
+                            redact_fields=server_ref.redact_fields,
+                            redact_patterns=server_ref._compiled_redact_patterns,
+                        )
+                    safe_target = server_ref._build_scrubbed_synthetic_url(self.path)
+                    server_ref._publish_event(
+                        "interaction",
+                        {
+                            "type": "interaction",
+                            "source": "chaos",
+                            "method": method,
+                            "url": safe_target,
+                            "status_code": chaos_fail_status,
+                            "latency_ms": round(extra_lat_ms, 2),
+                            "provider": "chaos",
+                            "model": None,
+                            "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+                            "estimated_cost_usd": 0.0,
+                            "tool_calls": [],
+                            "text": "",
+                            "thinking": "",
+                            "is_stream": False,
+                            "request_headers": clean_headers,
+                            "request_body": decoded_req,
+                            "response_headers": fault_headers or {},
+                            "response_body": fault_body,
+                        },
+                    )
+                    return
+
+                corrupt_json = bool(chaos_act.get("corrupt_json", False))
+                truncate_chunks: int | None = chaos_act.get("truncate_stream_chunks")
 
                 with server_ref._lock:
                     is_replaying = server_ref._is_replaying
@@ -1306,11 +2026,27 @@ class TapeReplayServer:
                         count_unmatched=not is_recording,
                     )
                     if inter is not None:
-                        self._write_interaction(inter)
+                        self._write_interaction(
+                            inter,
+                            corrupt_json=corrupt_json,
+                            truncate_chunks=truncate_chunks,
+                        )
+                        server_ref._publish_event(
+                            "interaction",
+                            {
+                                "type": "interaction",
+                                **_serialize_interaction_detail(inter, source="replay"),
+                            },
+                        )
                         return
 
                 if is_recording:
-                    self._proxy_and_record(method, body_bytes)
+                    self._proxy_and_record(
+                        method,
+                        body_bytes,
+                        corrupt_json=corrupt_json,
+                        truncate_chunks=truncate_chunks,
+                    )
                     return
 
                 safe_url = server_ref._build_scrubbed_synthetic_url(self.path)
@@ -1323,46 +2059,85 @@ class TapeReplayServer:
                     {"error": "unmatched_request", "method": method, "path": safe_path},
                 )
 
-            def _write_interaction(self, inter: Interaction) -> None:
+            def _write_interaction(
+                self,
+                inter: Interaction,
+                *,
+                corrupt_json: bool = False,
+                truncate_chunks: int | None = None,
+            ) -> None:
                 delay_s = (
                     (inter.latency_ms * server_ref.replay_latency_scale) / 1000.0
                     if server_ref.replay_latency_scale > 0.0 and inter.latency_ms > 0.0
                     else 0.0
                 )
-                if inter.response.stream_chunks is not None:
-                    chunks = inter.response.stream_chunks
-                    encoded_chunks = [c.encode("utf-8") for c in chunks]
-                    total_len = sum(len(b) for b in encoded_chunks)
-                    chunk_delay = (
-                        delay_s / len(encoded_chunks) if (delay_s > 0 and encoded_chunks) else 0.0
+                try:
+                    if corrupt_json:
+                        if delay_s > 0.0 and server_ref._stop_event.wait(timeout=delay_s):
+                            self.close_connection = True
+                            return
+                        self.send_response(inter.response.status_code)
+                        self._send_cors_headers()
+                        filtered = [
+                            (k, v)
+                            for k, v in inter.response.headers.items()
+                            if k.lower() != "content-type"
+                        ]
+                        self._write_filtered_headers(filtered)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(_CORRUPT_JSON_BYTES)))
+                        self.end_headers()
+                        if self.command != "HEAD":
+                            self.wfile.write(_CORRUPT_JSON_BYTES)
+                        return
+
+                    if inter.response.stream_chunks is not None:
+                        raw_chunks = inter.response.stream_chunks
+                        chunks = (
+                            split_sse_chunks("".join(raw_chunks))[:truncate_chunks]
+                            if truncate_chunks is not None
+                            else raw_chunks
+                        )
+                        encoded_chunks = [c.encode("utf-8") for c in chunks]
+                        total_len = sum(len(b) for b in encoded_chunks)
+                        chunk_delay = (
+                            delay_s / len(encoded_chunks)
+                            if (delay_s > 0 and encoded_chunks)
+                            else 0.0
+                        )
+                        self.send_response(inter.response.status_code)
+                        self._send_cors_headers()
+                        self._write_filtered_headers(inter.response.headers.items())
+                        self.send_header("Content-Length", str(total_len))
+                        self.end_headers()
+                        if self.command == "HEAD":
+                            return
+                        for chunk_bytes in encoded_chunks:
+                            if chunk_delay > 0.0 and server_ref._stop_event.wait(
+                                timeout=chunk_delay
+                            ):
+                                self.close_connection = True
+                                return
+                            if chunk_bytes:
+                                self.wfile.write(chunk_bytes)
+                                self.wfile.flush()
+                        return
+
+                    if delay_s > 0.0 and server_ref._stop_event.wait(timeout=delay_s):
+                        self.close_connection = True
+                        return
+                    payload = encode_body_with_encoding(
+                        inter.response.body, inter.response.body_encoding
                     )
                     self.send_response(inter.response.status_code)
                     self._send_cors_headers()
                     self._write_filtered_headers(inter.response.headers.items())
-                    self.send_header("Content-Length", str(total_len))
+                    self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
-                    if self.command == "HEAD":
-                        return
-                    for chunk_bytes in encoded_chunks:
-                        if chunk_delay > 0.0:
-                            time.sleep(chunk_delay)
-                        if chunk_bytes:
-                            self.wfile.write(chunk_bytes)
-                            self.wfile.flush()
-                    return
-
-                if delay_s > 0.0:
-                    time.sleep(delay_s)
-                payload = encode_body_with_encoding(
-                    inter.response.body, inter.response.body_encoding
-                )
-                self.send_response(inter.response.status_code)
-                self._send_cors_headers()
-                self._write_filtered_headers(inter.response.headers.items())
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                if self.command != "HEAD" and payload:
-                    self.wfile.write(payload)
+                    if self.command != "HEAD" and payload:
+                        self.wfile.write(payload)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    self.close_connection = True
 
             def do_GET(self) -> None:
                 self._handle("GET")
@@ -1372,6 +2147,8 @@ class TapeReplayServer:
 
             def do_OPTIONS(self) -> None:
                 if server_ref.enable_cors:
+                    if self._read_request_body() is None:
+                        return
                     self.send_response(204)
                     self._send_cors_headers()
                     self.send_header("Content-Length", "0")
@@ -1406,6 +2183,7 @@ class TapeReplayServer:
     def start(self) -> TapeReplayServer:
         if self._httpd is not None:
             return self
+        self._stop_event.clear()
         self._httpd = http.server.ThreadingHTTPServer(
             (self.host, self.requested_port), self._make_handler_cls()
         )
@@ -1414,6 +2192,9 @@ class TapeReplayServer:
         return self
 
     def stop(self) -> None:
+        self._stop_event.set()
+        with self._events_cond:
+            self._events_cond.notify_all()
         if self._httpd is not None:
             self._httpd.shutdown()
             self._httpd.server_close()

@@ -2688,6 +2688,7 @@ def _build_cli_replay_server(
     mode: str = "replay",
     upstream: str | None = None,
     enable_cors: bool = False,
+    enable_ui: bool = False,
     max_request_bytes: int = 10 * 1024 * 1024,
     redact_pii: str | None = None,
     allow_repeats: bool = True,
@@ -2722,6 +2723,7 @@ def _build_cli_replay_server(
         mode=coerced_mode,
         upstream_url=upstream,
         enable_cors=enable_cors,
+        enable_ui=enable_ui,
         max_request_bytes=max_request_bytes,
         redact_pii=effective_pii,
         allow_playback_repeats=allow_repeats,
@@ -2740,6 +2742,7 @@ def _cmd_serve(
     mode: str = "replay",
     upstream: str | None = None,
     enable_cors: bool = False,
+    enable_ui: bool = False,
     max_request_bytes: int = 10 * 1024 * 1024,
     redact_pii: str | None = None,
     allow_repeats: bool = True,
@@ -2756,6 +2759,7 @@ def _cmd_serve(
             mode=mode,
             upstream=upstream,
             enable_cors=enable_cors,
+            enable_ui=enable_ui,
             max_request_bytes=max_request_bytes,
             redact_pii=redact_pii,
             allow_repeats=allow_repeats,
@@ -2783,6 +2787,8 @@ def _cmd_serve(
     server.start()
     st = server.stats()
     print(f"Serving {st['loaded_interactions']} interaction(s) at {server.url} (Ctrl+C to stop)...")
+    if enable_ui:
+        print(f"Live UI: {server.url}/__tape__/ui")
     try:
         while not stop_event.wait(timeout=0.5):
             pass
@@ -3322,6 +3328,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Enable permissive CORS headers and 204 OPTIONS preflight responses.",
     )
     p_serve.add_argument(
+        "--ui",
+        action="store_true",
+        help="Enable interactive live console at /__tape__/ui.",
+    )
+    p_serve.add_argument(
         "--max-request-bytes",
         type=int,
         default=10 * 1024 * 1024,
@@ -3683,6 +3694,7 @@ def main(argv: list[str] | None = None) -> int:
                 mode=args.mode,
                 upstream=args.upstream,
                 enable_cors=args.cors,
+                enable_ui=args.ui,
                 max_request_bytes=args.max_request_bytes,
                 redact_pii=args.redact_pii,
                 allow_repeats=not args.no_repeats,
