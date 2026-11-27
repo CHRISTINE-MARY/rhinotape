@@ -8270,6 +8270,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_dgn.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_dgn.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_csc = sub.add_parser(
+        "cascade-sim",
+        help="Compute model cost-quality-latency Pareto frontier and simulate model cascades.",
+    )
+    p_csc.add_argument("target", nargs="+", type=Path, help="Cassette file(s) or directory(s).")
+    p_csc.add_argument(
+        "--order",
+        default=None,
+        help="Comma-separated model cascade order (defaults to Pareto recommended cascade).",
+    )
+    p_csc.add_argument(
+        "--baseline",
+        default=None,
+        help="Baseline flagship model name to measure cost savings against.",
+    )
+    p_csc.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_csc.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_csc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_csc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8284,6 +8306,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "cascade-sim":
+            from rhinotape.model_cascade import run_cascade_sim_cli
+
+            return run_cascade_sim_cli(
+                args.target,
+                order=args.order,
+                baseline=args.baseline,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "degeneration-audit":
             from rhinotape.degeneration import run_degeneration_cli
 
