@@ -4161,6 +4161,25 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Generated code audit failures: {details}")
 
+    def assert_healthy_async_polling(
+        self,
+        *,
+        min_poll_interval_ms: float = 250.0,
+        max_polls_per_job: int = 20,
+    ) -> None:
+        """Assert async jobs terminate cleanly without tight polling or false success claims."""
+        from rhinotape.async_lifecycle import audit_async_lifecycle
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_async_lifecycle(
+            snapshot,
+            min_poll_interval_ms=min_poll_interval_ms,
+            max_polls_per_job=max_polls_per_job,
+        )
+        if not report.passed:
+            details = "; ".join(f"job {i.job_id} [{i.rule_id}]: {i.detail}" for i in report.issues)
+            raise TapeAssertionError(f"Async job lifecycle audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

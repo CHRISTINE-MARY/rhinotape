@@ -12,6 +12,14 @@ from rhinotape.agreement import (
     render_agreement_markdown,
     render_agreement_text,
 )
+from rhinotape.async_lifecycle import (
+    AsyncJobAuditIssue,
+    AsyncJobAuditReport,
+    AsyncJobTrace,
+    audit_async_lifecycle,
+    render_async_audit_markdown,
+    render_async_audit_text,
+)
 from rhinotape.audio_audit import (
     AudioAuditIssue,
     AudioAuditReport,
@@ -866,6 +874,9 @@ __all__ = [
     "AgentHandoff",
     "AgentNodeMetrics",
     "AgreementReport",
+    "AsyncJobAuditIssue",
+    "AsyncJobAuditReport",
+    "AsyncJobTrace",
     "AsyncTapeTransport",
     "AudioAuditIssue",
     "AudioAuditReport",
@@ -1145,6 +1156,7 @@ __all__ = [
     "analyze_tool_output_bloat",
     "analyze_trajectory",
     "assert_matches_snapshot",
+    "audit_async_lifecycle",
     "audit_audio_interactions",
     "audit_crescendo_escalation",
     "audit_embeddings",
@@ -1302,6 +1314,8 @@ __all__ = [
     "render_agreement_markdown",
     "render_agreement_text",
     "render_ascii_graph",
+    "render_async_audit_markdown",
+    "render_async_audit_text",
     "render_audio_markdown",
     "render_audio_text",
     "render_benchmark_markdown",
