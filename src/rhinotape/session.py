@@ -4576,6 +4576,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"GraphQL safety audit failures: {details}")
 
+    def assert_safe_file_ingest(
+        self,
+        *,
+        max_file_bytes: int = 20 * 1024 * 1024,
+        strict_filenames: bool = False,
+    ) -> None:
+        """Assert file attachments & path arguments pass traversal, MIME, and macro guards."""
+        from rhinotape.file_ingest_audit import audit_file_ingest
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_file_ingest(
+            snapshot,
+            max_file_bytes=max_file_bytes,
+            strict_filenames=strict_filenames,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"File ingest audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
