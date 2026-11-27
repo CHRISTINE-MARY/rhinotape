@@ -4140,6 +4140,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"SQL safety audit failures: {details}")
 
+    def assert_valid_generated_code(
+        self,
+        *,
+        check_security: bool = True,
+        strict_weak_crypto: bool = False,
+    ) -> None:
+        """Assert generated Python/JSON code blocks parse cleanly and avoid unsafe sinks."""
+        from rhinotape.code_audit import audit_generated_code
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_generated_code(
+            snapshot,
+            check_security=check_security,
+            strict_weak_crypto=strict_weak_crypto,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Generated code audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
