@@ -7671,6 +7671,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_sef.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_sef.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_cmp = sub.add_parser(
+        "completeness",
+        help="Audit replies for lazy code elision, unclosed fences, and missing answers.",
+    )
+    p_cmp.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_cmp.add_argument(
+        "--strict-subquestions",
+        action="store_true",
+        help="Treat under-answered multi-question prompts (CMP004) as hard errors.",
+    )
+    p_cmp.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when completeness errors exist."
+    )
+    p_cmp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cmp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_cmp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cmp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7685,6 +7705,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "completeness":
+            from rhinotape.completeness import run_completeness_cli
+
+            return run_completeness_cli(
+                args.target,
+                strict_subquestions=args.strict_subquestions,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "side-effects":
             from rhinotape.side_effects import run_side_effects_cli
 

@@ -116,6 +116,13 @@ from rhinotape.compare import (
     render_compare_markdown,
     render_compare_text,
 )
+from rhinotape.completeness import (
+    CompletenessIssue,
+    CompletenessReport,
+    audit_response_completeness,
+    render_completeness_markdown,
+    render_completeness_text,
+)
 from rhinotape.compliance import (
     ComplianceControlResult,
     ComplianceDossier,
@@ -843,6 +850,8 @@ __all__ = [
     "CircuitBreakerTrip",
     "CitationAuditReport",
     "CitationIssue",
+    "CompletenessIssue",
+    "CompletenessReport",
     "ComplianceControlResult",
     "ComplianceDossier",
     "ConsistencyReport",
@@ -1082,6 +1091,7 @@ __all__ = [
     "audit_moderation",
     "audit_rag_context",
     "audit_rerank_calls",
+    "audit_response_completeness",
     "audit_retry_behavior",
     "audit_sampling_hygiene",
     "audit_side_effects",
@@ -1245,6 +1255,8 @@ __all__ = [
     "render_compaction_text",
     "render_compare_markdown",
     "render_compare_text",
+    "render_completeness_markdown",
+    "render_completeness_text",
     "render_compliance_markdown",
     "render_compliance_text",
     "render_consistency_markdown",
