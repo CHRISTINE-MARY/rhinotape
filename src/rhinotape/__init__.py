@@ -104,6 +104,7 @@ from rhinotape.scrubbing import (
     summarize_json_diff,
 )
 from rhinotape.server import TapeReplayServer
+from rhinotape.server_ui import render_live_console_html
 from rhinotape.session import TapeSession, replace_response, tape, use_tape
 from rhinotape.stores import CassetteStore, FileCassetteStore, MemoryCassetteStore
 from rhinotape.transport import AsyncTapeTransport, TapeTransport
@@ -197,6 +198,7 @@ __all__ = [
     "render_eval_markdown",
     "render_eval_text",
     "render_html_report",
+    "render_live_console_html",
     "render_mermaid_graph",
     "replace_response",
     "require_session",
