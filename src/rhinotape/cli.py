@@ -7517,6 +7517,46 @@ def build_parser() -> argparse.ArgumentParser:
     p_loc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_loc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_diet = sub.add_parser(
+        "tool-diet",
+        help="Profile tool output JSON bloat and slim payloads into lean projections.",
+    )
+    p_diet.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_diet.add_argument(
+        "--max-waste-ratio",
+        type=float,
+        default=0.40,
+        help="Max allowed bloat waste ratio in [0.0, 1.0] (default: 0.40).",
+    )
+    p_diet.add_argument(
+        "--strip-key",
+        action="append",
+        dest="strip_keys",
+        default=None,
+        help="Additional JSON key to strip (repeatable).",
+    )
+    p_diet.add_argument(
+        "--write-slimmed",
+        type=Path,
+        default=None,
+        help="Write deterministically slimmed cassette to this .tape.json path.",
+    )
+    p_diet.add_argument(
+        "--max-string-chars",
+        type=int,
+        default=None,
+        help="Optional max leaf string length when writing slimmed output.",
+    )
+    p_diet.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when bloat exceeds threshold."
+    )
+    p_diet.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_diet.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_diet.add_argument("-o", "--output", type=Path, default=None, help="Report output path.")
+    p_diet.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7531,6 +7571,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "tool-diet":
+            from rhinotape.tool_diet import run_tool_diet_cli
+
+            return run_tool_diet_cli(
+                args.target,
+                max_waste_ratio=args.max_waste_ratio,
+                strip_keys=tuple(args.strip_keys or ()),
+                write_slimmed=args.write_slimmed,
+                max_string_chars=args.max_string_chars,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "locale-audit":
             from rhinotape.locale_audit import run_locale_audit_cli
 
