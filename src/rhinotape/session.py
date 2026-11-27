@@ -3645,6 +3645,25 @@ class TapeSession:
                 f"Consistency check failed for unstable groups: {', '.join(report.unstable_groups)}"
             )
 
+    def assert_no_phantom_references(
+        self,
+        *,
+        allowed_domains: Sequence[str] = (),
+        allowed_packages: Sequence[str] = (),
+    ) -> None:
+        """Assert outputs contain no broken links, ungrounded URLs, or unverified packages."""
+        from rhinotape.refcheck import check_output_references
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = check_output_references(
+            snapshot,
+            allowed_domains=allowed_domains,
+            allowed_packages=allowed_packages,
+        )
+        if not report.passed:
+            details = "; ".join(f"{i.rule_id}: {i.reference}" for i in report.issues)
+            raise TapeAssertionError(f"Phantom references detected: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

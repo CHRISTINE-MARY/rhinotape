@@ -6469,6 +6469,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette encryption/decryption passphrase.",
     )
 
+    p_ref = sub.add_parser(
+        "refcheck",
+        help="Verify LLM outputs for broken links, ungrounded URLs, and phantom packages.",
+    )
+    p_ref.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_ref.add_argument(
+        "--allow-domain",
+        dest="allowed_domains",
+        action="append",
+        default=[],
+        help="Allowlisted hostname/domain (repeatable).",
+    )
+    p_ref.add_argument(
+        "--allow-package",
+        dest="allowed_packages",
+        action="append",
+        default=[],
+        help="Allowlisted package name (repeatable).",
+    )
+    p_ref.add_argument(
+        "--no-url-grounding",
+        action="store_true",
+        help="Skip ungrounded external URL check (still flags placeholder/broken links & pkgs).",
+    )
+    p_ref.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when issues are flagged."
+    )
+    p_ref.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_ref.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_ref.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_ref.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6483,6 +6521,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "refcheck":
+            from rhinotape.refcheck import run_refcheck_cli
+
+            return run_refcheck_cli(
+                args.target,
+                allowed_domains=args.allowed_domains,
+                allowed_packages=args.allowed_packages,
+                check_ungrounded_urls=not args.no_url_grounding,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "trim-budget":
             from rhinotape.token_budget import run_trim_budget_cli
 
