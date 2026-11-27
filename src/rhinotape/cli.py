@@ -6848,6 +6848,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_dag = sub.add_parser(
+        "tool-dag",
+        help="Infer inter-turn tool data dependencies and parallelization latency savings.",
+    )
+    p_dag.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_dag.add_argument(
+        "--format",
+        choices=["text", "markdown", "mermaid", "json"],
+        default="text",
+        help="Output format (default: text).",
+    )
+    p_dag.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_dag.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6862,6 +6880,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "tool-dag":
+            from rhinotape.tool_dag import run_tool_dag_cli
+
+            return run_tool_dag_cli(
+                args.target,
+                output_format=args.format,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "experiment":
             from rhinotape.experiment import run_experiment_cli
 
