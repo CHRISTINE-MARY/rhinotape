@@ -14,13 +14,16 @@ from rhinotape.cas_store import (
 from rhinotape.cassette import Cassette, iter_cassette_files
 from rhinotape.crypto import is_encrypted_cassette_path, resolve_encryption_key
 from rhinotape.models import TapeNotFoundError
+from rhinotape.sqlite_store import CassetteSearchHit, SQLiteCassetteStore
 
 __all__ = [
+    "CassetteSearchHit",
     "CassetteStore",
     "FileCassetteStore",
     "HTTPCassetteStore",
     "MemoryCassetteStore",
     "S3CassetteStore",
+    "SQLiteCassetteStore",
     "TieredCassetteStore",
 ]
 

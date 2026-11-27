@@ -215,6 +215,11 @@ from rhinotape.scrubbing import (
 from rhinotape.server import AUTO_PROVIDER_ROUTES, TapeReplayServer
 from rhinotape.server_ui import render_live_console_html
 from rhinotape.session import TapeSession, replace_response, tape, use_tape
+from rhinotape.sqlite_store import (
+    CassetteSearchHit,
+    SQLiteCassetteStore,
+    search_cassettes,
+)
 from rhinotape.stores import CassetteStore, FileCassetteStore, MemoryCassetteStore
 from rhinotape.telemetry import (
     GenAISpan,
@@ -241,6 +246,7 @@ __all__ = [
     "Cassette",
     "CassetteBuilder",
     "CassettePairComparison",
+    "CassetteSearchHit",
     "CassetteStore",
     "CorruptCassetteError",
     "DEFAULT_MATCH_ON",
@@ -293,6 +299,7 @@ __all__ = [
     "SARIF_SCHEMA_URL",
     "SARIF_VERSION",
     "SIGNING_KEY_ENV",
+    "SQLiteCassetteStore",
     "SUPPORTED_DATASET_FORMATS",
     "SUPPORTED_ENCRYPTION_ALGS",
     "SchemaValidationIssue",
@@ -415,6 +422,7 @@ __all__ = [
     "resolve_signing_key",
     "rewrite_mcp_interaction_id",
     "run_eval_suite",
+    "search_cassettes",
     "sign_s3_request",
     "sse_chunks_to_eventstream_bytes",
     "summarize_json_diff",
