@@ -545,6 +545,13 @@ from rhinotape.numeric_audit import (
     render_numeric_markdown,
     render_numeric_text,
 )
+from rhinotape.oauth_delegation import (
+    OAuthDelegationIssue,
+    OAuthDelegationReport,
+    audit_oauth_delegation,
+    render_oauth_markdown,
+    render_oauth_text,
+)
 from rhinotape.openapi_gen import (
     OPENAPI_SPEC_VERSION,
     generate_openapi_spec,
@@ -1136,6 +1143,8 @@ __all__ = [
     "MultiAgentReport",
     "NumericAuditIssue",
     "NumericAuditReport",
+    "OAuthDelegationIssue",
+    "OAuthDelegationReport",
     "OPENAPI_SPEC_VERSION",
     "PERTURBATION_TRANSFORMS",
     "PII_CREDIT_CARD",
@@ -1324,6 +1333,7 @@ __all__ = [
     "audit_media",
     "audit_moderation",
     "audit_numeric_consistency",
+    "audit_oauth_delegation",
     "audit_pagination",
     "audit_rag_context",
     "audit_realtime_session",
@@ -1588,6 +1598,8 @@ __all__ = [
     "render_multi_agent_text",
     "render_numeric_markdown",
     "render_numeric_text",
+    "render_oauth_markdown",
+    "render_oauth_text",
     "render_openapi_json",
     "render_pagination_markdown",
     "render_pagination_text",
