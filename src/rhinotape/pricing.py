@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -161,6 +162,10 @@ DEFAULT_PRICING: dict[str, ModelPrice] = {
     "sonar-pro": ModelPrice(3.00, 15.00),
     "sonar-reasoning": ModelPrice(1.00, 5.00),
     "sonar-reasoning-pro": ModelPrice(2.00, 8.00),
+    # Amazon Bedrock Nova
+    "nova-pro": ModelPrice(0.80, 3.20, cached_input_per_million=0.20),
+    "nova-lite": ModelPrice(0.06, 0.24, cached_input_per_million=0.015),
+    "nova-micro": ModelPrice(0.035, 0.14, cached_input_per_million=0.00875),
 }
 
 
@@ -241,6 +246,19 @@ def _load_env_pricing_cached(env_file: str) -> dict[str, ModelPrice]:
     return loaded
 
 
+_BEDROCK_REGION_PREFIXES = ("us.", "eu.", "apac.", "global.")
+_BEDROCK_VENDOR_PREFIXES = (
+    "anthropic.",
+    "amazon.",
+    "meta.",
+    "mistral.",
+    "cohere.",
+    "deepseek.",
+    "ai21.",
+)
+_BEDROCK_VERSION_SUFFIX_RE = re.compile(r"(?:-v\d+)?:\d+$")
+
+
 def _normalize_model_key(model: str) -> tuple[str, str]:
     raw_normalized = model.lower().strip()
     normalized = raw_normalized
@@ -248,10 +266,15 @@ def _normalize_model_key(model: str) -> tuple[str, str]:
         normalized = normalized[len("models/") :]
     if "/" in normalized:
         normalized = normalized.rsplit("/", 1)[-1]
-    for prefix in ("anthropic.", "us.anthropic.", "eu.anthropic.", "apac.anthropic."):
-        if normalized.startswith(prefix):
-            normalized = normalized[len(prefix) :]
+    for region_prefix in _BEDROCK_REGION_PREFIXES:
+        if normalized.startswith(region_prefix):
+            normalized = normalized[len(region_prefix) :]
             break
+    for vendor_prefix in _BEDROCK_VENDOR_PREFIXES:
+        if normalized.startswith(vendor_prefix):
+            normalized = normalized[len(vendor_prefix) :]
+            break
+    normalized = _BEDROCK_VERSION_SUFFIX_RE.sub("", normalized)
     return raw_normalized, normalized
 
 
