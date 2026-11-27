@@ -6930,6 +6930,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_lp = sub.add_parser(
+        "logprobs",
+        help="Analyze token logprob perplexity, entropy, and hallucination confidence spikes.",
+    )
+    p_lp.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_lp.add_argument(
+        "--min-mean-prob",
+        type=float,
+        default=0.50,
+        help="Minimum geometric mean token probability per turn (default: 0.50).",
+    )
+    p_lp.add_argument(
+        "--min-token-prob",
+        type=float,
+        default=0.10,
+        help="Minimum non-whitespace token probability threshold (default: 0.10).",
+    )
+    p_lp.add_argument("--warn-only", action="store_true", help="Exit 0 even when checks fail.")
+    p_lp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_lp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_lp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_lp.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6944,6 +6973,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "logprobs":
+            from rhinotape.logprobs import run_logprobs_cli
+
+            return run_logprobs_cli(
+                args.target,
+                min_mean_prob=args.min_mean_prob,
+                min_token_prob=args.min_token_prob,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "embeddings":
             from rhinotape.embeddings import run_embeddings_cli
 

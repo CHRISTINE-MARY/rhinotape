@@ -281,6 +281,14 @@ from rhinotape.loadtest import (
     render_benchmark_text,
     run_replay_benchmark,
 )
+from rhinotape.logprobs import (
+    LogprobReport,
+    LogprobTokenSpike,
+    LogprobTurnStats,
+    analyze_logprobs,
+    render_logprobs_markdown,
+    render_logprobs_text,
+)
 from rhinotape.matchers import (
     RequestMatcher,
     match_all,
@@ -708,6 +716,9 @@ __all__ = [
     "LineageHop",
     "LineageReport",
     "LoadBenchmarkResult",
+    "LogprobReport",
+    "LogprobTokenSpike",
+    "LogprobTurnStats",
     "MATCH_PATH_AND_BODY",
     "MATCH_RELAXED",
     "MATCH_STRICT",
@@ -838,6 +849,7 @@ __all__ = [
     "analyze_consistency",
     "analyze_failover_resilience",
     "analyze_finops",
+    "analyze_logprobs",
     "analyze_multi_agent",
     "analyze_reasoning",
     "analyze_refusal_calibration",
@@ -1022,6 +1034,8 @@ __all__ = [
     "render_lineage_markdown",
     "render_lineage_text",
     "render_live_console_html",
+    "render_logprobs_markdown",
+    "render_logprobs_text",
     "render_mcp_audit_markdown",
     "render_mcp_audit_text",
     "render_memory_check_markdown",
