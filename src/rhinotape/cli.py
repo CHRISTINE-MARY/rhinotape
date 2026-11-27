@@ -7941,6 +7941,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_cat.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_cat.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_num = sub.add_parser(
+        "numeric-audit",
+        help="Verify Markdown table sums, inline arithmetic equations, percentages, and floats.",
+    )
+    p_num.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_num.add_argument(
+        "--tolerance",
+        type=float,
+        default=0.02,
+        help="Allowed numeric discrepancy for sums/equations (default: 0.02).",
+    )
+    p_num.add_argument(
+        "--pct-tolerance",
+        type=float,
+        default=0.5,
+        help="Allowed percentage sum discrepancy from 100%% (default: 0.5).",
+    )
+    p_num.add_argument(
+        "--strict-precision",
+        action="store_true",
+        help="Treat NUM004 IEEE-754 float artifacts as hard errors.",
+    )
+    p_num.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_num.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_num.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_num.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_num.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7955,6 +7985,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "numeric-audit":
+            from rhinotape.numeric_audit import run_numeric_audit_cli
+
+            return run_numeric_audit_cli(
+                args.target,
+                tolerance=args.tolerance,
+                pct_tolerance=args.pct_tolerance,
+                strict_precision=args.strict_precision,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "tool-catalog":
             from rhinotape.tool_catalog import run_tool_catalog_cli
 

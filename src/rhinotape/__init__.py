@@ -479,6 +479,13 @@ from rhinotape.multimodal import (
     compact_inline_media,
     parse_image_dimensions,
 )
+from rhinotape.numeric_audit import (
+    NumericAuditIssue,
+    NumericAuditReport,
+    audit_numeric_consistency,
+    render_numeric_markdown,
+    render_numeric_text,
+)
 from rhinotape.openapi_gen import (
     OPENAPI_SPEC_VERSION,
     generate_openapi_spec,
@@ -1014,6 +1021,8 @@ __all__ = [
     "ModerationAuditReport",
     "ModerationIssue",
     "MultiAgentReport",
+    "NumericAuditIssue",
+    "NumericAuditReport",
     "OPENAPI_SPEC_VERSION",
     "PERTURBATION_TRANSFORMS",
     "PII_CREDIT_CARD",
@@ -1184,6 +1193,7 @@ __all__ = [
     "audit_mcp_security",
     "audit_media",
     "audit_moderation",
+    "audit_numeric_consistency",
     "audit_rag_context",
     "audit_rerank_calls",
     "audit_response_completeness",
@@ -1424,6 +1434,8 @@ __all__ = [
     "render_moderation_text",
     "render_multi_agent_markdown",
     "render_multi_agent_text",
+    "render_numeric_markdown",
+    "render_numeric_text",
     "render_openapi_json",
     "render_policy_markdown",
     "render_policy_sarif",
