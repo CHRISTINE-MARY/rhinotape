@@ -138,6 +138,13 @@ from rhinotape.drift import (
     render_drift_markdown,
     render_drift_text,
 )
+from rhinotape.env_manifest import (
+    EnvManifestReport,
+    EnvRequirement,
+    inspect_env_requirements,
+    render_dotenv_template,
+    render_github_workflow_yaml,
+)
 from rhinotape.eval_runner import (
     EvalCaseResult,
     EvalSuiteReport,
@@ -583,6 +590,8 @@ __all__ = [
     "DriftReport",
     "ENCRYPTION_KEY_ENV",
     "EVENTSTREAM_CONTENT_TYPE",
+    "EnvManifestReport",
+    "EnvRequirement",
     "EvalCaseResult",
     "EvalSuiteReport",
     "FailoverEvent",
@@ -802,6 +811,7 @@ __all__ = [
     "inject_latency",
     "inject_prompt_injection",
     "inspect_context_window",
+    "inspect_env_requirements",
     "instrument_sdk_client",
     "is_encrypted_cassette_path",
     "is_encrypted_envelope",
@@ -867,6 +877,7 @@ __all__ = [
     "render_coverage_text",
     "render_doctor_markdown",
     "render_doctor_text",
+    "render_dotenv_template",
     "render_drift_markdown",
     "render_drift_text",
     "render_eval_junit",
@@ -878,6 +889,7 @@ __all__ = [
     "render_finops_text",
     "render_github_annotations",
     "render_github_step_summary",
+    "render_github_workflow_yaml",
     "render_gitlab_codequality",
     "render_golden_snapshot",
     "render_grounding_markdown",

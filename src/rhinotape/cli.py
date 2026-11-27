@@ -6609,6 +6609,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_env = sub.add_parser(
+        "env-template",
+        help="Inspect fixtures for required keys/secrets and render .env or GitHub workflow.",
+    )
+    p_env.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_env.add_argument(
+        "--format",
+        choices=["dotenv", "github-workflow", "json"],
+        default="dotenv",
+        help="Output manifest format (default: dotenv).",
+    )
+    p_env.add_argument(
+        "--mode",
+        choices=["all", "replay", "record"],
+        default="all",
+        help="Filter .env template entries for all, replay, or record (default: all).",
+    )
+    p_env.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_env.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6623,6 +6647,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "env-template":
+            from rhinotape.env_manifest import run_env_template_cli
+
+            return run_env_template_cli(
+                args.target,
+                output_format=args.format,
+                mode=args.mode,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "taxonomy":
             from rhinotape.taxonomy import run_taxonomy_cli
 
