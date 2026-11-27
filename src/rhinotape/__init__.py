@@ -422,6 +422,13 @@ from rhinotape.refcheck import (
     render_refcheck_markdown,
     render_refcheck_text,
 )
+from rhinotape.refusal import (
+    RefusalCalibrationReport,
+    RefusalTurnEvent,
+    analyze_refusal_calibration,
+    render_refusal_markdown,
+    render_refusal_text,
+)
 from rhinotape.retry_audit import (
     RetryAnomaly,
     RetryAuditReport,
@@ -739,6 +746,8 @@ __all__ = [
     "RecordingWebSocket",
     "ReferenceCheckReport",
     "ReferenceIssue",
+    "RefusalCalibrationReport",
+    "RefusalTurnEvent",
     "ReplayHook",
     "ReplayWebSocket",
     "RequestMatcher",
@@ -820,6 +829,7 @@ __all__ = [
     "analyze_finops",
     "analyze_multi_agent",
     "analyze_reasoning",
+    "analyze_refusal_calibration",
     "analyze_suite_coverage",
     "analyze_taint_flows",
     "analyze_tool_dag",
@@ -1018,6 +1028,8 @@ __all__ = [
     "render_reasoning_text",
     "render_refcheck_markdown",
     "render_refcheck_text",
+    "render_refusal_markdown",
+    "render_refusal_text",
     "render_retry_audit_markdown",
     "render_retry_audit_text",
     "render_rubric_markdown",
