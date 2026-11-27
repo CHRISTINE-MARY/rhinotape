@@ -111,6 +111,11 @@ from rhinotape.eventstream import (
     eventstream_bytes_to_sse_chunks,
     sse_chunks_to_eventstream_bytes,
 )
+from rhinotape.export_repro import (
+    export_to_curl,
+    export_to_har,
+    export_to_httpx_script,
+)
 from rhinotape.finops import (
     CacheOpportunity,
     FinOpsReport,
@@ -613,6 +618,9 @@ __all__ = [
     "export_batch_requests",
     "export_cassette_metrics",
     "export_dataset_jsonl",
+    "export_to_curl",
+    "export_to_har",
+    "export_to_httpx_script",
     "extract_bundle",
     "extract_declared_response_schema",
     "extract_dpo_pairs",
