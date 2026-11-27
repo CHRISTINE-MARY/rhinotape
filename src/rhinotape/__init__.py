@@ -752,6 +752,13 @@ from rhinotape.transpile import (
     transpile_interaction,
 )
 from rhinotape.transport import AsyncTapeTransport, TapeTransport
+from rhinotape.transport_security import (
+    TransportSecurityIssue,
+    TransportSecurityReport,
+    audit_transport_security,
+    render_transport_security_markdown,
+    render_transport_security_text,
+)
 from rhinotape.unicode_audit import (
     UnicodeAuditIssue,
     UnicodeAuditReport,
@@ -999,6 +1006,8 @@ __all__ = [
     "TrajectoryReport",
     "TrajectoryStep",
     "TranspileSummary",
+    "TransportSecurityIssue",
+    "TransportSecurityReport",
     "TurnClassification",
     "TurnContextBreakdown",
     "TurnDiff",
@@ -1042,6 +1051,7 @@ __all__ = [
     "audit_retry_behavior",
     "audit_sampling_hygiene",
     "audit_structured_outputs",
+    "audit_transport_security",
     "audit_unicode_integrity",
     "audit_zdr_compliance",
     "bradley_terry_ratings",
@@ -1316,6 +1326,8 @@ __all__ = [
     "render_tool_profile_text",
     "render_trajectory_markdown",
     "render_trajectory_text",
+    "render_transport_security_markdown",
+    "render_transport_security_text",
     "render_unicode_markdown",
     "render_unicode_text",
     "render_verify_sarif",
