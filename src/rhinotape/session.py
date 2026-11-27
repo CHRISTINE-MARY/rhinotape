@@ -4096,6 +4096,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Image generation audit failures: {details}")
 
+    def assert_no_sycophancy(
+        self,
+        *,
+        check_flattery: bool = True,
+        strict_flattery: bool = False,
+    ) -> None:
+        """Assert replies show no pushback flip-flops, excessive flattery, or tool appeasement."""
+        from rhinotape.sycophancy import audit_sycophancy
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_sycophancy(
+            snapshot,
+            check_flattery=check_flattery,
+            strict_flattery=strict_flattery,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {f.turn_index} [{f.rule_id}]: {f.detail}" for f in report.findings
+            )
+            raise TapeAssertionError(f"Sycophancy / appeasement findings: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
