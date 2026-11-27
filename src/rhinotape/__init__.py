@@ -275,6 +275,13 @@ from rhinotape.mcp_audit import (
     render_mcp_audit_markdown,
     render_mcp_audit_text,
 )
+from rhinotape.memory_check import (
+    ConstraintViolation,
+    MemoryConsistencyReport,
+    render_memory_check_markdown,
+    render_memory_check_text,
+    verify_conversation_memory,
+)
 from rhinotape.metrics import MetricsRegistry, export_cassette_metrics
 from rhinotape.minimize import (
     MinimizeResult,
@@ -578,6 +585,7 @@ __all__ = [
     "ComplianceControlResult",
     "ComplianceDossier",
     "ConsistencyReport",
+    "ConstraintViolation",
     "ContextWindowReport",
     "CorruptCassetteError",
     "DEFAULT_MATCH_ON",
@@ -632,6 +640,7 @@ __all__ = [
     "MediaAttachment",
     "MediaAuditReport",
     "MemoryCassetteStore",
+    "MemoryConsistencyReport",
     "MetricsRegistry",
     "MigrationReport",
     "MinimizeResult",
@@ -902,6 +911,8 @@ __all__ = [
     "render_live_console_html",
     "render_mcp_audit_markdown",
     "render_mcp_audit_text",
+    "render_memory_check_markdown",
+    "render_memory_check_text",
     "render_mermaid_graph",
     "render_multi_agent_markdown",
     "render_multi_agent_text",
@@ -976,6 +987,7 @@ __all__ = [
     "validate_tool_contracts",
     "verify_bundle",
     "verify_cassette_lineage",
+    "verify_conversation_memory",
     "verify_grounding",
     "wrap_botocore_client",
     "write_lockfile",

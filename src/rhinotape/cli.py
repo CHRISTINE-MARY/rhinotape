@@ -6633,6 +6633,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_mem = sub.add_parser(
+        "memory-check",
+        help="Verify multi-turn assistant outputs honor user and system constraints.",
+    )
+    p_mem.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_mem.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when violations are detected."
+    )
+    p_mem.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_mem.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_mem.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_mem.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6647,6 +6666,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "memory-check":
+            from rhinotape.memory_check import run_memory_check_cli
+
+            return run_memory_check_cli(
+                args.target,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "env-template":
             from rhinotape.env_manifest import run_env_template_cli
 
