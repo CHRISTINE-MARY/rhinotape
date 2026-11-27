@@ -576,6 +576,14 @@ from rhinotape.tool_contracts import (
     render_contracts_text,
     validate_tool_contracts,
 )
+from rhinotape.tool_dag import (
+    ToolDAGNode,
+    ToolDAGReport,
+    analyze_tool_dag,
+    render_tool_dag_markdown,
+    render_tool_dag_mermaid,
+    render_tool_dag_text,
+)
 from rhinotape.tool_profiler import (
     ToolProfileReport,
     ToolStatsEntry,
@@ -784,6 +792,8 @@ __all__ = [
     "ToolCall",
     "ToolContractIssue",
     "ToolContractReport",
+    "ToolDAGNode",
+    "ToolDAGReport",
     "ToolProfileReport",
     "ToolStatsEntry",
     "TrajectoryAnomaly",
@@ -812,6 +822,7 @@ __all__ = [
     "analyze_reasoning",
     "analyze_suite_coverage",
     "analyze_taint_flows",
+    "analyze_tool_dag",
     "analyze_trajectory",
     "assert_matches_snapshot",
     "audit_mcp_security",
@@ -1032,6 +1043,9 @@ __all__ = [
     "render_taxonomy_text",
     "render_token_budget_markdown",
     "render_token_budget_text",
+    "render_tool_dag_markdown",
+    "render_tool_dag_mermaid",
+    "render_tool_dag_text",
     "render_tool_profile_markdown",
     "render_tool_profile_text",
     "render_trajectory_markdown",
