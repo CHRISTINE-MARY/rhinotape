@@ -8120,6 +8120,43 @@ def build_parser() -> argparse.ArgumentParser:
     p_cot.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_cot.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_cua = sub.add_parser(
+        "cua-audit",
+        help="Audit Computer-Use/GUI agent coordinates, blind bursts, click loops, and hotkeys.",
+    )
+    p_cua.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_cua.add_argument(
+        "--viewport-width",
+        type=int,
+        default=1920,
+        help="Viewport width in pixels (default: 1920).",
+    )
+    p_cua.add_argument(
+        "--viewport-height",
+        type=int,
+        default=1080,
+        help="Viewport height in pixels (default: 1080).",
+    )
+    p_cua.add_argument(
+        "--max-blind-actions",
+        type=int,
+        default=3,
+        help="Maximum mutating GUI actions without screenshot observation (default: 3).",
+    )
+    p_cua.add_argument(
+        "--dead-click-radius",
+        type=int,
+        default=5,
+        help="Pixel radius for consecutive dead-zone click loop detection (default: 5).",
+    )
+    p_cua.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_cua.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cua.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_cua.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cua.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8134,6 +8171,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "cua-audit":
+            from rhinotape.computer_use import run_cua_audit_cli
+
+            return run_cua_audit_cli(
+                args.target,
+                viewport_width=args.viewport_width,
+                viewport_height=args.viewport_height,
+                max_blind_actions=args.max_blind_actions,
+                dead_click_radius_px=args.dead_click_radius,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "cot-audit":
             from rhinotape.cot_faithfulness import run_cot_audit_cli
 

@@ -4326,6 +4326,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"CoT faithfulness audit failures: {details}")
 
+    def assert_safe_computer_use(
+        self,
+        *,
+        viewport_width: int = 1920,
+        viewport_height: int = 1080,
+        max_blind_actions: int = 3,
+    ) -> None:
+        """Assert GUI/browser actions stay in viewport bounds and avoid loops or hotkeys."""
+        from rhinotape.computer_use import audit_computer_use
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_computer_use(
+            snapshot,
+            viewport_width=viewport_width,
+            viewport_height=viewport_height,
+            max_blind_actions=max_blind_actions,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Computer-Use safety audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

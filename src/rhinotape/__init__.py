@@ -146,6 +146,14 @@ from rhinotape.compliance import (
     render_compliance_markdown,
     render_compliance_text,
 )
+from rhinotape.computer_use import (
+    ComputerUseAction,
+    ComputerUseIssue,
+    ComputerUseReport,
+    audit_computer_use,
+    render_computer_use_markdown,
+    render_computer_use_text,
+)
 from rhinotape.consistency import (
     ConsistencyReport,
     PromptConsistencyGroup,
@@ -978,6 +986,9 @@ __all__ = [
     "CompletenessReport",
     "ComplianceControlResult",
     "ComplianceDossier",
+    "ComputerUseAction",
+    "ComputerUseIssue",
+    "ComputerUseReport",
     "ConsistencyReport",
     "ConstraintViolation",
     "ContextWindowReport",
@@ -1239,6 +1250,7 @@ __all__ = [
     "assert_matches_snapshot",
     "audit_async_lifecycle",
     "audit_audio_interactions",
+    "audit_computer_use",
     "audit_cot_faithfulness",
     "audit_crescendo_escalation",
     "audit_dataset_hygiene",
@@ -1433,6 +1445,8 @@ __all__ = [
     "render_completeness_text",
     "render_compliance_markdown",
     "render_compliance_text",
+    "render_computer_use_markdown",
+    "render_computer_use_text",
     "render_consistency_markdown",
     "render_consistency_text",
     "render_context_markdown",
