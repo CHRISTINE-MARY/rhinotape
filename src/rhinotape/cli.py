@@ -7183,6 +7183,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_bridge = sub.add_parser(
+        "eval-bridge",
+        help="Export cassettes to Promptfoo/LangSmith/Langfuse/VCR.py or import VCR.py JSON.",
+    )
+    bridge_sub = p_bridge.add_subparsers(dest="bridge_action", required=True)
+
+    p_be = bridge_sub.add_parser("export", help="Export cassette(s) to external format.")
+    p_be.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_be.add_argument(
+        "--format",
+        dest="fmt",
+        choices=("promptfoo", "promptfoo-json", "langsmith", "langfuse", "vcrpy"),
+        default="promptfoo",
+        help="Target ecosystem format (default: promptfoo).",
+    )
+    p_be.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_be.add_argument(
+        "--min-similarity",
+        type=float,
+        default=0.8,
+        help="Promptfoo metadata similarity threshold in [0.0, 1.0].",
+    )
+    p_be.add_argument(
+        "--no-cost-assert",
+        action="store_true",
+        help="Omit Promptfoo cost threshold assertions.",
+    )
+    p_be.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_be.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
+    p_bi = bridge_sub.add_parser(
+        "import-vcr", help="Import a VCR.py v1 JSON cassette to .tape.json."
+    )
+    p_bi.add_argument("target", type=Path, help="VCR.py JSON cassette path.")
+    p_bi.add_argument("-o", "--output", type=Path, default=None, help="Output .tape.json path.")
+    p_bi.add_argument("--json", action="store_true", dest="as_json", help="Output summary JSON.")
+
     return parser
 
 
@@ -7197,6 +7234,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "eval-bridge":
+            from rhinotape.eval_bridges import run_eval_bridge_cli
+
+            return run_eval_bridge_cli(
+                args.bridge_action,
+                args.target,
+                fmt=getattr(args, "fmt", "promptfoo"),
+                output=getattr(args, "output", None),
+                min_similarity=getattr(args, "min_similarity", 0.8),
+                include_cost_assert=not getattr(args, "no_cost_assert", False),
+                as_json=getattr(args, "as_json", False),
+                encryption_key=getattr(args, "encryption_key", None),
+            )
         if args.command == "zdr-audit":
             from rhinotape.zdr_audit import run_zdr_audit_cli
 
