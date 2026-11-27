@@ -5396,6 +5396,35 @@ def build_parser() -> argparse.ArgumentParser:
     p_quota.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_quota.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_bundle = sub.add_parser(
+        "bundle",
+        help="Create, verify, or extract portable scrubbed repro bundles (.tar.gz).",
+    )
+    bundle_sub = p_bundle.add_subparsers(dest="bundle_action", required=True)
+
+    pb_create = bundle_sub.add_parser("create", help="Build a scrubbed .tar.gz repro bundle.")
+    pb_create.add_argument("sources", nargs="+", type=Path, help="Cassette files or directories.")
+    pb_create.add_argument("-o", "--output", type=Path, required=True, help="Output .tar.gz path.")
+    pb_create.add_argument(
+        "--no-redact-pii", action="store_true", help="Skip PII/secret redaction."
+    )
+    pb_create.add_argument("--no-html", action="store_true", help="Omit HTML trace report.")
+    pb_create.add_argument("--no-pytest", action="store_true", help="Omit pytest repro script.")
+    pb_create.add_argument("--signing-key", default=None, help="Optional HMAC signing key.")
+    pb_create.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+    pb_create.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+
+    pb_verify = bundle_sub.add_parser("verify", help="Verify repro bundle integrity & signature.")
+    pb_verify.add_argument("bundle", type=Path, help="Input .tar.gz bundle.")
+    pb_verify.add_argument("--signing-key", default=None, help="Optional HMAC signing key.")
+    pb_verify.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+
+    pb_extract = bundle_sub.add_parser("extract", help="Verify and safely extract repro bundle.")
+    pb_extract.add_argument("bundle", type=Path, help="Input .tar.gz bundle.")
+    pb_extract.add_argument("-o", "--output-dir", type=Path, required=True, dest="output")
+    pb_extract.add_argument("--signing-key", default=None, help="Optional HMAC signing key.")
+    pb_extract.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+
     return parser
 
 
@@ -5410,6 +5439,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "bundle":
+            from rhinotape.bundle import run_bundle_cli
+
+            return run_bundle_cli(
+                args.bundle_action,
+                sources=getattr(args, "sources", ()),
+                bundle_path=getattr(args, "bundle", None),
+                output=getattr(args, "output", None),
+                no_redact_pii=getattr(args, "no_redact_pii", False),
+                no_html=getattr(args, "no_html", False),
+                no_pytest=getattr(args, "no_pytest", False),
+                signing_key=getattr(args, "signing_key", None),
+                encryption_key=getattr(args, "encryption_key", None),
+                as_json=getattr(args, "as_json", False),
+            )
         if args.command == "quota":
             from rhinotape.ratelimit import run_quota_cli
 
