@@ -4464,6 +4464,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"OAuth delegation audit failures: {details}")
 
+    def assert_safe_agent_memory(
+        self,
+        *,
+        memory_tools: Sequence[str] | None = None,
+        max_writes_per_session: int = 5,
+        allow_unconfirmed_tool_writes: bool = False,
+        strict_thrashing: bool = False,
+    ) -> None:
+        """Assert agent memory writes contain no injections, secrets, unconfirmed data, or churn."""
+        from rhinotape.agent_memory import audit_agent_memory
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_agent_memory(
+            snapshot,
+            memory_tools=memory_tools,
+            max_writes_per_session=max_writes_per_session,
+            allow_unconfirmed_tool_writes=allow_unconfirmed_tool_writes,
+            strict_thrashing=strict_thrashing,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Agent memory audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
