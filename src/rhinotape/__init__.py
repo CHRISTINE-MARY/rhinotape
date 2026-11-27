@@ -227,6 +227,14 @@ from rhinotape.telemetry import (
     format_w3c_traceparent,
     parse_w3c_traceparent,
 )
+from rhinotape.trajectory import (
+    TrajectoryAnomaly,
+    TrajectoryReport,
+    TrajectoryStep,
+    analyze_trajectory,
+    render_trajectory_markdown,
+    render_trajectory_text,
+)
 from rhinotape.transport import AsyncTapeTransport, TapeTransport
 from rhinotape.websocket_tape import (
     RecordingWebSocket,
@@ -317,6 +325,9 @@ __all__ = [
     "TelemetryCollector",
     "TieredCassetteStore",
     "ToolCall",
+    "TrajectoryAnomaly",
+    "TrajectoryReport",
+    "TrajectoryStep",
     "UnmatchedRequestError",
     "Usage",
     "VALID_MATCH_ON",
@@ -327,6 +338,7 @@ __all__ = [
     "activate_from_env",
     "activate_tape",
     "analyze_finops",
+    "analyze_trajectory",
     "build_lockfile",
     "build_verify_sarif",
     "chain_replay_hooks",
@@ -414,6 +426,8 @@ __all__ = [
     "render_policy_markdown",
     "render_policy_sarif",
     "render_policy_text",
+    "render_trajectory_markdown",
+    "render_trajectory_text",
     "render_verify_sarif",
     "replace_response",
     "require_session",
