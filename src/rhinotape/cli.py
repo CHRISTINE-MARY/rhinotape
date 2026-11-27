@@ -5539,6 +5539,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_guard = sub.add_parser(
+        "guardrails",
+        help="Scan cassette outputs and tool arguments for SSRF, CMDi, XSS, exfil, and leaks.",
+    )
+    p_guard.add_argument("target", type=Path, help="Input cassette file.")
+    p_guard.add_argument(
+        "--canary",
+        action="append",
+        default=[],
+        dest="canary_tokens",
+        help="Secret canary token to scan for leakage (repeatable).",
+    )
+    p_guard.add_argument(
+        "--allowed-domain",
+        action="append",
+        default=[],
+        dest="allowed_domains",
+        help="Domain allowlisted for markdown image URLs (repeatable).",
+    )
+    p_guard.add_argument(
+        "--no-system-leak-check",
+        action="store_true",
+        help="Skip verbatim system prompt leak detection.",
+    )
+    p_guard.add_argument(
+        "--markdown",
+        action="store_true",
+        dest="as_markdown",
+        help="Markdown report.",
+    )
+    p_guard.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_guard.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_guard.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5553,6 +5591,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "guardrails":
+            from rhinotape.guardrails import run_guardrails_cli
+
+            return run_guardrails_cli(
+                args.target,
+                canary_tokens=args.canary_tokens,
+                allowed_domains=args.allowed_domains,
+                no_system_leak_check=args.no_system_leak_check,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "contracts":
             from rhinotape.tool_contracts import run_contracts_cli
 
