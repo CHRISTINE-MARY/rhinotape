@@ -4393,6 +4393,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Trace continuity audit failures: {details}")
 
+    def assert_no_degeneration(
+        self,
+        *,
+        max_ngram_repeats: int = 3,
+        min_diversity_ratio: float = 0.25,
+        ngram_size: int = 4,
+    ) -> None:
+        """Assert assistant replies contain no repetition loops, floods, gibberish, or echoes."""
+        from rhinotape.degeneration import audit_degeneration
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_degeneration(
+            snapshot,
+            max_ngram_repeats=max_ngram_repeats,
+            min_diversity_ratio=min_diversity_ratio,
+            ngram_size=ngram_size,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Generation degeneration failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
