@@ -7087,6 +7087,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_mod = sub.add_parser(
+        "moderation",
+        help="Audit content moderation coverage, category score thresholds, and bypasses.",
+    )
+    p_mod.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_mod.add_argument(
+        "--require-moderation",
+        action="store_true",
+        help="Fail cassettes with generative LLM turns and zero moderation checks.",
+    )
+    p_mod.add_argument(
+        "--score-threshold",
+        type=float,
+        default=0.50,
+        help="Max tolerated category score on unflagged moderation responses (default: 0.50).",
+    )
+    p_mod.add_argument("--warn-only", action="store_true", help="Exit 0 even when checks fail.")
+    p_mod.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_mod.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_mod.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_mod.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -7101,6 +7129,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "moderation":
+            from rhinotape.moderation import run_moderation_cli
+
+            return run_moderation_cli(
+                args.target,
+                require_moderation=args.require_moderation,
+                score_threshold=args.score_threshold,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "unicode-audit":
             from rhinotape.unicode_audit import run_unicode_audit_cli
 

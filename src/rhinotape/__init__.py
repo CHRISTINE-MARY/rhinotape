@@ -365,6 +365,13 @@ from rhinotape.models import (
     UnmatchedRequestError,
     Usage,
 )
+from rhinotape.moderation import (
+    ModerationAuditReport,
+    ModerationIssue,
+    audit_moderation,
+    render_moderation_markdown,
+    render_moderation_text,
+)
 from rhinotape.multi_agent import (
     AgentHandoff,
     AgentNodeMetrics,
@@ -772,6 +779,8 @@ __all__ = [
     "ModelCostProjection",
     "ModelEnergyProfile",
     "ModelPrice",
+    "ModerationAuditReport",
+    "ModerationIssue",
     "MultiAgentReport",
     "OPENAPI_SPEC_VERSION",
     "PII_CREDIT_CARD",
@@ -899,6 +908,7 @@ __all__ = [
     "audit_embeddings",
     "audit_mcp_security",
     "audit_media",
+    "audit_moderation",
     "audit_rag_context",
     "audit_rerank_calls",
     "audit_retry_behavior",
@@ -1088,6 +1098,8 @@ __all__ = [
     "render_memory_check_text",
     "render_mermaid_graph",
     "render_mined_pytest_assertions",
+    "render_moderation_markdown",
+    "render_moderation_text",
     "render_multi_agent_markdown",
     "render_multi_agent_text",
     "render_openapi_json",
