@@ -101,6 +101,7 @@ from rhinotape.pricing import (
     get_deprecation_notice,
     load_pricing_file,
 )
+from rhinotape.pseudonymize import PSEUDO_SALT_ENV, Pseudonymizer
 from rhinotape.sarif import render_verify_sarif
 from rhinotape.scrubbing import (
     BUILTIN_SECRET_PATTERNS as _BUILTIN_SECRET_PATTERNS,
@@ -3848,6 +3849,61 @@ def _cmd_finops(
     return 0
 
 
+def _cmd_pseudonymize(
+    target: Path,
+    *,
+    salt_env: str = PSEUDO_SALT_ENV,
+    categories: list[str] | None = None,
+    rehash: bool = True,
+    dry_run: bool = False,
+    as_json: bool = False,
+) -> int:
+    """Deterministically pseudonymize PII across cassette(s) with HMAC-SHA256."""
+    if not target.exists():
+        print(f"Error: path not found: {target}", file=sys.stderr)
+        return 1
+    files = [target] if target.is_file() else iter_cassette_files(target)
+    cats = (
+        tuple(_parse_csv_flags(categories))
+        if categories
+        else (
+            "email",
+            "phone",
+            "ssn",
+            "credit_card",
+            "ipv4",
+            "jwt",
+            "uuid",
+        )
+    )
+    pseudo = Pseudonymizer(None, categories=cats, env_var=salt_env)
+    file_results: list[dict[str, Any]] = []
+    total_repls = 0
+    for fpath in files:
+        cas = Cassette.load(fpath)
+        updated, cnt = pseudo.pseudonymize_cassette(cas, rehash=rehash)
+        total_repls += cnt
+        if cnt > 0 and not dry_run:
+            updated.save()
+        file_results.append({"path": str(fpath), "replacements": cnt})
+
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "dry_run": dry_run,
+                    "files": file_results,
+                    "total_replacements": total_repls,
+                },
+                indent=2,
+            )
+        )
+    else:
+        suffix = " (dry-run)" if dry_run else ""
+        print(f"Pseudonymized {total_repls} token(s) across {len(files)} cassette(s){suffix}.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -4981,6 +5037,35 @@ def build_parser() -> argparse.ArgumentParser:
         "-o", "--output", type=Path, default=None, help="Output report file path."
     )
 
+    p_pseudo = sub.add_parser(
+        "pseudonymize",
+        help="Deterministically replace PII/UUIDs with syntax-preserving HMAC pseudonyms.",
+    )
+    p_pseudo.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_pseudo.add_argument(
+        "--salt-env",
+        default=PSEUDO_SALT_ENV,
+        help=f"Env var holding HMAC pseudonymization salt (default: {PSEUDO_SALT_ENV}).",
+    )
+    p_pseudo.add_argument(
+        "--categories",
+        action="append",
+        default=None,
+        help=(
+            "PII categories (repeatable or comma-separated: "
+            "email,phone,ssn,credit_card,ipv4,jwt,uuid)."
+        ),
+    )
+    p_pseudo.add_argument(
+        "--no-rehash",
+        action="store_true",
+        help="Do not recompute request fingerprints after rewriting bodies.",
+    )
+    p_pseudo.add_argument(
+        "--dry-run", action="store_true", help="Report replacement counts without saving."
+    )
+    p_pseudo.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+
     return parser
 
 
@@ -5313,6 +5398,15 @@ def main(argv: list[str] | None = None) -> int:
                 as_markdown=args.as_markdown,
                 as_json=args.as_json,
                 output=args.output,
+            )
+        if args.command == "pseudonymize":
+            return _cmd_pseudonymize(
+                args.target,
+                salt_env=args.salt_env,
+                categories=args.categories,
+                rehash=not args.no_rehash,
+                dry_run=args.dry_run,
+                as_json=args.as_json,
             )
     except (TapeError, re.error) as exc:
         print(f"Error: {exc}", file=sys.stderr)

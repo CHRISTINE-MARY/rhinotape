@@ -178,6 +178,10 @@ from rhinotape.pricing import (
     get_deprecation_notice,
     load_pricing_file,
 )
+from rhinotape.pseudonymize import (
+    PSEUDO_SALT_ENV,
+    Pseudonymizer,
+)
 from rhinotape.sarif import (
     SARIF_SCHEMA_URL,
     SARIF_VERSION,
@@ -253,8 +257,10 @@ __all__ = [
     "PII_PHONE",
     "PII_PRESETS",
     "PII_SSN",
+    "PSEUDO_SALT_ENV",
     "PolicyReport",
     "PolicyViolation",
+    "Pseudonymizer",
     "RecordedRequest",
     "RecordedResponse",
     "ReplayHook",
