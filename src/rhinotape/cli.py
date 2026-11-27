@@ -5673,6 +5673,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_batch = sub.add_parser(
+        "batch",
+        help="Export Batch API JSONL (OpenAI/Anthropic) or import Batch results to cassettes.",
+    )
+    batch_sub = p_batch.add_subparsers(dest="batch_action", required=True)
+    pb_exp = batch_sub.add_parser("export", help="Export cassette(s) to Batch JSONL.")
+    pb_exp.add_argument("target", type=Path, help="Cassette file, directory, or SQLite DB.")
+    pb_exp.add_argument("-o", "--output", type=Path, required=True, help="Output .jsonl path.")
+    pb_exp.add_argument("--format", choices=["openai", "anthropic"], default="openai", dest="fmt")
+    pb_exp.add_argument("--prefix", default="req", help="Custom ID prefix (default: req).")
+    pb_exp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    pb_exp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
+    pb_imp = batch_sub.add_parser("import", help="Import OpenAI Batch input+results JSONL.")
+    pb_imp.add_argument("requests_jsonl", type=Path, help="Batch requests JSONL.")
+    pb_imp.add_argument("results_jsonl", type=Path, help="Batch results JSONL.")
+    pb_imp.add_argument("-o", "--output", type=Path, required=True, help="Output cassette path.")
+    pb_imp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+
     return parser
 
 
@@ -5687,6 +5706,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "batch":
+            from rhinotape.batch_api import run_batch_cli
+
+            return run_batch_cli(
+                args.batch_action,
+                target=getattr(args, "target", None),
+                output=getattr(args, "output", None),
+                fmt=getattr(args, "fmt", "openai"),
+                prefix=getattr(args, "prefix", "req"),
+                requests_jsonl=getattr(args, "requests_jsonl", None),
+                results_jsonl=getattr(args, "results_jsonl", None),
+                as_json=getattr(args, "as_json", False),
+                encryption_key=getattr(args, "encryption_key", None),
+            )
         if args.command == "prompts":
             from rhinotape.prompts import run_prompts_cli
 

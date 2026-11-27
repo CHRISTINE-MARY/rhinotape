@@ -1,6 +1,11 @@
 """rhinotape: Record, replay, and assert on LLM HTTP & SSE calls in pytest."""
 
 from rhinotape._version import __version__
+from rhinotape.batch_api import (
+    BatchExportSummary,
+    export_batch_requests,
+    import_openai_batch_jsonl,
+)
 from rhinotape.bedrock_adapter import (
     BEDROCK_VOLATILE_HEADERS,
     handle_botocore_request,
@@ -338,6 +343,7 @@ __all__ = [
     "AsyncTapeTransport",
     "BEDROCK_VOLATILE_HEADERS",
     "BUILTIN_QUOTA_TIERS",
+    "BatchExportSummary",
     "BundleEntry",
     "BundleManifest",
     "CacheOpportunity",
@@ -481,6 +487,7 @@ __all__ = [
     "evaluate_policy",
     "evaluate_slo",
     "eventstream_bytes_to_sse_chunks",
+    "export_batch_requests",
     "export_cassette_metrics",
     "export_dataset_jsonl",
     "extract_bundle",
@@ -503,6 +510,7 @@ __all__ = [
     "import_from_har",
     "import_from_jsonl",
     "import_from_otel",
+    "import_openai_batch_jsonl",
     "import_trace",
     "inject_latency",
     "inject_prompt_injection",
