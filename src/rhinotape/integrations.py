@@ -8,6 +8,7 @@ import hashlib
 import inspect
 import math
 import os
+import random
 import re
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -475,7 +476,20 @@ class TapeASGIMiddleware:
         header_name: str = "x-tape-name",
         expose_headers: bool = False,
         skip_paths: Iterable[str] = (),
+        sample_rate: float = 1.0,
+        record_only_on_error: bool = False,
+        sampler: Callable[[], float] | None = None,
     ) -> None:
+        if (
+            isinstance(sample_rate, bool)
+            or not isinstance(sample_rate, (int, float))
+            or not math.isfinite(sample_rate)
+            or sample_rate < 0.0
+            or sample_rate > 1.0
+        ):
+            raise ValueError(
+                f"sample_rate must be a finite float in [0.0, 1.0], got {sample_rate!r}"
+            )
         self.app = app
         self.config = config if config is not None else TapeConfig()
         self.cassette_resolver = cassette_resolver
@@ -483,6 +497,9 @@ class TapeASGIMiddleware:
         self._header_name_bytes = self.header_name.encode("latin-1")
         self.expose_headers = expose_headers
         self._skip_paths: frozenset[str] = frozenset(skip_paths)
+        self.sample_rate = float(sample_rate)
+        self.record_only_on_error = bool(record_only_on_error)
+        self._sampler: Callable[[], float] = sampler if sampler is not None else random.random
 
     def _extract_header(self, scope: dict[str, Any]) -> str | None:
         raw_headers = scope.get("headers") or ()
@@ -518,9 +535,36 @@ class TapeASGIMiddleware:
             await self.app(scope, receive, send)
             return
 
+        if self.sample_rate <= 0.0 or (
+            self.sample_rate < 1.0 and float(self._sampler()) >= self.sample_rate
+        ):
+            await self.app(scope, receive, send)
+            return
+
         session = self.config.session(target)
         async with session:
             ctx_token = _ensure_context_session(session)
+            response_status = 200
+            app_failed = False
+
+            async def _wrapped_send(message: dict[str, Any]) -> None:
+                nonlocal response_status
+                if message.get("type") == "http.response.start":
+                    response_status = int(message.get("status", 200))
+                    if self.expose_headers:
+                        existing = list(message.get("headers") or ())
+                        extra = [
+                            (b"x-tape-calls", str(session.call_count).encode("latin-1")),
+                            (b"x-tape-tokens", str(session.total_tokens).encode("latin-1")),
+                            (
+                                b"x-tape-cost-usd",
+                                f"{session.total_cost_usd:.8f}".encode("latin-1"),
+                            ),
+                        ]
+                        message = {**message, "headers": [*existing, *extra]}
+                await send(message)
+
+            send_fn = _wrapped_send if (self.expose_headers or self.record_only_on_error) else send
             try:
                 state = scope.get("state")
                 if state is None:
@@ -528,23 +572,18 @@ class TapeASGIMiddleware:
                 elif isinstance(state, dict):
                     state["rhinotape"] = session
 
-                if not self.expose_headers:
-                    await self.app(scope, receive, send)
-                    return
-
-                async def _send_with_headers(message: dict[str, Any]) -> None:
-                    if message.get("type") == "http.response.start":
-                        existing = list(message.get("headers") or ())
-                        extra = [
-                            (b"x-tape-calls", str(session.call_count).encode("latin-1")),
-                            (b"x-tape-tokens", str(session.total_tokens).encode("latin-1")),
-                            (b"x-tape-cost-usd", f"{session.total_cost_usd:.8f}".encode("latin-1")),
-                        ]
-                        message = {**message, "headers": [*existing, *extra]}
-                    await send(message)
-
-                await self.app(scope, receive, _send_with_headers)
+                await self.app(scope, receive, send_fn)
+            except BaseException:
+                app_failed = True
+                if self.record_only_on_error:
+                    session.save_on_error = True
+                raise
             finally:
+                if self.record_only_on_error and not app_failed:
+                    if response_status >= 500:
+                        session.save_on_error = True
+                    else:
+                        session.discard_recording()
                 _reset_context_session(ctx_token)
 
 

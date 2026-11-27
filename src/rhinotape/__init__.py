@@ -75,6 +75,12 @@ from rhinotape.fuzz import (
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
 from rhinotape.heal import find_heal_candidate, rehash_cassette
 from rhinotape.html_report import render_html_report
+from rhinotape.importers import (
+    import_from_har,
+    import_from_jsonl,
+    import_from_otel,
+    import_trace,
+)
 from rhinotape.integrations import (
     GenericHTTPRequest,
     GenericHTTPResponse,
@@ -268,6 +274,10 @@ __all__ = [
     "handle_botocore_request",
     "handle_generic_request",
     "handle_generic_request_async",
+    "import_from_har",
+    "import_from_jsonl",
+    "import_from_otel",
+    "import_trace",
     "inject_latency",
     "inject_prompt_injection",
     "is_encrypted_cassette_path",

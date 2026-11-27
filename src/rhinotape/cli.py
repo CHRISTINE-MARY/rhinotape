@@ -61,6 +61,7 @@ from rhinotape.eval_runner import (
 from rhinotape.fuzz import FUZZ_POSITIONS, INJECTION_PAYLOADS, fuzz_cassette
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
 from rhinotape.heal import rehash_cassette
+from rhinotape.importers import import_trace
 from rhinotape.mcp import MCPStdioProxy
 from rhinotape.models import (
     CorruptCassetteError,
@@ -3679,6 +3680,56 @@ def _cmd_pull(
     return 0
 
 
+def _cmd_import(
+    source: Path,
+    *,
+    output: Path,
+    fmt: str = "auto",
+    llm_only: bool = False,
+    redact_pii: str | None = None,
+    gen_test: Path | None = None,
+    force: bool = False,
+) -> int:
+    """Import HAR 1.2, OpenTelemetry OTLP JSON, or JSONL traces into a .tape.json cassette."""
+    if not source.exists():
+        print(f"Error: source trace file not found: {source}", file=sys.stderr)
+        return 1
+    if (output.exists() or output.is_symlink()) and not force:
+        print(
+            f"Error: output cassette already exists: {output} (pass --force to overwrite)",
+            file=sys.stderr,
+        )
+        return 1
+    if gen_test is not None and (gen_test.exists() or gen_test.is_symlink()) and not force:
+        print(
+            f"Error: generated test file already exists: {gen_test} (pass --force to overwrite)",
+            file=sys.stderr,
+        )
+        return 1
+
+    effective_pii: bool | list[str]
+    if redact_pii is None:
+        effective_pii = False
+    else:
+        parsed_pii = [p.strip() for p in redact_pii.split(",") if p.strip()]
+        effective_pii = parsed_pii if parsed_pii else True
+
+    cassette = import_trace(
+        source,
+        fmt=fmt,
+        output_path=output,
+        filter_llm_only=llm_only,
+        redact_pii=effective_pii,
+    )
+    cassette.save()
+    print(f"Imported {len(cassette.interactions)} interaction(s) -> {output}")
+    if gen_test is not None:
+        code = generate_pytest_code(cassette, cassette_ref=output.as_posix())
+        _write_text_atomic(gen_test, code)
+        print(f"Generated pytest test -> {gen_test}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -4647,6 +4698,46 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_pull.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
 
+    p_import = sub.add_parser(
+        "import",
+        help="Import HAR 1.2, OpenTelemetry OTLP JSON, or JSONL traces into a cassette.",
+    )
+    p_import.add_argument("source", type=Path, help="Input trace file (.har, .json, .jsonl).")
+    p_import.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        required=True,
+        help="Destination cassette path (.tape.json or .tape.json.gz).",
+    )
+    p_import.add_argument(
+        "--format",
+        choices=["auto", "har", "otel", "otlp", "jsonl"],
+        default="auto",
+        dest="fmt",
+        help="Input trace format (default: auto).",
+    )
+    p_import.add_argument(
+        "--llm-only",
+        action="store_true",
+        help="HAR only: keep recognized LLM API calls and drop static assets/healthchecks.",
+    )
+    p_import.add_argument(
+        "--redact-pii",
+        nargs="?",
+        const="all",
+        default=None,
+        help="Redact built-in PII presets during import.",
+    )
+    p_import.add_argument(
+        "--gen-test",
+        type=Path,
+        default=None,
+        dest="gen_test",
+        help="Also generate a ready-to-run pytest regression test file.",
+    )
+    p_import.add_argument("--force", action="store_true", help="Overwrite existing output files.")
+
     return parser
 
 
@@ -4931,6 +5022,16 @@ def main(argv: list[str] | None = None) -> int:
                 lock_path=args.lock_path,
                 force=args.force,
                 as_json=args.as_json,
+            )
+        if args.command == "import":
+            return _cmd_import(
+                args.source,
+                output=args.output,
+                fmt=args.fmt,
+                llm_only=args.llm_only,
+                redact_pii=args.redact_pii,
+                gen_test=args.gen_test,
+                force=args.force,
             )
     except (TapeError, re.error) as exc:
         print(f"Error: {exc}", file=sys.stderr)

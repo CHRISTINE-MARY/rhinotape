@@ -1554,6 +1554,13 @@ class TapeSession:
             cassette.save(encryption_key=self.encryption_key)
         return target
 
+    def discard_recording(self) -> None:
+        """Clear any buffered interactions/heals and skip saving on session exit."""
+        with self._lock:
+            self._recorded.clear()
+            self._healed_updates.clear()
+            self._is_recording = False
+
     def __enter__(self) -> TapeSession:
         self._prepare()
         try:
