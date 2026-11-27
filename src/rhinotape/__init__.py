@@ -175,6 +175,14 @@ from rhinotape.eventstream import (
     eventstream_bytes_to_sse_chunks,
     sse_chunks_to_eventstream_bytes,
 )
+from rhinotape.experiment import (
+    ExperimentMetricResult,
+    ExperimentReport,
+    analyze_ab_experiment,
+    render_experiment_markdown,
+    render_experiment_text,
+    welch_t_test,
+)
 from rhinotape.export_repro import (
     export_to_curl,
     export_to_har,
@@ -647,6 +655,8 @@ __all__ = [
     "EnvRequirement",
     "EvalCaseResult",
     "EvalSuiteReport",
+    "ExperimentMetricResult",
+    "ExperimentReport",
     "FailoverEvent",
     "FailoverReport",
     "FileCassetteStore",
@@ -794,6 +804,7 @@ __all__ = [
     "__version__",
     "activate_from_env",
     "activate_tape",
+    "analyze_ab_experiment",
     "analyze_consistency",
     "analyze_failover_resilience",
     "analyze_finops",
@@ -953,6 +964,8 @@ __all__ = [
     "render_eval_junit",
     "render_eval_markdown",
     "render_eval_text",
+    "render_experiment_markdown",
+    "render_experiment_text",
     "render_failover_markdown",
     "render_failover_text",
     "render_finops_markdown",
@@ -1061,6 +1074,7 @@ __all__ = [
     "verify_citations",
     "verify_conversation_memory",
     "verify_grounding",
+    "welch_t_test",
     "wrap_botocore_client",
     "write_lockfile",
     "ws_tape",
