@@ -499,6 +499,13 @@ from rhinotape.openapi_gen import (
     infer_schema_from_samples,
     render_openapi_json,
 )
+from rhinotape.pagination_audit import (
+    PaginationAuditIssue,
+    PaginationAuditReport,
+    audit_pagination,
+    render_pagination_markdown,
+    render_pagination_text,
+)
 from rhinotape.policy import (
     PolicyReport,
     PolicyViolation,
@@ -1042,6 +1049,8 @@ __all__ = [
     "PII_PRESETS",
     "PII_SSN",
     "PSEUDO_SALT_ENV",
+    "PaginationAuditIssue",
+    "PaginationAuditReport",
     "PolicyReport",
     "PolicyViolation",
     "PreCommitCheckReport",
@@ -1204,6 +1213,7 @@ __all__ = [
     "audit_media",
     "audit_moderation",
     "audit_numeric_consistency",
+    "audit_pagination",
     "audit_rag_context",
     "audit_rerank_calls",
     "audit_response_completeness",
@@ -1449,6 +1459,8 @@ __all__ = [
     "render_numeric_markdown",
     "render_numeric_text",
     "render_openapi_json",
+    "render_pagination_markdown",
+    "render_pagination_text",
     "render_policy_markdown",
     "render_policy_sarif",
     "render_policy_text",
