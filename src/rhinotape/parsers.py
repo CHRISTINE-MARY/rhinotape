@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import re
 from collections.abc import Sequence
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
+from rhinotape.eventstream import EVENTSTREAM_CONTENT_TYPE, eventstream_bytes_to_sse_chunks
 from rhinotape.models import LLMCallSummary, ToolCall, Usage
 from rhinotape.pricing import ModelPrice, estimate_cost_usd
 from rhinotape.scrubbing import redact_text
 
 _GEMINI_MODEL_RE = re.compile(r"/models/([^/:?]+)")
 _AZURE_DEPLOYMENT_RE = re.compile(r"/openai/deployments/([^/?]+)")
-_BEDROCK_MODEL_RE = re.compile(r"/model/([^/?]+)/converse")
+_BEDROCK_MODEL_RE = re.compile(
+    r"/model/([^/?]+)/(?:converse(?:-stream)?|invoke-with-response-stream)"
+)
 
 _GEMINI_URL_TOKENS: tuple[str, ...] = (
     "generativelanguage.googleapis.com",
@@ -53,6 +57,17 @@ _ANTHROPIC_SSE_EVENTS: frozenset[str] = frozenset(
 )
 _ANTHROPIC_SSE_TYPES: frozenset[str] = frozenset({"message_start", "content_block_delta"})
 _COHERE_SSE_EVENTS: frozenset[str] = frozenset({"content-delta", "message-end", "tool-call-start"})
+_BEDROCK_SSE_EVENTS: frozenset[str] = frozenset(
+    {
+        "messageStart",
+        "contentBlockStart",
+        "contentBlockDelta",
+        "contentBlockStop",
+        "messageStop",
+        "metadata",
+        "chunk",
+    }
+)
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -125,7 +140,9 @@ def _detect_provider(
         for tok in _GEMINI_URL_TOKENS
     ):
         return "gemini"
-    if "/converse" in lower_path and ("bedrock" in lower_url or "/model/" in lower_path):
+    if ("/converse" in lower_path or "/invoke-with-response-stream" in lower_path) and (
+        "bedrock" in lower_url or "/model/" in lower_path
+    ):
         return "bedrock"
     if "/api/" in lower_path and lower_path.rstrip("/").endswith(_OLLAMA_PATH_SUFFIXES):
         return "ollama"
@@ -170,6 +187,8 @@ def _detect_provider(
             return "anthropic"
         if event_name in _COHERE_SSE_EVENTS:
             return "cohere"
+        if event_name in _BEDROCK_SSE_EVENTS:
+            return "bedrock"
         if isinstance(payload, dict):
             ptype = payload.get("type")
             if ptype in _ANTHROPIC_SSE_TYPES:
@@ -180,6 +199,8 @@ def _detect_provider(
                 return "gemini"
             if "choices" in payload or str(ptype or "").startswith("response."):
                 return "openai"
+            if "delta" in payload and "contentBlockIndex" in payload:
+                return "bedrock"
 
     return "unknown"
 
@@ -1227,6 +1248,147 @@ def _parse_cohere_sse(
     )
 
 
+def _parse_bedrock_eventstream(
+    url: str,
+    request_body: Any,
+    events: Sequence[tuple[str | None, Any]],
+    custom_pricing: dict[str, ModelPrice] | None,
+) -> LLMCallSummary:
+    model = _extract_model_name(
+        request_body.get("modelId") if isinstance(request_body, dict) else None,
+        request_body.get("model") if isinstance(request_body, dict) else None,
+    )
+    if not model:
+        match = _BEDROCK_MODEL_RE.search(url)
+        if match:
+            model = unquote(match.group(1))
+
+    # Detect invoke-with-response-stream chunk payloads wrapping inner provider JSON
+    decoded_chunks: list[tuple[str | None, Any]] = []
+    for ev_name, payload in events:
+        if (
+            ev_name == "chunk"
+            and isinstance(payload, dict)
+            and isinstance(payload.get("bytes"), str)
+        ):
+            try:
+                raw_inner = base64.b64decode(payload["bytes"].encode("ascii"))
+                inner_obj = json.loads(raw_inner.decode("utf-8"))
+                if isinstance(inner_obj, dict):
+                    decoded_chunks.append((_as_optional_str(inner_obj.get("type")), inner_obj))
+                    continue
+            except Exception:
+                pass
+        decoded_chunks.append((ev_name, payload))
+
+    if any(
+        isinstance(p, dict) and p.get("type") in _ANTHROPIC_SSE_TYPES | {"message_delta"}
+        for _, p in decoded_chunks
+    ):
+        ant = _parse_anthropic_sse(request_body, decoded_chunks, custom_pricing)
+        eff_model = ant.model or model
+        eff_cost = estimate_cost_usd(
+            eff_model,
+            ant.usage.input_tokens,
+            ant.usage.output_tokens,
+            custom_pricing,
+            cached_input_tokens=ant.usage.cached_input_tokens,
+            cache_creation_tokens=ant.usage.cache_creation_tokens,
+        )
+        return LLMCallSummary(
+            provider="bedrock",
+            model=eff_model,
+            usage=ant.usage,
+            estimated_cost_usd=eff_cost,
+            tool_calls=ant.tool_calls,
+            text=ant.text,
+            thinking=ant.thinking,
+            is_stream=True,
+        )
+
+    input_tokens = 0
+    output_tokens = 0
+    cached_tokens = 0
+    cache_write_tokens = 0
+    text_parts: list[str] = []
+    thinking_parts: list[str] = []
+    tool_acc: dict[int, dict[str, Any]] = {}
+
+    for ev_name, payload in decoded_chunks:
+        if not isinstance(payload, dict):
+            continue
+        etype = ev_name or ""
+        if etype == "contentBlockStart":
+            idx = _safe_int(payload.get("contentBlockIndex"), 0)
+            tu = _as_dict(_as_dict(payload.get("start")).get("toolUse"))
+            tname = tu.get("name")
+            if isinstance(tname, str) and tname:
+                tool_acc[idx] = {
+                    "id": _as_optional_str(tu.get("toolUseId")),
+                    "name": tname,
+                    "args": [],
+                }
+        elif etype == "contentBlockDelta":
+            idx = _safe_int(payload.get("contentBlockIndex"), 0)
+            delta = _as_dict(payload.get("delta"))
+            if isinstance(delta.get("text"), str):
+                text_parts.append(delta["text"])
+            tool_use_delta = delta.get("toolUse")
+            if (
+                isinstance(tool_use_delta, dict)
+                and idx in tool_acc
+                and isinstance(tool_use_delta.get("input"), str)
+            ):
+                tool_acc[idx]["args"].append(tool_use_delta["input"])
+            rc = delta.get("reasoningContent")
+            if isinstance(rc, dict) and isinstance(rc.get("text"), str):
+                thinking_parts.append(rc["text"])
+        elif etype == "metadata":
+            u = _as_dict(payload.get("usage"))
+            if u.get("inputTokens") is not None:
+                input_tokens = _safe_int(u.get("inputTokens"), input_tokens)
+            if u.get("outputTokens") is not None:
+                output_tokens = _safe_int(u.get("outputTokens"), output_tokens)
+            if u.get("cacheReadInputTokens") is not None:
+                cached_tokens = _safe_int(u.get("cacheReadInputTokens"), cached_tokens)
+            if u.get("cacheWriteInputTokens") is not None:
+                cache_write_tokens = _safe_int(u.get("cacheWriteInputTokens"), cache_write_tokens)
+
+    tool_calls = tuple(
+        ToolCall(
+            name=slot["name"],
+            arguments=_parse_json_args("".join(slot["args"])),
+            call_id=slot["id"],
+        )
+        for _, slot in sorted(tool_acc.items())
+        if slot["name"]
+    )
+    usage = Usage(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cached_input_tokens=cached_tokens,
+        cache_creation_tokens=cache_write_tokens,
+    )
+    cost = estimate_cost_usd(
+        model,
+        usage.input_tokens,
+        usage.output_tokens,
+        custom_pricing,
+        cached_input_tokens=usage.cached_input_tokens,
+        cache_creation_tokens=usage.cache_creation_tokens,
+    )
+    return LLMCallSummary(
+        provider="bedrock",
+        model=model,
+        usage=usage,
+        estimated_cost_usd=cost,
+        tool_calls=tool_calls,
+        text="".join(text_parts),
+        thinking="".join(thinking_parts),
+        is_stream=True,
+    )
+
+
 def parse_llm_interaction(
     url: str,
     request_body: Any,
@@ -1236,18 +1398,26 @@ def parse_llm_interaction(
     stream_chunks: Sequence[str] | None = None,
     content_type: str = "",
 ) -> LLMCallSummary:
-    """Extract normalized LLM metadata from a JSON, SSE, or NDJSON streaming HTTP interaction."""
+    """Extract normalized LLM metadata from a JSON, SSE, NDJSON, or EventStream interaction."""
     lower_ct = content_type.lower()
     is_ndjson = "application/x-ndjson" in lower_ct or "application/ndjson" in lower_ct
-    is_stream = stream_chunks is not None or "text/event-stream" in lower_ct or is_ndjson
+    is_eventstream = EVENTSTREAM_CONTENT_TYPE in lower_ct
+    is_stream = (
+        stream_chunks is not None or "text/event-stream" in lower_ct or is_ndjson or is_eventstream
+    )
     if is_stream:
-        raw_stream = (
-            "".join(stream_chunks) if stream_chunks is not None else str(response_body or "")
-        )
+        if stream_chunks is None and is_eventstream and isinstance(response_body, bytes):
+            raw_stream = "".join(eventstream_bytes_to_sse_chunks(response_body))
+        else:
+            raw_stream = (
+                "".join(stream_chunks) if stream_chunks is not None else str(response_body or "")
+            )
         if _detect_provider(url, None) == "ollama" or is_ndjson:
             return _parse_ollama_ndjson(request_body, raw_stream, custom_pricing)
         events = parse_sse_events(raw_stream)
         provider = _detect_provider(url, None, events)
+        if provider == "bedrock" or is_eventstream:
+            return _parse_bedrock_eventstream(url, request_body, events, custom_pricing)
         if provider == "openai":
             return _parse_openai_sse(url, request_body, events, custom_pricing)
         if provider == "anthropic":

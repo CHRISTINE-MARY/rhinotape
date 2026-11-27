@@ -29,7 +29,15 @@ import rhinotape.cassette as _cassette_mod
 from rhinotape._filelock import advisory_file_lock
 from rhinotape._version import __version__
 from rhinotape.aiohttp_adapter import acquire_aiohttp_patch, release_aiohttp_patch
+from rhinotape.bedrock_adapter import acquire_botocore_patch, release_botocore_patch
 from rhinotape.cassette import Cassette, _validate_fork_at, _validate_fork_output_path
+from rhinotape.eventstream import (
+    EVENTSTREAM_CONTENT_TYPE,
+    EventStreamIncrementalDecoder,
+    eventstream_bytes_to_sse_chunks,
+    sse_chunks_to_eventstream_bytes,
+    sse_chunks_to_eventstream_frames,
+)
 from rhinotape.heal import find_heal_candidate
 from rhinotape.models import (
     Interaction,
@@ -777,17 +785,45 @@ class _StreamContentDecoder:
         return carry
 
 
+def _decode_stream_delta(
+    decoded_bytes: bytes,
+    *,
+    eventstream_decoder: EventStreamIncrementalDecoder | None,
+    utf8_decoder: codecs.IncrementalDecoder,
+    final: bool = False,
+) -> list[str]:
+    if eventstream_decoder is not None:
+        chunks = eventstream_decoder.feed(decoded_bytes) if decoded_bytes else []
+        if final:
+            eventstream_decoder.finish()
+        return chunks
+    text = utf8_decoder.decode(decoded_bytes, final=final)
+    return [text] if text else []
+
+
+def _classify_stream_content_type(content_type: str) -> tuple[bool, bool]:
+    lower_ct = content_type.lower()
+    is_eventstream = EVENTSTREAM_CONTENT_TYPE in lower_ct
+    is_sse = (
+        "text/event-stream" in lower_ct
+        or "application/x-ndjson" in lower_ct
+        or "application/ndjson" in lower_ct
+        or is_eventstream
+    )
+    return is_sse, is_eventstream
+
+
 class _ReplayByteStream(httpx.SyncByteStream, httpx.AsyncByteStream):
     """Yields recorded SSE/stream chunks lazily for both sync and async httpx replay."""
 
     def __init__(
         self,
-        chunks: tuple[str, ...],
+        chunks: Sequence[str | bytes],
         *,
         chunk_delay_s: float = 0.0,
         chunk_delays_s: tuple[float, ...] | None = None,
     ) -> None:
-        self._chunks = chunks
+        self._chunks: tuple[str | bytes, ...] = tuple(chunks)
         self._chunk_delay_s = max(0.0, chunk_delay_s)
         self._chunk_delays_s = chunk_delays_s
 
@@ -796,24 +832,24 @@ class _ReplayByteStream(httpx.SyncByteStream, httpx.AsyncByteStream):
             for chunk, delay_s in zip(self._chunks, self._chunk_delays_s, strict=True):
                 if delay_s > 0.0:
                     time.sleep(delay_s)
-                yield chunk.encode("utf-8")
+                yield chunk if isinstance(chunk, bytes) else chunk.encode("utf-8")
             return
         for chunk in self._chunks:
             if self._chunk_delay_s > 0.0:
                 time.sleep(self._chunk_delay_s)
-            yield chunk.encode("utf-8")
+            yield chunk if isinstance(chunk, bytes) else chunk.encode("utf-8")
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         if self._chunk_delays_s is not None and len(self._chunk_delays_s) == len(self._chunks):
             for chunk, delay_s in zip(self._chunks, self._chunk_delays_s, strict=True):
                 if delay_s > 0.0:
                     await asyncio.sleep(delay_s)
-                yield chunk.encode("utf-8")
+                yield chunk if isinstance(chunk, bytes) else chunk.encode("utf-8")
             return
         for chunk in self._chunks:
             if self._chunk_delay_s > 0.0:
                 await asyncio.sleep(self._chunk_delay_s)
-            yield chunk.encode("utf-8")
+            yield chunk if isinstance(chunk, bytes) else chunk.encode("utf-8")
 
 
 class _ReplayRawBytesStream(httpx.SyncByteStream, httpx.AsyncByteStream):
@@ -841,12 +877,18 @@ class _RecordingSyncStream(httpx.SyncByteStream):
         *,
         on_abort: Callable[[], None] | None = None,
         content_encoding: str = "",
+        content_type: str = "",
         start_time: float | None = None,
     ) -> None:
         self._upstream = upstream_stream
         self._on_complete = on_complete
         self._on_abort = on_abort
         self._content_decoder = _StreamContentDecoder(content_encoding)
+        self._eventstream_decoder = (
+            EventStreamIncrementalDecoder()
+            if EVENTSTREAM_CONTENT_TYPE in content_type.lower()
+            else None
+        )
         self._utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._start_time = time.perf_counter() if start_time is None else start_time
         self._last_ts = self._start_time
@@ -869,14 +911,22 @@ class _RecordingSyncStream(httpx.SyncByteStream):
             for chunk in self._upstream:
                 now = time.perf_counter()
                 decoded_bytes = self._content_decoder.decompress(chunk)
-                text = self._utf8_decoder.decode(decoded_bytes, final=False)
-                if text:
+                for text in _decode_stream_delta(
+                    decoded_bytes,
+                    eventstream_decoder=self._eventstream_decoder,
+                    utf8_decoder=self._utf8_decoder,
+                ):
                     self._record_text_piece(text, now)
                 yield chunk
             flushed = self._content_decoder.flush()
-            tail = self._utf8_decoder.decode(flushed, final=True)
-            if tail:
-                self._record_text_piece(tail, time.perf_counter())
+            tail_now = time.perf_counter()
+            for tail in _decode_stream_delta(
+                flushed,
+                eventstream_decoder=self._eventstream_decoder,
+                utf8_decoder=self._utf8_decoder,
+                final=True,
+            ):
+                self._record_text_piece(tail, tail_now)
             self._reached_eof = True
             self._commit()
         except BaseException:
@@ -914,12 +964,18 @@ class _RecordingAsyncStream(httpx.AsyncByteStream):
         *,
         on_abort: Callable[[], None] | None = None,
         content_encoding: str = "",
+        content_type: str = "",
         start_time: float | None = None,
     ) -> None:
         self._upstream = upstream_stream
         self._on_complete = on_complete
         self._on_abort = on_abort
         self._content_decoder = _StreamContentDecoder(content_encoding)
+        self._eventstream_decoder = (
+            EventStreamIncrementalDecoder()
+            if EVENTSTREAM_CONTENT_TYPE in content_type.lower()
+            else None
+        )
         self._utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._start_time = time.perf_counter() if start_time is None else start_time
         self._last_ts = self._start_time
@@ -942,14 +998,22 @@ class _RecordingAsyncStream(httpx.AsyncByteStream):
             async for chunk in self._upstream:
                 now = time.perf_counter()
                 decoded_bytes = self._content_decoder.decompress(chunk)
-                text = self._utf8_decoder.decode(decoded_bytes, final=False)
-                if text:
+                for text in _decode_stream_delta(
+                    decoded_bytes,
+                    eventstream_decoder=self._eventstream_decoder,
+                    utf8_decoder=self._utf8_decoder,
+                ):
                     self._record_text_piece(text, now)
                 yield chunk
             flushed = self._content_decoder.flush()
-            tail = self._utf8_decoder.decode(flushed, final=True)
-            if tail:
-                self._record_text_piece(tail, time.perf_counter())
+            tail_now = time.perf_counter()
+            for tail in _decode_stream_delta(
+                flushed,
+                eventstream_decoder=self._eventstream_decoder,
+                utf8_decoder=self._utf8_decoder,
+                final=True,
+            ):
+                self._record_text_piece(tail, tail_now)
             self._reached_eof = True
             self._commit()
         except BaseException:
@@ -1024,6 +1088,7 @@ class TapeSession:
         patch_requests: bool = True,
         patch_aiohttp: bool = True,
         patch_urllib: bool = False,
+        patch_botocore: bool = False,
     ) -> None:
         if (
             isinstance(replay_latency_scale, bool)
@@ -1114,6 +1179,7 @@ class TapeSession:
         self.patch_requests = patch_requests
         self.patch_aiohttp = patch_aiohttp
         self.patch_urllib = patch_urllib
+        self.patch_botocore = patch_botocore
 
         self._lock = threading.Lock()
         self._interactions: list[Interaction] = []
@@ -1140,6 +1206,7 @@ class TapeSession:
         self._requests_patch_acquired = False
         self._aiohttp_patch_acquired = False
         self._urllib_patch_acquired = False
+        self._botocore_patch_acquired = False
 
     # --- Lifecycle ---------------------------------------------------------
 
@@ -1266,6 +1333,7 @@ class TapeSession:
             and not self.patch_requests
             and not self.patch_aiohttp
             and not self.patch_urllib
+            and not self.patch_botocore
         ):
             return
         self._ctx_token = _active_session.set(self)
@@ -1279,6 +1347,8 @@ class TapeSession:
                 self._aiohttp_patch_acquired = acquire_aiohttp_patch(_active_session.get)
             if self.patch_urllib:
                 self._urllib_patch_acquired = acquire_urllib_patch(_active_session.get)
+            if self.patch_botocore:
+                self._botocore_patch_acquired = acquire_botocore_patch(_active_session.get)
         except Exception:
             self._uninstall_httpx_patch()
             raise
@@ -1304,12 +1374,17 @@ class TapeSession:
                             release_urllib_patch()
                             self._urllib_patch_acquired = False
                     finally:
-                        if self._ctx_token is not None:
-                            try:
-                                _active_session.reset(self._ctx_token)
-                            except ValueError:
-                                pass
-                            self._ctx_token = None
+                        try:
+                            if self._botocore_patch_acquired:
+                                release_botocore_patch()
+                                self._botocore_patch_acquired = False
+                        finally:
+                            if self._ctx_token is not None:
+                                try:
+                                    _active_session.reset(self._ctx_token)
+                                except ValueError:
+                                    pass
+                                self._ctx_token = None
 
     def _is_in_place_fork(self) -> bool:
         if self.fork_at is None:
@@ -1862,19 +1937,33 @@ class TapeSession:
             for k, v in interaction.response.headers.items()
             if k.lower() not in _STRIP_REPLAY_HEADERS
         }
+        replay_ct = next(
+            (v.lower() for k, v in replay_headers.items() if k.lower() == "content-type"),
+            "",
+        )
         if interaction.response.stream_chunks is not None:
+            is_eventstream = EVENTSTREAM_CONTENT_TYPE in replay_ct
             if stream:
+                replay_chunks: Sequence[str | bytes] = (
+                    sse_chunks_to_eventstream_frames(interaction.response.stream_chunks)
+                    if is_eventstream
+                    else interaction.response.stream_chunks
+                )
                 return httpx.Response(
                     status_code=interaction.response.status_code,
                     headers=replay_headers,
                     stream=_ReplayByteStream(
-                        interaction.response.stream_chunks,
+                        replay_chunks,
                         chunk_delay_s=chunk_delay_s,
                         chunk_delays_s=chunk_delays_s,
                     ),
                     request=request,
                 )
-            joined = "".join(interaction.response.stream_chunks).encode("utf-8")
+            joined = (
+                sse_chunks_to_eventstream_bytes(interaction.response.stream_chunks)
+                if is_eventstream
+                else "".join(interaction.response.stream_chunks).encode("utf-8")
+            )
             return httpx.Response(
                 status_code=interaction.response.status_code,
                 headers=replay_headers,
@@ -2156,12 +2245,8 @@ class TapeSession:
             slot_for_call = slot_owned
             start = time.perf_counter()
             response = sender(request)
-            content_type = response.headers.get("content-type", "").lower()
-            is_sse = (
-                "text/event-stream" in content_type
-                or "application/x-ndjson" in content_type
-                or "application/ndjson" in content_type
-            )
+            content_type = response.headers.get("content-type", "")
+            is_sse, is_eventstream = _classify_stream_content_type(content_type)
             should_wrap_stream = (
                 not response.is_stream_consumed
                 and (is_sse or (stream and response.status_code < 400))
@@ -2194,6 +2279,7 @@ class TapeSession:
                     _on_complete,
                     on_abort=self._release_recording_slot if slot_for_call else None,
                     content_encoding=content_encoding,
+                    content_type=content_type,
                     start_time=start,
                 )
                 slot_owned = False
@@ -2203,13 +2289,17 @@ class TapeSession:
             latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
             slot_owned = False
             if is_sse:
-                text_chunk = response_bytes.decode("utf-8", errors="replace")
+                recorded_chunks = (
+                    eventstream_bytes_to_sse_chunks(response_bytes)
+                    if is_eventstream
+                    else [response_bytes.decode("utf-8", errors="replace")]
+                )
                 self._record_interaction(
                     recorded_req,
                     response,
                     None,
                     latency_ms,
-                    stream_chunks=[text_chunk],
+                    stream_chunks=recorded_chunks,
                     release_slot=slot_for_call,
                 )
             else:
@@ -2265,12 +2355,8 @@ class TapeSession:
             slot_for_call = slot_owned
             start = time.perf_counter()
             response: httpx.Response = await sender(request)
-            content_type = response.headers.get("content-type", "").lower()
-            is_sse = (
-                "text/event-stream" in content_type
-                or "application/x-ndjson" in content_type
-                or "application/ndjson" in content_type
-            )
+            content_type = response.headers.get("content-type", "")
+            is_sse, is_eventstream = _classify_stream_content_type(content_type)
             should_wrap_stream = (
                 not response.is_stream_consumed
                 and (is_sse or (stream and response.status_code < 400))
@@ -2303,6 +2389,7 @@ class TapeSession:
                     _on_complete,
                     on_abort=self._release_recording_slot if slot_for_call else None,
                     content_encoding=content_encoding,
+                    content_type=content_type,
                     start_time=start,
                 )
                 slot_owned = False
@@ -2314,13 +2401,17 @@ class TapeSession:
             latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
             slot_owned = False
             if is_sse:
-                text_chunk = response_bytes.decode("utf-8", errors="replace")
+                recorded_chunks = (
+                    eventstream_bytes_to_sse_chunks(response_bytes)
+                    if is_eventstream
+                    else [response_bytes.decode("utf-8", errors="replace")]
+                )
                 self._record_interaction(
                     recorded_req,
                     response,
                     None,
                     latency_ms,
-                    stream_chunks=[text_chunk],
+                    stream_chunks=recorded_chunks,
                     release_slot=slot_for_call,
                 )
             else:
@@ -3204,6 +3295,7 @@ def tape(
     patch_requests: bool = True,
     patch_aiohttp: bool = True,
     patch_urllib: bool = False,
+    patch_botocore: bool = False,
 ) -> TapeSession:
     """Create a TapeSession context manager for recording/replaying LLM calls."""
     return TapeSession(
@@ -3245,6 +3337,7 @@ def tape(
         patch_requests=patch_requests,
         patch_aiohttp=patch_aiohttp,
         patch_urllib=patch_urllib,
+        patch_botocore=patch_botocore,
     )
 
 

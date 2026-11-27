@@ -66,6 +66,7 @@ _VALID_TAPE_MARKER_KWARGS: frozenset[str] = frozenset(
         "patch_requests",
         "patch_aiohttp",
         "patch_urllib",
+        "patch_botocore",
     }
 )
 
@@ -753,6 +754,7 @@ def rhinotape(request: pytest.FixtureRequest) -> Generator[TapeSession, None, No
         patch_requests=bool(marker_kwargs.get("patch_requests", True)),
         patch_aiohttp=bool(marker_kwargs.get("patch_aiohttp", True)),
         patch_urllib=bool(marker_kwargs.get("patch_urllib", False)),
+        patch_botocore=bool(marker_kwargs.get("patch_botocore", False)),
     )
     session.__enter__()
     try:

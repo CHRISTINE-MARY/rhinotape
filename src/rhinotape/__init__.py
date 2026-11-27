@@ -1,6 +1,11 @@
 """rhinotape: Record, replay, and assert on LLM HTTP & SSE calls in pytest."""
 
 from rhinotape._version import __version__
+from rhinotape.bedrock_adapter import (
+    BEDROCK_VOLATILE_HEADERS,
+    handle_botocore_request,
+    wrap_botocore_client,
+)
 from rhinotape.cassette import Cassette
 from rhinotape.chaos import (
     ReplayHook,
@@ -39,6 +44,14 @@ from rhinotape.eval_runner import (
     render_eval_markdown,
     render_eval_text,
     run_eval_suite,
+)
+from rhinotape.eventstream import (
+    EVENTSTREAM_CONTENT_TYPE,
+    decode_eventstream_messages,
+    encode_eventstream_message,
+    encode_eventstream_stream,
+    eventstream_bytes_to_sse_chunks,
+    sse_chunks_to_eventstream_bytes,
 )
 from rhinotape.fuzz import (
     INJECTION_PAYLOADS,
@@ -141,6 +154,7 @@ from rhinotape.transport import AsyncTapeTransport, TapeTransport
 __all__ = [
     "AUTO_PROVIDER_ROUTES",
     "AsyncTapeTransport",
+    "BEDROCK_VOLATILE_HEADERS",
     "Cassette",
     "CassetteBuilder",
     "CassettePairComparison",
@@ -150,6 +164,7 @@ __all__ = [
     "DEFAULT_PRICING",
     "DEPRECATED_MODELS",
     "ENCRYPTION_KEY_ENV",
+    "EVENTSTREAM_CONTENT_TYPE",
     "EvalCaseResult",
     "EvalSuiteReport",
     "FileCassetteStore",
@@ -203,11 +218,15 @@ __all__ = [
     "compare_cassettes",
     "corrupt_json_body",
     "current_session",
+    "decode_eventstream_messages",
     "decrypt_bytes",
+    "encode_eventstream_message",
+    "encode_eventstream_stream",
     "encrypt_bytes",
     "estimate_cache_savings_usd",
     "estimate_cost_usd",
     "evaluate_compare_gates",
+    "eventstream_bytes_to_sse_chunks",
     "fail_first",
     "fail_nth",
     "find_heal_candidate",
@@ -215,6 +234,7 @@ __all__ = [
     "fuzz_tool_arguments",
     "generate_pytest_code",
     "get_deprecation_notice",
+    "handle_botocore_request",
     "handle_generic_request",
     "handle_generic_request_async",
     "inject_latency",
@@ -258,9 +278,11 @@ __all__ = [
     "resolve_pii_patterns",
     "resolve_signing_key",
     "run_eval_suite",
+    "sse_chunks_to_eventstream_bytes",
     "summarize_json_diff",
     "tape",
     "tape_from_env",
     "truncate_stream",
     "use_tape",
+    "wrap_botocore_client",
 ]
