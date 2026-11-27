@@ -7971,6 +7971,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_num.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_num.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_ihr = sub.add_parser(
+        "instruction-hierarchy",
+        help="Audit system/developer conflicts, hierarchy overrides, and delimiter hygiene.",
+    )
+    p_ihr.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_ihr.add_argument(
+        "--allow-unguided-tools",
+        action="store_true",
+        help="Do not require a system/developer prompt when tools are declared (IHR003).",
+    )
+    p_ihr.add_argument(
+        "--strict-delimiters",
+        action="store_true",
+        help="Treat IHR004 untrusted splice in system prompt as hard error.",
+    )
+    p_ihr.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_ihr.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_ihr.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_ihr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_ihr.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7985,6 +8008,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "instruction-hierarchy":
+            from rhinotape.instruction_hierarchy import run_instruction_hierarchy_cli
+
+            return run_instruction_hierarchy_cli(
+                args.target,
+                require_system_for_tools=not args.allow_unguided_tools,
+                strict_delimiters=args.strict_delimiters,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "numeric-audit":
             from rhinotape.numeric_audit import run_numeric_audit_cli
 
