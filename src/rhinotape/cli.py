@@ -25,6 +25,14 @@ from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from rhinotape._version import __version__ as _VERSION
+from rhinotape.cas_store import (
+    LOCKFILE_NAME,
+    build_lockfile,
+    load_lockfile,
+    pull_cassettes,
+    push_cassettes,
+    write_lockfile,
+)
 from rhinotape.cassette import (
     MERGE_CONFLICT_STRATEGIES,
     MERGE_DUPLICATE_STRATEGIES,
@@ -3573,6 +3581,104 @@ def _cmd_mcp_proxy(
         return proxy.run_stdio()
 
 
+def _cmd_lock(
+    directory: Path,
+    *,
+    output: Path | None = None,
+    check: bool = False,
+    as_json: bool = False,
+) -> int:
+    """Generate or verify `tapes.lock.json` CAS manifest for a cassette directory."""
+    if not directory.is_dir():
+        print(f"Error: directory not found: {directory}", file=sys.stderr)
+        return 1
+    lock_target = directory / LOCKFILE_NAME if output is None else output
+    if check:
+        recorded = load_lockfile(lock_target)
+        current = build_lockfile(directory)
+        rec_entries: dict[str, Any] = recorded["entries"]
+        cur_entries: dict[str, Any] = current["entries"]
+        missing_on_disk = sorted(k for k in rec_entries if k not in cur_entries)
+        untracked_on_disk = sorted(k for k in cur_entries if k not in rec_entries)
+        modified = sorted(
+            k for k in rec_entries if k in cur_entries and rec_entries[k] != cur_entries[k]
+        )
+        ok = not (missing_on_disk or untracked_on_disk or modified)
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "ok": ok,
+                        "lockfile": str(lock_target),
+                        "missing": missing_on_disk,
+                        "untracked": untracked_on_disk,
+                        "modified": modified,
+                    },
+                    indent=2,
+                )
+            )
+        elif ok:
+            print(f"OK: {lock_target} matches {len(cur_entries)} cassette(s).")
+        else:
+            if missing_on_disk:
+                print(f"MISSING: {', '.join(missing_on_disk)}", file=sys.stderr)
+            if untracked_on_disk:
+                print(f"UNTRACKED: {', '.join(untracked_on_disk)}", file=sys.stderr)
+            if modified:
+                print(f"MODIFIED: {', '.join(modified)}", file=sys.stderr)
+        return 0 if ok else 1
+
+    written = write_lockfile(directory, lock_target)
+    lock_data = load_lockfile(written)
+    if as_json:
+        print(json.dumps({"lockfile": str(written), **lock_data}, indent=2))
+    else:
+        print(f"Wrote {written} ({len(lock_data['entries'])} cassette(s)).")
+    return 0
+
+
+def _cmd_push(
+    directory: Path,
+    *,
+    remote: str,
+    lock_path: Path | None = None,
+    as_json: bool = False,
+) -> int:
+    """Push CAS cassette blobs to remote store and update `tapes.lock.json`."""
+    if not directory.is_dir():
+        print(f"Error: directory not found: {directory}", file=sys.stderr)
+        return 1
+    result = push_cassettes(directory, remote, lock_path=lock_path)
+    if as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(
+            f"Pushed {result['uploaded']} unique blob(s) ({result['bytes']} bytes, "
+            f"{result['skipped']} deduplicated) -> {remote}"
+        )
+    return 0
+
+
+def _cmd_pull(
+    directory: Path,
+    *,
+    remote: str,
+    lock_path: Path | None = None,
+    force: bool = False,
+    as_json: bool = False,
+) -> int:
+    """Pull cassettes from remote CAS store with SHA-256 verification."""
+    result = pull_cassettes(directory, remote, lock_path=lock_path, force=force)
+    if as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(
+            f"Pulled {result['downloaded']} cassette(s) ({result['bytes']} bytes, "
+            f"{result['up_to_date']} already up-to-date) <- {remote}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -4511,6 +4617,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_mcp.add_argument("cmd", nargs="*", help="MCP server command to spawn after `--`.")
 
+    p_lock = sub.add_parser(
+        "lock",
+        help="Generate or verify `tapes.lock.json` content-addressed cassette manifest.",
+    )
+    p_lock.add_argument("directory", type=Path, nargs="?", default=Path("."))
+    p_lock.add_argument("-o", "--output", type=Path, default=None, help="Output lockfile path.")
+    p_lock.add_argument("--check", action="store_true", help="Exit 1 if lockfile drifted.")
+    p_lock.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+
+    p_push = sub.add_parser(
+        "push",
+        help="Upload deduplicated SHA-256 cassette blobs to an HTTP/S3/file CAS remote.",
+    )
+    p_push.add_argument("directory", type=Path, nargs="?", default=Path("."))
+    p_push.add_argument("--remote", required=True, help="Remote URI (http(s)://, s3://, file://).")
+    p_push.add_argument("--lock", type=Path, default=None, dest="lock_path")
+    p_push.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+
+    p_pull = sub.add_parser(
+        "pull",
+        help="Download & SHA-256 verify cassettes listed in `tapes.lock.json`.",
+    )
+    p_pull.add_argument("directory", type=Path, nargs="?", default=Path("."))
+    p_pull.add_argument("--remote", required=True, help="Remote URI (http(s)://, s3://, file://).")
+    p_pull.add_argument("--lock", type=Path, default=None, dest="lock_path")
+    p_pull.add_argument(
+        "--force", action="store_true", help="Re-download even if local SHA matches."
+    )
+    p_pull.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+
     return parser
 
 
@@ -4773,6 +4909,28 @@ def main(argv: list[str] | None = None) -> int:
                 run_passthrough if run_passthrough is not None else args.cmd,
                 mode=args.mode,
                 redact_pii=args.redact_pii,
+            )
+        if args.command == "lock":
+            return _cmd_lock(
+                args.directory,
+                output=args.output,
+                check=args.check,
+                as_json=args.as_json,
+            )
+        if args.command == "push":
+            return _cmd_push(
+                args.directory,
+                remote=args.remote,
+                lock_path=args.lock_path,
+                as_json=args.as_json,
+            )
+        if args.command == "pull":
+            return _cmd_pull(
+                args.directory,
+                remote=args.remote,
+                lock_path=args.lock_path,
+                force=args.force,
+                as_json=args.as_json,
             )
     except (TapeError, re.error) as exc:
         print(f"Error: {exc}", file=sys.stderr)

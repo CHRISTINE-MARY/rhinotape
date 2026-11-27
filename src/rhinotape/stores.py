@@ -6,9 +6,23 @@ import threading
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from rhinotape.cas_store import (
+    HTTPCassetteStore,
+    S3CassetteStore,
+    TieredCassetteStore,
+)
 from rhinotape.cassette import Cassette, iter_cassette_files
 from rhinotape.crypto import is_encrypted_cassette_path, resolve_encryption_key
 from rhinotape.models import TapeNotFoundError
+
+__all__ = [
+    "CassetteStore",
+    "FileCassetteStore",
+    "HTTPCassetteStore",
+    "MemoryCassetteStore",
+    "S3CassetteStore",
+    "TieredCassetteStore",
+]
 
 
 @runtime_checkable
