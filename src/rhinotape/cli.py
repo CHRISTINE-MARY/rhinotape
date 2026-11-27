@@ -8102,6 +8102,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_fmt.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_fmt.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_cot = sub.add_parser(
+        "cot-audit",
+        help="Audit CoT traces for <think> tag leaks, conclusion flips, and tool contradictions.",
+    )
+    p_cot.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_cot.add_argument(
+        "--strict-redaction",
+        action="store_true",
+        help="Treat COT004 unredacted secrets/SSN in thinking trace as hard errors.",
+    )
+    p_cot.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_cot.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cot.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_cot.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cot.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8116,6 +8134,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "cot-audit":
+            from rhinotape.cot_faithfulness import run_cot_audit_cli
+
+            return run_cot_audit_cli(
+                args.target,
+                strict_redaction=args.strict_redaction,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "format-audit":
             from rhinotape.render_safety import run_format_audit_cli
 
