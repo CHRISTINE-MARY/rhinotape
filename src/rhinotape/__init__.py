@@ -302,6 +302,13 @@ from rhinotape.ratelimit import (
     render_quota_text,
     simulate_quota,
 )
+from rhinotape.reasoning import (
+    ReasoningReport,
+    ReasoningTurnStats,
+    analyze_reasoning,
+    render_reasoning_markdown,
+    render_reasoning_text,
+)
 from rhinotape.router_sim import (
     FailoverEvent,
     FailoverReport,
@@ -519,6 +526,8 @@ __all__ = [
     "QuotaThrottleEvent",
     "QuotaTier",
     "RAGAuditReport",
+    "ReasoningReport",
+    "ReasoningTurnStats",
     "RecordedRequest",
     "RecordedResponse",
     "RecordingWebSocket",
@@ -582,6 +591,7 @@ __all__ = [
     "analyze_failover_resilience",
     "analyze_finops",
     "analyze_multi_agent",
+    "analyze_reasoning",
     "analyze_suite_coverage",
     "analyze_trajectory",
     "assert_matches_snapshot",
@@ -727,6 +737,8 @@ __all__ = [
     "render_quota_text",
     "render_rag_audit_markdown",
     "render_rag_audit_text",
+    "render_reasoning_markdown",
+    "render_reasoning_text",
     "render_rubric_markdown",
     "render_rubric_text",
     "render_semantic_diff_markdown",

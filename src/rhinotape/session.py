@@ -3606,6 +3606,24 @@ class TapeSession:
         if not report.passed:
             raise TapeAssertionError("; ".join(report.warnings))
 
+    def assert_reasoning_efficiency(
+        self,
+        *,
+        max_reasoning_share: float = 0.85,
+        forbid_starved_output: bool = True,
+    ) -> None:
+        """Assert reasoning turns avoid starved visible outputs, overthinking, and loops."""
+        from rhinotape.reasoning import analyze_reasoning
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_reasoning(
+            snapshot,
+            max_reasoning_share=max_reasoning_share,
+            forbid_starved_output=forbid_starved_output,
+        )
+        if not report.passed:
+            raise TapeAssertionError("; ".join(report.warnings))
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

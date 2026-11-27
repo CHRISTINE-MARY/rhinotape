@@ -6119,6 +6119,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_reason = sub.add_parser(
+        "reasoning",
+        help="Analyze reasoning/thinking token efficiency, starved output, and loops.",
+    )
+    p_reason.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_reason.add_argument(
+        "--max-reasoning-share",
+        type=float,
+        default=0.85,
+        help="Maximum reasoning token share of output budget (default: 0.85).",
+    )
+    p_reason.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit 1 if starved output, overthinking, or thinking loops occur.",
+    )
+    p_reason.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_reason.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_reason.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_reason.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6133,6 +6160,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "reasoning":
+            from rhinotape.reasoning import run_reasoning_cli
+
+            return run_reasoning_cli(
+                args.target,
+                max_reasoning_share=args.max_reasoning_share,
+                strict=args.strict,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "repro":
             from rhinotape.export_repro import run_repro_cli
 
