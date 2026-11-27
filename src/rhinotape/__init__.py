@@ -587,6 +587,14 @@ from rhinotape.stream_profile import (
     render_stream_profile_markdown,
     render_stream_profile_text,
 )
+from rhinotape.structured_output import (
+    StructuredOutputIssue,
+    StructuredOutputReport,
+    audit_structured_outputs,
+    render_structured_markdown,
+    render_structured_text,
+    repair_json_text,
+)
 from rhinotape.sustainability import (
     GRID_CARBON_INTENSITY_G_PER_KWH,
     CarbonFootprintReport,
@@ -846,6 +854,8 @@ __all__ = [
     "SnapshotMismatchError",
     "StreamProfileReport",
     "StreamTurnProfile",
+    "StructuredOutputIssue",
+    "StructuredOutputReport",
     "SuiteCoverageReport",
     "SuiteDashboardSummary",
     "TaintFlowFinding",
@@ -913,6 +923,7 @@ __all__ = [
     "audit_rerank_calls",
     "audit_retry_behavior",
     "audit_sampling_hygiene",
+    "audit_structured_outputs",
     "audit_unicode_integrity",
     "build_chargeback_report",
     "build_lockfile",
@@ -1139,6 +1150,8 @@ __all__ = [
     "render_slo_text",
     "render_stream_profile_markdown",
     "render_stream_profile_text",
+    "render_structured_markdown",
+    "render_structured_text",
     "render_suite_dashboard_html",
     "render_taint_markdown",
     "render_taint_text",
@@ -1156,6 +1169,7 @@ __all__ = [
     "render_unicode_markdown",
     "render_unicode_text",
     "render_verify_sarif",
+    "repair_json_text",
     "replace_response",
     "require_session",
     "resolve_context_window",
