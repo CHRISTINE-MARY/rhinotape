@@ -3495,6 +3495,42 @@ class TapeSession:
                 f"Rubric score {report.weighted_score:.3f} below threshold {min_score:.3f}."
             )
 
+    def assert_no_truncated_outputs(self) -> None:
+        """Assert that no recorded or replayed turn terminated due to token/length truncation."""
+        from rhinotape.context_window import inspect_context_window
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = inspect_context_window(snapshot)
+        if report.has_truncation:
+            details = ", ".join(
+                f"#{t.index}({t.finish_reason})" for t in report.turns if t.truncated
+            )
+            raise TapeAssertionError(f"Truncated LLM output detected in turns: {details}.")
+
+    def assert_context_utilization_under(
+        self,
+        max_ratio: float = 0.85,
+        *,
+        custom_limits: Mapping[str, int] | None = None,
+    ) -> None:
+        """Assert peak context-window utilization remains <= `max_ratio`."""
+        ratio_obj: object = max_ratio
+        if isinstance(ratio_obj, bool) or not (0.0 < max_ratio <= 1.0):
+            raise ValueError("max_ratio must be in (0.0, 1.0].")
+        from rhinotape.context_window import inspect_context_window
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = inspect_context_window(
+            snapshot,
+            warn_utilization=max_ratio,
+            custom_limits=custom_limits,
+        )
+        if report.peak_utilization > max_ratio:
+            raise TapeAssertionError(
+                f"Peak context utilization {report.peak_utilization:.1%} exceeds limit "
+                f"{max_ratio:.1%}."
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

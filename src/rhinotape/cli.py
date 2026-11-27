@@ -5787,6 +5787,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_synth.add_argument("--seed", type=int, default=0, help="Deterministic RNG seed (default: 0).")
     p_synth.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
 
+    p_context = sub.add_parser(
+        "context",
+        help="Inspect context-window utilization, prompt composition, growth, and truncation.",
+    )
+    p_context.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_context.add_argument(
+        "--warn-utilization",
+        type=float,
+        default=0.85,
+        help="Warning threshold ratio in (0, 1] (default: 0.85).",
+    )
+    p_context.add_argument(
+        "--max-utilization",
+        type=float,
+        default=None,
+        help="Fail with exit 1 if peak context utilization exceeds this ratio.",
+    )
+    p_context.add_argument(
+        "--fail-on-truncated",
+        action="store_true",
+        help="Fail with exit 1 if any turn output was truncated due to token limits.",
+    )
+    p_context.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_context.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_context.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_context.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5801,6 +5834,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "context":
+            from rhinotape.context_window import run_context_cli
+
+            return run_context_cli(
+                args.target,
+                warn_utilization=args.warn_utilization,
+                max_utilization=args.max_utilization,
+                fail_on_truncated=args.fail_on_truncated,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "synth":
             from rhinotape.synth import run_synth_cli
 
