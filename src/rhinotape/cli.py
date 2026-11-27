@@ -7905,6 +7905,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_tmg.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_tmg.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_cat = sub.add_parser(
+        "tool-catalog",
+        help="Audit declared tool catalogs for bloat, missing docs, duplicates, and token tax.",
+    )
+    p_cat.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_cat.add_argument(
+        "--max-tools",
+        type=int,
+        default=32,
+        help="Maximum tools allowed per request turn (default: 32).",
+    )
+    p_cat.add_argument(
+        "--duplicate-similarity",
+        type=float,
+        default=0.75,
+        help="Jaccard similarity threshold in (0.0, 1.0] for CAT003 duplicates (default: 0.75).",
+    )
+    p_cat.add_argument(
+        "--max-schema-share",
+        type=float,
+        default=0.55,
+        help="Maximum schema token share in (0.0, 1.0] before CAT004 fires (default: 0.55).",
+    )
+    p_cat.add_argument(
+        "--strict-token-tax",
+        action="store_true",
+        help="Treat CAT004 excessive schema token tax as hard error.",
+    )
+    p_cat.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_cat.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cat.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_cat.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cat.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7919,6 +7955,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "tool-catalog":
+            from rhinotape.tool_catalog import run_tool_catalog_cli
+
+            return run_tool_catalog_cli(
+                args.target,
+                max_tools_per_turn=args.max_tools,
+                duplicate_similarity=args.duplicate_similarity,
+                max_schema_token_share=args.max_schema_share,
+                strict_token_tax=args.strict_token_tax,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "temporal-grounding":
             from rhinotape.temporal_grounding import run_temporal_grounding_cli
 

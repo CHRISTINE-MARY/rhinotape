@@ -799,6 +799,13 @@ from rhinotape.token_budget import (
     render_token_budget_markdown,
     render_token_budget_text,
 )
+from rhinotape.tool_catalog import (
+    ToolCatalogIssue,
+    ToolCatalogReport,
+    audit_tool_catalog,
+    render_tool_catalog_markdown,
+    render_tool_catalog_text,
+)
 from rhinotape.tool_contracts import (
     ToolContractIssue,
     ToolContractReport,
@@ -1116,6 +1123,8 @@ __all__ = [
     "TieredCassetteStore",
     "TokenBudgetTrimReport",
     "ToolCall",
+    "ToolCatalogIssue",
+    "ToolCatalogReport",
     "ToolContractIssue",
     "ToolContractReport",
     "ToolDAGNode",
@@ -1186,6 +1195,7 @@ __all__ = [
     "audit_sycophancy",
     "audit_template_hygiene",
     "audit_temporal_grounding",
+    "audit_tool_catalog",
     "audit_transport_security",
     "audit_unicode_integrity",
     "audit_zdr_compliance",
@@ -1479,6 +1489,8 @@ __all__ = [
     "render_temporal_text",
     "render_token_budget_markdown",
     "render_token_budget_text",
+    "render_tool_catalog_markdown",
+    "render_tool_catalog_text",
     "render_tool_dag_markdown",
     "render_tool_dag_mermaid",
     "render_tool_dag_text",
