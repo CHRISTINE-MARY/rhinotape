@@ -5654,6 +5654,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_slo.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_slo.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_prompts = sub.add_parser(
+        "prompts",
+        help="Inventory and deduplicate system/developer prompts across a cassette corpus.",
+    )
+    p_prompts.add_argument("target", type=Path, help="Cassette file, directory, or SQLite DB.")
+    p_prompts.add_argument(
+        "--markdown",
+        action="store_true",
+        dest="as_markdown",
+        help="Markdown report.",
+    )
+    p_prompts.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_prompts.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_prompts.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5668,6 +5687,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "prompts":
+            from rhinotape.prompts import run_prompts_cli
+
+            return run_prompts_cli(
+                args.target,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "slo":
             from rhinotape.slo import run_slo_cli
 
