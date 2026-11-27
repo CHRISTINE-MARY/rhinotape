@@ -6211,6 +6211,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_doctor = sub.add_parser(
+        "doctor",
+        help="Run unified 8-pillar production readiness health scorecard and prescriptions.",
+    )
+    p_doctor.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_doctor.add_argument(
+        "--min-score",
+        type=float,
+        default=80.0,
+        help="Minimum composite score [0, 100] required to pass (default: 80).",
+    )
+    p_doctor.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when health checks fail."
+    )
+    p_doctor.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_doctor.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_doctor.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_doctor.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6225,6 +6250,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "doctor":
+            from rhinotape.doctor import run_doctor_cli
+
+            return run_doctor_cli(
+                args.target,
+                min_score=args.min_score,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "openapi":
             from rhinotape.openapi_gen import run_openapi_cli
 
