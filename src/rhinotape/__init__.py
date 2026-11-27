@@ -60,6 +60,14 @@ from rhinotape.compare import (
     render_compare_markdown,
     render_compare_text,
 )
+from rhinotape.compliance import (
+    ComplianceControlResult,
+    ComplianceDossier,
+    ModelBOMEntry,
+    generate_compliance_dossier,
+    render_compliance_markdown,
+    render_compliance_text,
+)
 from rhinotape.context_window import (
     MODEL_CONTEXT_WINDOWS,
     ContextWindowReport,
@@ -501,6 +509,8 @@ __all__ = [
     "CassetteSearchHit",
     "CassetteSemanticDiff",
     "CassetteStore",
+    "ComplianceControlResult",
+    "ComplianceDossier",
     "ContextWindowReport",
     "CorruptCassetteError",
     "DEFAULT_MATCH_ON",
@@ -554,6 +564,7 @@ __all__ = [
     "MetricsRegistry",
     "MigrationReport",
     "MinimizeResult",
+    "ModelBOMEntry",
     "ModelCostProjection",
     "ModelPrice",
     "MultiAgentReport",
@@ -696,6 +707,7 @@ __all__ = [
     "format_w3c_traceparent",
     "fuzz_cassette",
     "fuzz_tool_arguments",
+    "generate_compliance_dossier",
     "generate_openapi_spec",
     "generate_pytest_code",
     "get_deprecation_notice",
@@ -757,6 +769,8 @@ __all__ = [
     "render_ci_junit_xml",
     "render_compare_markdown",
     "render_compare_text",
+    "render_compliance_markdown",
+    "render_compliance_text",
     "render_context_markdown",
     "render_context_text",
     "render_contracts_markdown",
