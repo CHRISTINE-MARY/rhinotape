@@ -211,6 +211,14 @@ from rhinotape.fuzz import (
     fuzz_tool_arguments,
     inject_prompt_injection,
 )
+from rhinotape.git_hooks import (
+    PreCommitCheckReport,
+    PreCommitFileIssue,
+    install_git_pre_commit_hook,
+    render_gitattributes_snippet,
+    render_pre_commit_config_yaml,
+    validate_staged_cassettes,
+)
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
 from rhinotape.grounding import (
     GroundingIssue,
@@ -760,6 +768,8 @@ __all__ = [
     "PSEUDO_SALT_ENV",
     "PolicyReport",
     "PolicyViolation",
+    "PreCommitCheckReport",
+    "PreCommitFileIssue",
     "PromptCatalogReport",
     "PromptConsistencyGroup",
     "PromptTemplateEntry",
@@ -947,6 +957,7 @@ __all__ = [
     "inject_prompt_injection",
     "inspect_context_window",
     "inspect_env_requirements",
+    "install_git_pre_commit_hook",
     "instrument_sdk_client",
     "is_encrypted_cassette_path",
     "is_encrypted_envelope",
@@ -1029,6 +1040,7 @@ __all__ = [
     "render_failover_text",
     "render_finops_markdown",
     "render_finops_text",
+    "render_gitattributes_snippet",
     "render_github_annotations",
     "render_github_step_summary",
     "render_github_workflow_yaml",
@@ -1058,6 +1070,7 @@ __all__ = [
     "render_policy_markdown",
     "render_policy_sarif",
     "render_policy_text",
+    "render_pre_commit_config_yaml",
     "render_prompts_markdown",
     "render_prompts_text",
     "render_quota_markdown",
@@ -1136,6 +1149,7 @@ __all__ = [
     "truncate_stream",
     "use_tape",
     "validate_json_schema",
+    "validate_staged_cassettes",
     "validate_tool_contracts",
     "verify_bundle",
     "verify_cassette_lineage",
