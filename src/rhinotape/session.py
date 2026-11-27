@@ -4551,6 +4551,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Responses chain audit failures: {details}")
 
+    def assert_safe_graphql(
+        self,
+        *,
+        max_depth: int = 5,
+        max_aliases: int = 10,
+        allow_mutations: bool = False,
+        allow_introspection: bool = False,
+    ) -> None:
+        """Assert GraphQL calls obey complexity, mutation, variable, and error-masking guards."""
+        from rhinotape.graphql_audit import audit_graphql_queries
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_graphql_queries(
+            snapshot,
+            max_depth=max_depth,
+            max_aliases=max_aliases,
+            allow_mutations=allow_mutations,
+            allow_introspection=allow_introspection,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"GraphQL safety audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
