@@ -6146,6 +6146,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_drift = sub.add_parser(
+        "drift",
+        help="Detect statistical latency, token, cost, and vocabulary drift between cohorts.",
+    )
+    p_drift.add_argument("baseline", type=Path, help="Baseline cassette file or directory.")
+    p_drift.add_argument("candidate", type=Path, help="Candidate cassette file or directory.")
+    p_drift.add_argument(
+        "--max-p95-regression-pct",
+        type=float,
+        default=25.0,
+        help="Maximum allowed P95 % increase before regression (default: 25).",
+    )
+    p_drift.add_argument(
+        "--max-ks-stat",
+        type=float,
+        default=0.50,
+        help="Minimum KS distance threshold for regression alert (default: 0.50).",
+    )
+    p_drift.add_argument(
+        "--max-js-divergence",
+        type=float,
+        default=0.35,
+        help="Maximum allowed output Jensen-Shannon divergence (default: 0.35).",
+    )
+    p_drift.add_argument(
+        "--strict", action="store_true", help="Exit 1 when cohort regressions are detected."
+    )
+    p_drift.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_drift.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_drift.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_drift.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6160,6 +6198,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "drift":
+            from rhinotape.drift import run_drift_cli
+
+            return run_drift_cli(
+                args.baseline,
+                args.candidate,
+                max_p95_regression_pct=args.max_p95_regression_pct,
+                max_ks_stat=args.max_ks_stat,
+                max_js_divergence=args.max_js_divergence,
+                strict=args.strict,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "reasoning":
             from rhinotape.reasoning import run_reasoning_cli
 
