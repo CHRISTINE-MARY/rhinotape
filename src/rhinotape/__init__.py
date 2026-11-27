@@ -241,6 +241,14 @@ from rhinotape.ratelimit import (
     render_quota_text,
     simulate_quota,
 )
+from rhinotape.router_sim import (
+    FailoverEvent,
+    FailoverReport,
+    analyze_failover_resilience,
+    render_failover_markdown,
+    render_failover_text,
+    simulate_provider_outage,
+)
 from rhinotape.sarif import (
     SARIF_SCHEMA_URL,
     SARIF_VERSION,
@@ -362,6 +370,8 @@ __all__ = [
     "EVENTSTREAM_CONTENT_TYPE",
     "EvalCaseResult",
     "EvalSuiteReport",
+    "FailoverEvent",
+    "FailoverReport",
     "FileCassetteStore",
     "FinOpsReport",
     "GenAISpan",
@@ -459,6 +469,7 @@ __all__ = [
     "__version__",
     "activate_from_env",
     "activate_tape",
+    "analyze_failover_resilience",
     "analyze_finops",
     "analyze_trajectory",
     "assert_matches_snapshot",
@@ -559,6 +570,8 @@ __all__ = [
     "render_eval_junit",
     "render_eval_markdown",
     "render_eval_text",
+    "render_failover_markdown",
+    "render_failover_text",
     "render_finops_markdown",
     "render_finops_text",
     "render_golden_snapshot",
@@ -596,6 +609,7 @@ __all__ = [
     "scan_guardrails",
     "search_cassettes",
     "sign_s3_request",
+    "simulate_provider_outage",
     "simulate_quota",
     "sse_chunks_to_eventstream_bytes",
     "summarize_json_diff",

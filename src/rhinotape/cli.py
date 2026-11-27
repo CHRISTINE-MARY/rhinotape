@@ -5692,6 +5692,25 @@ def build_parser() -> argparse.ArgumentParser:
     pb_imp.add_argument("-o", "--output", type=Path, required=True, help="Output cassette path.")
     pb_imp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
 
+    p_failover = sub.add_parser(
+        "failover",
+        help="Analyze multi-provider failover recovery resilience across cassette error turns.",
+    )
+    p_failover.add_argument("target", type=Path, help="Input cassette file.")
+    p_failover.add_argument(
+        "--markdown",
+        action="store_true",
+        dest="as_markdown",
+        help="Markdown report.",
+    )
+    p_failover.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_failover.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_failover.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5706,6 +5725,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "failover":
+            from rhinotape.router_sim import run_failover_cli
+
+            return run_failover_cli(
+                args.target,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "batch":
             from rhinotape.batch_api import run_batch_cli
 
