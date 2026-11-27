@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from rhinotape.cassette import CASSETTE_EXTENSIONS, Cassette
+from rhinotape.jsonschema_validator import load_json_schema, validate_json_schema
 from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeNotFoundError
 from rhinotape.pricing import get_deprecation_notice
 
@@ -60,6 +61,7 @@ _ALLOWED_RULE_KEYS = frozenset(
         "text_matches",
         "json_output",
         "json_required_keys",
+        "json_schema",
         "expected_tools",
         "required_tools",
         "forbidden_tools",
@@ -806,6 +808,15 @@ def _validate_case_rules(rules: dict[str, Any]) -> dict[str, Any]:
             validated[key] = compiled
         elif key == "json_required_keys":
             validated[key] = _req_str_list(key, val, allow_scalar=False)
+        elif key == "json_schema":
+            if isinstance(val, (dict, bool)):
+                validated[key] = val
+            elif isinstance(val, str) and val.strip():
+                validated[key] = val.strip()
+            else:
+                raise ValueError(
+                    "Rule 'json_schema' must be a JSON schema object, bool, or non-empty file path."
+                )
         elif key in {"expected_tools", "required_tools", "forbidden_tools"}:
             validated[key] = _req_str_list(key, val, allow_scalar=False, forbid_blank_items=True)
 
@@ -990,8 +1001,9 @@ def _evaluate_cassette_case(
             )
 
     req_json_keys: list[str] = rules.get("json_required_keys", [])
+    has_schema = "json_schema" in rules
     check_json = rules.get("json_output") is True or (
-        bool(req_json_keys) and rules.get("json_output") is not False
+        (bool(req_json_keys) or has_schema) and rules.get("json_output") is not False
     )
     if check_json:
         if not interactions:
@@ -1001,6 +1013,8 @@ def _evaluate_cassette_case(
                     False,
                     f"json_required_keys: cannot verify keys {req_json_keys} on empty cassette",
                 )
+            if has_schema:
+                _record_check(False, "json_schema: cannot validate schema on empty cassette")
         else:
             raw_last_text = interactions[-1].llm.text or ""
             if not raw_last_text.strip():
@@ -1010,6 +1024,8 @@ def _evaluate_cassette_case(
                         False,
                         f"json_required_keys: cannot verify keys {req_json_keys} on empty text",
                     )
+                if has_schema:
+                    _record_check(False, "json_schema: cannot validate schema on empty text")
             else:
                 candidate_txt = _strip_json_fence(raw_last_text)
                 try:
@@ -1022,6 +1038,8 @@ def _evaluate_cassette_case(
                             f"json_required_keys: cannot verify keys {req_json_keys} "
                             "on invalid JSON",
                         )
+                    if has_schema:
+                        _record_check(False, "json_schema: cannot validate schema on invalid JSON")
                 else:
                     _record_check(True, "")
                     if req_json_keys:
@@ -1037,6 +1055,20 @@ def _evaluate_cassette_case(
                                 not missing_k,
                                 f"json_required_keys: missing key(s) {missing_k}",
                             )
+                    if has_schema:
+                        schema_obj = rules["json_schema"]
+                        try:
+                            schema_issues = validate_json_schema(parsed_json, schema_obj)
+                        except (ValueError, TypeError, TapeError) as exc:
+                            _record_check(False, f"json_schema: invalid schema ({exc})")
+                        else:
+                            if schema_issues:
+                                preview = "; ".join(
+                                    f"{iss.path}: {iss.message}" for iss in schema_issues[:3]
+                                )
+                                _record_check(False, f"json_schema: {preview}")
+                            else:
+                                _record_check(True, "")
 
     actual_tools = [tc.name for i in interactions for tc in i.llm.tool_calls]
     if "expected_tools" in rules:
@@ -1161,6 +1193,11 @@ def run_eval_suite(
             k: v for k, v in {**raw_defaults, **entry}.items() if k not in {"name", "cassette"}
         }
         validated_rules = _validate_case_rules(merged_rules)
+        if isinstance(validated_rules.get("json_schema"), str):
+            validated_rules["json_schema"] = load_json_schema(
+                validated_rules["json_schema"],
+                base_dir=effective_base,
+            )
         prepared_entries.append((raw_name, raw_cassette.strip(), validated_rules))
 
     results: list[EvalCaseResult] = []
