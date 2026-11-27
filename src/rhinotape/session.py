@@ -3568,6 +3568,24 @@ class TapeSession:
             details = "; ".join(f"{f.rule_id}: {f.detail}" for f in report.findings)
             raise TapeAssertionError(f"MCP security audit failed: {details}")
 
+    def assert_valid_agent_handoffs(
+        self,
+        *,
+        max_handoffs: int = 10,
+        forbid_ping_pong: bool = True,
+    ) -> None:
+        """Assert multi-agent handoff sequence is acknowledged and free of ping-pong loops."""
+        from rhinotape.multi_agent import analyze_multi_agent
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_multi_agent(
+            snapshot,
+            max_handoffs=max_handoffs,
+            forbid_ping_pong=forbid_ping_pong,
+        )
+        if not report.passed:
+            raise TapeAssertionError("; ".join(report.anomalies))
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

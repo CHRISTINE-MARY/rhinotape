@@ -234,6 +234,14 @@ from rhinotape.models import (
     UnmatchedRequestError,
     Usage,
 )
+from rhinotape.multi_agent import (
+    AgentHandoff,
+    AgentNodeMetrics,
+    MultiAgentReport,
+    analyze_multi_agent,
+    render_multi_agent_markdown,
+    render_multi_agent_text,
+)
 from rhinotape.multimodal import (
     MINIMAL_1X1_PNG_B64,
     MediaAttachment,
@@ -407,6 +415,8 @@ from rhinotape.websocket_tape import (
 
 __all__ = [
     "AUTO_PROVIDER_ROUTES",
+    "AgentHandoff",
+    "AgentNodeMetrics",
     "AsyncTapeTransport",
     "BEDROCK_VOLATILE_HEADERS",
     "BUILTIN_QUOTA_TIERS",
@@ -473,6 +483,7 @@ __all__ = [
     "MinimizeResult",
     "ModelCostProjection",
     "ModelPrice",
+    "MultiAgentReport",
     "PII_CREDIT_CARD",
     "PII_EMAIL",
     "PII_IPV4",
@@ -548,6 +559,7 @@ __all__ = [
     "activate_tape",
     "analyze_failover_resilience",
     "analyze_finops",
+    "analyze_multi_agent",
     "analyze_suite_coverage",
     "analyze_trajectory",
     "assert_matches_snapshot",
@@ -678,6 +690,8 @@ __all__ = [
     "render_mcp_audit_markdown",
     "render_mcp_audit_text",
     "render_mermaid_graph",
+    "render_multi_agent_markdown",
+    "render_multi_agent_text",
     "render_policy_markdown",
     "render_policy_sarif",
     "render_policy_text",

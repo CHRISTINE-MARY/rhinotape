@@ -6006,6 +6006,38 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_agents = sub.add_parser(
+        "agents",
+        help="Analyze multi-agent turn attribution, delegation handoffs, and ping-pong cycles.",
+    )
+    p_agents.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_agents.add_argument(
+        "--max-handoffs",
+        type=int,
+        default=10,
+        help="Maximum allowed agent handoffs before failing (default: 10).",
+    )
+    p_agents.add_argument(
+        "--allow-ping-pong",
+        action="store_true",
+        help="Allow ping-pong agent cycles without marking failed.",
+    )
+    p_agents.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit 1 when unacknowledged handoffs or topology anomalies occur.",
+    )
+    p_agents.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_agents.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_agents.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_agents.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6020,6 +6052,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "agents":
+            from rhinotape.multi_agent import run_agents_cli
+
+            return run_agents_cli(
+                args.target,
+                max_handoffs=args.max_handoffs,
+                allow_ping_pong=args.allow_ping_pong,
+                strict=args.strict,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "coverage":
             from rhinotape.coverage import run_coverage_cli
 
