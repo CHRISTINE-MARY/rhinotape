@@ -6755,6 +6755,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_taint = sub.add_parser(
+        "taint",
+        help="Track cross-turn sensitive fields across tool calls, URLs, and assistant outputs.",
+    )
+    p_taint.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_taint.add_argument(
+        "--sensitive-key",
+        action="append",
+        default=[],
+        dest="sensitive_keys",
+        help="Additional sensitive field name pattern to taint (repeatable).",
+    )
+    p_taint.add_argument(
+        "--trusted-tool",
+        action="append",
+        default=[],
+        dest="trusted_tools",
+        help="Tool name permitted to receive tainted values (repeatable).",
+    )
+    p_taint.add_argument(
+        "--allow-assistant-echo",
+        action="store_true",
+        help="Allow assistant prose to echo tainted values.",
+    )
+    p_taint.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when taint egress fails."
+    )
+    p_taint.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_taint.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_taint.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_taint.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6769,6 +6807,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "taint":
+            from rhinotape.taint import run_taint_cli
+
+            return run_taint_cli(
+                args.target,
+                extra_sensitive_keys=args.sensitive_keys,
+                trusted_sink_tools=args.trusted_tools,
+                allow_assistant_echo=args.allow_assistant_echo,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "retry-audit":
             from rhinotape.retry_audit import run_retry_audit_cli
 

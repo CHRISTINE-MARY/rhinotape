@@ -3714,6 +3714,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Retry behavior anomalies detected: {details}")
 
+    def assert_no_taint_egress(
+        self,
+        *,
+        trusted_sink_tools: Sequence[str] = (),
+        allow_assistant_echo: bool = False,
+    ) -> None:
+        """Assert sensitive tool values do not flow into untrusted tools, URLs, or text."""
+        from rhinotape.taint import analyze_taint_flows
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_taint_flows(
+            snapshot,
+            trusted_sink_tools=trusted_sink_tools,
+            allow_assistant_echo=allow_assistant_echo,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"[{f.rule_id}] {f.taint_label}->{f.sink_target}" for f in report.findings
+            )
+            raise TapeAssertionError(f"Sensitive taint egress detected: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
