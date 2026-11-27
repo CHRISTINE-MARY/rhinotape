@@ -8239,6 +8239,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_trc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_trc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_dgn = sub.add_parser(
+        "degeneration-audit",
+        help="Detect n-gram repetition loops, char floods, gibberish, and stale echoes.",
+    )
+    p_dgn.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_dgn.add_argument(
+        "--max-ngram-repeats",
+        type=int,
+        default=3,
+        help="Minimum repeated n-gram occurrences triggering DGN001 (default: 3).",
+    )
+    p_dgn.add_argument(
+        "--min-diversity-ratio",
+        type=float,
+        default=0.25,
+        help="Minimum type-token diversity ratio for 30+ word replies (default: 0.25).",
+    )
+    p_dgn.add_argument(
+        "--ngram-size",
+        type=int,
+        default=4,
+        help="N-gram token window size (default: 4).",
+    )
+    p_dgn.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_dgn.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_dgn.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_dgn.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_dgn.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8253,6 +8284,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "degeneration-audit":
+            from rhinotape.degeneration import run_degeneration_cli
+
+            return run_degeneration_cli(
+                args.target,
+                max_ngram_repeats=args.max_ngram_repeats,
+                min_diversity_ratio=args.min_diversity_ratio,
+                ngram_size=args.ngram_size,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "trace-audit":
             from rhinotape.trace_continuity import run_trace_audit_cli
 
