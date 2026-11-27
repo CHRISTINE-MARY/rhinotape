@@ -3962,6 +3962,19 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Locale / script-bleed audit failures: {details}")
 
+    def assert_lean_tool_outputs(self, *, max_waste_ratio: float = 0.40) -> None:
+        """Assert JSON tool results stay lean within `max_waste_ratio` bloat threshold."""
+        from rhinotape.tool_diet import analyze_tool_output_bloat
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_tool_output_bloat(snapshot, max_waste_ratio=max_waste_ratio)
+        if not report.passed:
+            details = "; ".join(f.detail for f in report.findings)
+            raise TapeAssertionError(
+                f"Tool JSON bloat exceeded limit ({report.overall_waste_ratio * 100.0:.1f}% "
+                f"> {max_waste_ratio * 100.0:.1f}%): {details}"
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
