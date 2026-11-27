@@ -477,6 +477,12 @@ from rhinotape.telemetry import (
     format_w3c_traceparent,
     parse_w3c_traceparent,
 )
+from rhinotape.token_budget import (
+    TokenBudgetTrimReport,
+    enforce_input_token_budget,
+    render_token_budget_markdown,
+    render_token_budget_text,
+)
 from rhinotape.tool_contracts import (
     ToolContractIssue,
     ToolContractReport,
@@ -660,6 +666,7 @@ __all__ = [
     "TapeWSGIMiddleware",
     "TelemetryCollector",
     "TieredCassetteStore",
+    "TokenBudgetTrimReport",
     "ToolCall",
     "ToolContractIssue",
     "ToolContractReport",
@@ -710,6 +717,7 @@ __all__ = [
     "encode_eventstream_message",
     "encode_eventstream_stream",
     "encrypt_bytes",
+    "enforce_input_token_budget",
     "enforce_rate_limit",
     "estimate_cache_savings_usd",
     "estimate_carbon_footprint",
@@ -867,6 +875,8 @@ __all__ = [
     "render_slo_text",
     "render_stream_profile_markdown",
     "render_stream_profile_text",
+    "render_token_budget_markdown",
+    "render_token_budget_text",
     "render_trajectory_markdown",
     "render_trajectory_text",
     "render_verify_sarif",

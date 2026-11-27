@@ -6440,6 +6440,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_trim_b = sub.add_parser(
+        "trim-budget",
+        help="Enforce per-request input token cap via staged priority-preserving trimming.",
+    )
+    p_trim_b.add_argument("source", type=Path, help="Source cassette file.")
+    p_trim_b.add_argument(
+        "-o", "--output", type=Path, required=True, help="Destination cassette path."
+    )
+    p_trim_b.add_argument(
+        "--max-input-tokens",
+        type=int,
+        required=True,
+        help="Target maximum estimated input tokens per interaction.",
+    )
+    p_trim_b.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit 1 if any interaction remains above --max-input-tokens.",
+    )
+    p_trim_b.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_trim_b.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_trim_b.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette encryption/decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6454,6 +6483,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "trim-budget":
+            from rhinotape.token_budget import run_trim_budget_cli
+
+            return run_trim_budget_cli(
+                args.source,
+                output=args.output,
+                max_input_tokens=args.max_input_tokens,
+                strict=args.strict,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "carbon":
             from rhinotape.sustainability import run_carbon_cli
 
