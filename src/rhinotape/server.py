@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import codecs
 import copy
+import hmac
 import http.server
 import json
 import math
+import os
 import random
 import re
 import select
@@ -14,7 +16,7 @@ import socket
 import threading
 import time
 from collections import defaultdict, deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit, urlunsplit
@@ -23,6 +25,7 @@ import httpx
 
 from rhinotape._version import __version__
 from rhinotape.cassette import (
+    CASSETTE_EXTENSIONS,
     MAX_CASSETTE_BYTES,
     Cassette,
     _validate_fork_at,
@@ -70,8 +73,18 @@ _HOP_BY_HOP_REQ_HEADERS = frozenset(
         "trailers",
         "upgrade",
         "accept-encoding",
+        "x-tape-upstream",
+        "x-tape-name",
+        "x-tape-admin-token",
     }
 )
+AUTO_PROVIDER_ROUTES: dict[str, str] = {
+    "/openai": "https://api.openai.com",
+    "/anthropic": "https://api.anthropic.com",
+    "/gemini": "https://generativelanguage.googleapis.com",
+    "/cohere": "https://api.cohere.com",
+    "/ollama": "http://127.0.0.1:11434",
+}
 _CORS_ALLOW_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD"
 _HEX_DIGITS = frozenset(b"0123456789abcdefABCDEF")
 _MAX_CHUNK_LINE_BYTES = 4096
@@ -231,6 +244,10 @@ class TapeReplayServer:
         mode: TapeMode | str = TapeMode.REPLAY,
         upstream_url: str | None = None,
         upstream_transport: httpx.BaseTransport | None = None,
+        routes: Mapping[str, str] | None = None,
+        allow_header_upstream: bool = False,
+        allowed_upstream_hosts: Iterable[str] = (),
+        admin_token: str | None = None,
         allow_playback_repeats: bool = True,
         ignore_fields: Iterable[str] = (),
         ignore_query_params: Iterable[str] = (),
@@ -289,6 +306,29 @@ class TapeReplayServer:
                     f"Invalid upstream_url {upstream_url!r}: expected http(s)://host[:port]"
                 )
 
+        normalized_routes: dict[str, str] = {}
+        if routes is not None:
+            for raw_prefix, raw_target in routes.items():
+                cleaned_prefix = "/" + raw_prefix.strip().strip("/")
+                if cleaned_prefix == "/" or not cleaned_prefix[1:]:
+                    raise ValueError(f"Invalid route prefix {raw_prefix!r}: must be non-empty")
+                cleaned_target = raw_target.strip().rstrip("/")
+                r_parts = urlsplit(cleaned_target)
+                if r_parts.scheme.lower() not in {"http", "https"} or not r_parts.netloc:
+                    raise ValueError(
+                        f"Invalid route upstream {raw_target!r} for {raw_prefix!r}: "
+                        "expected http(s)://host[:port]"
+                    )
+                normalized_routes[cleaned_prefix] = cleaned_target
+
+        if admin_token is not None and not admin_token:
+            raise ValueError("admin_token must not be empty when explicitly provided.")
+        resolved_admin_token: str | None = (
+            admin_token
+            if admin_token is not None
+            else (os.environ.get("RHINOTAPE_ADMIN_TOKEN", "") or None)
+        )
+
         if fork_output is not None and fork_at is None:
             raise ValueError("fork_output requires fork_at to be set")
         checked_fork_at: int | None = None
@@ -299,8 +339,8 @@ class TapeReplayServer:
                     "fork_at cannot be used with mode='replay'; "
                     "expected 'once', 'record', or 'new_episodes'."
                 )
-            if cleaned_upstream is None:
-                raise ValueError("upstream_url is required when fork_at is set")
+            if cleaned_upstream is None and not normalized_routes:
+                raise ValueError("upstream_url or routes is required when fork_at is set")
         checked_fork_output = (
             _validate_fork_output_path(fork_output) if fork_output is not None else None
         )
@@ -313,6 +353,15 @@ class TapeReplayServer:
         self.encryption_key = encryption_key
         self.upstream_url = cleaned_upstream
         self.upstream_transport = upstream_transport
+        self.routes: dict[str, str] = normalized_routes
+        self._sorted_routes: list[tuple[str, str]] = sorted(
+            normalized_routes.items(), key=lambda kv: len(kv[0]), reverse=True
+        )
+        self.allow_header_upstream = bool(allow_header_upstream)
+        self.allowed_upstream_hosts: frozenset[str] = frozenset(
+            h.strip().lower() for h in allowed_upstream_hosts if h.strip()
+        )
+        self.admin_token: str | None = resolved_admin_token
         self.allow_playback_repeats = allow_playback_repeats
         self.ignore_fields = tuple(ignore_fields)
         self.ignore_query_params = tuple(ignore_query_params)
@@ -595,17 +644,50 @@ class TapeReplayServer:
             self._dirty = False
             self._rebuild_queues_locked()
 
-    def _join_upstream_path(self, req_path: str) -> str:
-        if not self.upstream_url:
+    def _resolve_route_target(self, req_path: str) -> tuple[str | None, str]:
+        for prefix, upstream in self._sorted_routes:
+            if req_path == prefix:
+                return upstream, "/"
+            if req_path.startswith(f"{prefix}/"):
+                return upstream, req_path[len(prefix) :]
+        return self.upstream_url, req_path
+
+    def _resolve_request_upstream(
+        self,
+        req_path: str,
+        header_upstream: str | None = None,
+    ) -> tuple[str | None, str, bool]:
+        """Resolve (upstream_url, effective_path, forbidden) for an incoming request."""
+        if header_upstream is not None:
+            if not self.allow_header_upstream:
+                return None, req_path, True
+            cleaned = header_upstream.strip().rstrip("/")
+            parts = urlsplit(cleaned)
+            host = (parts.hostname or "").lower()
+            if (
+                parts.scheme.lower() not in {"http", "https"}
+                or not parts.netloc
+                or host not in self.allowed_upstream_hosts
+            ):
+                return None, req_path, True
+            _routed_up, stripped_path = self._resolve_route_target(req_path)
+            return cleaned, stripped_path, False
+        upstream, stripped_path = self._resolve_route_target(req_path)
+        return upstream, stripped_path, False
+
+    def _join_upstream_path(self, req_path: str, upstream_base: str | None = None) -> str:
+        target_base = self.upstream_url if upstream_base is None else upstream_base
+        if not target_base:
             return req_path
-        base_path = urlsplit(self.upstream_url).path.rstrip("/")
+        base_path = urlsplit(target_base).path.rstrip("/")
         if not base_path or req_path == base_path or req_path.startswith(f"{base_path}/"):
             return req_path
         return f"{base_path}{req_path}"
 
     def _build_scrubbed_synthetic_url(self, raw_target: str) -> str:
         req_path, req_query = _extract_path_and_query(raw_target)
-        effective_path = self._join_upstream_path(req_path)
+        routed_upstream, stripped_path = self._resolve_route_target(req_path)
+        effective_path = self._join_upstream_path(stripped_path, routed_upstream)
         raw_synthetic = urlunsplit(("http", "localhost", effective_path, req_query, ""))
         return scrub_url(
             raw_synthetic,
@@ -714,12 +796,39 @@ class TapeReplayServer:
                 )
             return self._http_client
 
-    def _build_upstream_target_url(self, raw_target: str) -> str:
-        assert self.upstream_url is not None
+    def _build_upstream_target_url(
+        self, raw_target: str, *, upstream_base: str | None = None
+    ) -> str:
         req_path, req_query = _extract_path_and_query(raw_target)
-        up_parts = urlsplit(self.upstream_url)
-        joined_path = self._join_upstream_path(req_path)
+        routed_base, stripped_path = self._resolve_route_target(req_path)
+        eff_base = upstream_base if upstream_base is not None else routed_base
+        assert eff_base is not None
+        up_parts = urlsplit(eff_base)
+        joined_path = self._join_upstream_path(stripped_path, eff_base)
         return urlunsplit((up_parts.scheme, up_parts.netloc, joined_path, req_query, ""))
+
+    def _switch_cassette_for_header(self, raw_name: str) -> tuple[int, dict[str, Any] | None]:
+        cleaned = raw_name.strip()
+        lower = cleaned.lower()
+        if not any(lower.endswith(ext) for ext in CASSETTE_EXTENSIONS):
+            cleaned = f"{cleaned}.tape.json"
+        candidate = self._resolve_safe_cassette_path(cleaned)
+        if candidate is None:
+            return 400, {"error": "invalid_tape_name", "cassette": raw_name}
+        with self._lock:
+            cur_active = self._active_cassette_path
+            should_flush = self._dirty and cur_active is not None and self.auto_save
+        if cur_active is not None and cur_active.resolve() == candidate.resolve():
+            return 200, None
+        if should_flush:
+            self.save_cassette()
+        try:
+            self._configure_source(candidate, self.mode)
+        except FileNotFoundError:
+            return 404, {"error": "cassette_not_found", "cassette": raw_name}
+        except CorruptCassetteError as exc:
+            return 400, {"error": "corrupt_cassette", "detail": str(exc)}
+        return 200, None
 
     def _current_cassette_interactions_locked(self) -> list[Interaction]:
         if self.fork_at is not None:
@@ -1764,20 +1873,43 @@ class TapeReplayServer:
                     return None
                 return self.rfile.read(length) if length > 0 else b""
 
+            def _is_control_authorized(self) -> bool:
+                expected = server_ref.admin_token
+                if expected is None:
+                    return True
+                exp_bytes = expected.encode("utf-8")
+                hdr_tok = self.headers.get("X-Tape-Admin-Token")
+                if hdr_tok is not None and hmac.compare_digest(hdr_tok.encode("utf-8"), exp_bytes):
+                    return True
+                auth_hdr = self.headers.get("Authorization") or ""
+                if auth_hdr.lower().startswith("bearer "):
+                    bearer = auth_hdr[7:].strip()
+                    if hmac.compare_digest(bearer.encode("utf-8"), exp_bytes):
+                        return True
+                return False
+
             def _handle_control_plane(
                 self, method: str, req_path: str, req_query: str = ""
             ) -> bool:
                 if not req_path.startswith("/__tape__/"):
                     return False
 
+                if method in {"GET", "HEAD"} and req_path == "/__tape__/health":
+                    self._send_json(200, server_ref.health_payload())
+                    return True
+                if not self._is_control_authorized():
+                    self._send_json(
+                        401,
+                        {"error": "unauthorized", "detail": "Valid admin token required."},
+                        extra_headers={"WWW-Authenticate": "Bearer"},
+                    )
+                    return True
+
                 if method in {"GET", "HEAD"} and req_path in {"/__tape__/ui", "/__tape__/ui/"}:
                     self._serve_ui()
                     return True
                 if method in {"GET", "HEAD"} and req_path == "/__tape__/events":
                     self._serve_sse_events(req_query)
-                    return True
-                if method in {"GET", "HEAD"} and req_path == "/__tape__/health":
-                    self._send_json(200, server_ref.health_payload())
                     return True
                 if method in {"GET", "HEAD"} and req_path == "/__tape__/stats":
                     self._send_json(200, server_ref.stats())
@@ -1949,11 +2081,21 @@ class TapeReplayServer:
                 corrupt_json: bool = False,
                 truncate_chunks: int | None = None,
             ) -> None:
-                if server_ref.upstream_url is None:
+                req_path, _req_query = _extract_path_and_query(self.path)
+                header_up = self.headers.get("X-Tape-Upstream")
+                resolved_upstream, _stripped, forbidden = server_ref._resolve_request_upstream(
+                    req_path, header_up
+                )
+                if forbidden:
+                    self._send_json(403, {"error": "forbidden_upstream"})
+                    return
+                if resolved_upstream is None:
                     self._send_json(502, {"error": "upstream_not_configured"})
                     return
 
-                target_url = server_ref._build_upstream_target_url(self.path)
+                target_url = server_ref._build_upstream_target_url(
+                    self.path, upstream_base=resolved_upstream
+                )
                 raw_req_headers = list(self.headers.items())
                 forward_headers = [
                     (k, v) for k, v in raw_req_headers if k.lower() not in _HOP_BY_HOP_REQ_HEADERS
@@ -2140,6 +2282,18 @@ class TapeReplayServer:
                 body_bytes = self._read_request_body()
                 if body_bytes is None:
                     return
+                header_up = self.headers.get("X-Tape-Upstream")
+                if header_up is not None:
+                    _u, _p, forbidden_up = server_ref._resolve_request_upstream(req_path, header_up)
+                    if forbidden_up:
+                        self._send_json(403, {"error": "forbidden_upstream"})
+                        return
+                tape_name = self.headers.get("X-Tape-Name")
+                if tape_name is not None:
+                    sw_code, sw_err = server_ref._switch_cassette_for_header(tape_name)
+                    if sw_err is not None:
+                        self._send_json(sw_code, sw_err)
+                        return
                 clean_headers = scrub_headers(
                     self.headers.items(), compiled=server_ref._compiled_sensitive_headers
                 )
