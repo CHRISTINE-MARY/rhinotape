@@ -5577,6 +5577,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_metrics = sub.add_parser(
+        "metrics",
+        help="Export Prometheus / OpenMetrics text exposition from cassettes or SQLite store.",
+    )
+    p_metrics.add_argument(
+        "target",
+        type=Path,
+        help="Cassette file, directory, or SQLite database (.db/.sqlite/.sqlite3).",
+    )
+    p_metrics.add_argument("-o", "--output", type=Path, default=None, help="Output .prom path.")
+    p_metrics.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5591,6 +5607,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "metrics":
+            from rhinotape.metrics import run_metrics_cli
+
+            return run_metrics_cli(
+                args.target,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "guardrails":
             from rhinotape.guardrails import run_guardrails_cli
 

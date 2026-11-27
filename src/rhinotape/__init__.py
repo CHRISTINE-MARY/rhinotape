@@ -167,6 +167,7 @@ from rhinotape.mcp import (
     match_mcp_jsonrpc,
     rewrite_mcp_interaction_id,
 )
+from rhinotape.metrics import MetricsRegistry, export_cassette_metrics
 from rhinotape.minimize import (
     MinimizeResult,
     compact_stream_chunks,
@@ -347,6 +348,7 @@ __all__ = [
     "MCPStdioProxy",
     "MCPToolCall",
     "MemoryCassetteStore",
+    "MetricsRegistry",
     "MigrationReport",
     "MinimizeResult",
     "ModelCostProjection",
@@ -432,6 +434,7 @@ __all__ = [
     "evaluate_compare_gates",
     "evaluate_policy",
     "eventstream_bytes_to_sse_chunks",
+    "export_cassette_metrics",
     "export_dataset_jsonl",
     "extract_bundle",
     "extract_declared_response_schema",
