@@ -383,6 +383,13 @@ from rhinotape.semantic_diff import (
     render_semantic_diff_markdown,
     render_semantic_diff_text,
 )
+from rhinotape.semcache import (
+    CacheEntryMatch,
+    SemanticCacheReport,
+    render_semcache_markdown,
+    render_semcache_text,
+    simulate_semantic_cache,
+)
 from rhinotape.server import AUTO_PROVIDER_ROUTES, TapeReplayServer
 from rhinotape.server_ui import render_live_console_html
 from rhinotape.session import TapeSession, replace_response, tape, use_tape
@@ -472,6 +479,7 @@ __all__ = [
     "BundleManifest",
     "CIAnnotation",
     "CIReportSummary",
+    "CacheEntryMatch",
     "CacheOpportunity",
     "Cassette",
     "CassetteBuilder",
@@ -578,6 +586,7 @@ __all__ = [
     "SUPPORTED_ENCRYPTION_ALGS",
     "SUPPORTED_TRANSPILE_TARGETS",
     "SchemaValidationIssue",
+    "SemanticCacheReport",
     "ShadowReplayReport",
     "ShadowTurnResult",
     "SnapshotMismatchError",
@@ -780,6 +789,8 @@ __all__ = [
     "render_rubric_text",
     "render_semantic_diff_markdown",
     "render_semantic_diff_text",
+    "render_semcache_markdown",
+    "render_semcache_text",
     "render_shadow_markdown",
     "render_shadow_text",
     "render_slo_markdown",
@@ -804,6 +815,7 @@ __all__ = [
     "sign_s3_request",
     "simulate_provider_outage",
     "simulate_quota",
+    "simulate_semantic_cache",
     "sse_chunks_to_eventstream_bytes",
     "stamp_cassette_lineage",
     "summarize_json_diff",
