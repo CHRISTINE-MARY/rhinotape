@@ -6094,6 +6094,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette encryption/decryption passphrase.",
     )
 
+    p_repro = sub.add_parser(
+        "repro",
+        help="Export sanitized cURL, HAR 1.2, or standalone httpx reproducer scripts.",
+    )
+    p_repro.add_argument("target", type=Path, help="Cassette file path.")
+    p_repro.add_argument(
+        "--format",
+        dest="output_format",
+        choices=["curl", "har", "httpx"],
+        default="curl",
+        help="Export format (default: curl).",
+    )
+    p_repro.add_argument(
+        "--turn",
+        type=int,
+        default=None,
+        help="Optional 0-based interaction turn index to export.",
+    )
+    p_repro.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_repro.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6108,6 +6133,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "repro":
+            from rhinotape.export_repro import run_repro_cli
+
+            return run_repro_cli(
+                args.target,
+                output_format=args.output_format,
+                turn=args.turn,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "transpile":
             from rhinotape.transpile import run_transpile_cli
 
