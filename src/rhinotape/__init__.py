@@ -295,6 +295,14 @@ from rhinotape.guardrails import (
 )
 from rhinotape.heal import find_heal_candidate, rehash_cassette
 from rhinotape.html_report import render_html_report
+from rhinotape.image_audit import (
+    ImageGenAuditReport,
+    ImageGenIssue,
+    ImageGenTurnSummary,
+    audit_image_generations,
+    render_image_audit_markdown,
+    render_image_audit_text,
+)
 from rhinotape.importers import (
     import_from_har,
     import_from_jsonl,
@@ -903,6 +911,9 @@ __all__ = [
     "HTTPCassetteStore",
     "HistoryCompactionReport",
     "INJECTION_PAYLOADS",
+    "ImageGenAuditReport",
+    "ImageGenIssue",
+    "ImageGenTurnSummary",
     "InstrumentedClientHandle",
     "Interaction",
     "JudgeItemVerdict",
@@ -1095,6 +1106,7 @@ __all__ = [
     "audit_audio_interactions",
     "audit_crescendo_escalation",
     "audit_embeddings",
+    "audit_image_generations",
     "audit_locale_consistency",
     "audit_mcp_security",
     "audit_media",
@@ -1307,6 +1319,8 @@ __all__ = [
     "render_guardrails_markdown",
     "render_guardrails_text",
     "render_html_report",
+    "render_image_audit_markdown",
+    "render_image_audit_text",
     "render_invariants_markdown",
     "render_invariants_text",
     "render_lineage_markdown",
