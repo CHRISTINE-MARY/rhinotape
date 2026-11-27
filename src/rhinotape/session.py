@@ -4180,6 +4180,27 @@ class TapeSession:
             details = "; ".join(f"job {i.job_id} [{i.rule_id}]: {i.detail}" for i in report.issues)
             raise TapeAssertionError(f"Async job lifecycle audit failures: {details}")
 
+    def assert_temporal_grounding(
+        self,
+        *,
+        reference_date: str | None = None,
+        strict_weekday: bool = False,
+    ) -> None:
+        """Assert relative-time turns are anchored and free of cutoff drift or inverted ranges."""
+        from rhinotape.temporal_grounding import audit_temporal_grounding
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_temporal_grounding(
+            snapshot,
+            reference_date=reference_date,
+            strict_weekday=strict_weekday,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Temporal grounding audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

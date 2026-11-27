@@ -7882,6 +7882,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_asy.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_asy.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_tmg = sub.add_parser(
+        "temporal-grounding",
+        help="Audit relative-date anchoring, stale cutoff drift, inverted ranges, and weekdays.",
+    )
+    p_tmg.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_tmg.add_argument(
+        "--reference-date",
+        default=None,
+        help="Explicit anchor date YYYY-MM-DD when system context omits current date.",
+    )
+    p_tmg.add_argument(
+        "--strict-weekday",
+        action="store_true",
+        help="Treat TMG004 Gregorian weekday mismatches as hard errors.",
+    )
+    p_tmg.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_tmg.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_tmg.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_tmg.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_tmg.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7896,6 +7919,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "temporal-grounding":
+            from rhinotape.temporal_grounding import run_temporal_grounding_cli
+
+            return run_temporal_grounding_cli(
+                args.target,
+                reference_date=args.reference_date,
+                strict_weekday=args.strict_weekday,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "async-audit":
             from rhinotape.async_lifecycle import run_async_audit_cli
 

@@ -786,6 +786,13 @@ from rhinotape.temporal_contracts import (
     rule_requires_before,
     verify_temporal_contracts,
 )
+from rhinotape.temporal_grounding import (
+    TemporalGroundingIssue,
+    TemporalGroundingReport,
+    audit_temporal_grounding,
+    render_temporal_grounding_markdown,
+    render_temporal_grounding_text,
+)
 from rhinotape.token_budget import (
     TokenBudgetTrimReport,
     enforce_input_token_budget,
@@ -1101,6 +1108,8 @@ __all__ = [
     "TemplateHygieneIssue",
     "TemplateHygieneReport",
     "TemporalContractReport",
+    "TemporalGroundingIssue",
+    "TemporalGroundingReport",
     "TemporalRule",
     "TemporalViolation",
     "TenantChargebackRow",
@@ -1176,6 +1185,7 @@ __all__ = [
     "audit_structured_outputs",
     "audit_sycophancy",
     "audit_template_hygiene",
+    "audit_temporal_grounding",
     "audit_transport_security",
     "audit_unicode_integrity",
     "audit_zdr_compliance",
@@ -1463,6 +1473,8 @@ __all__ = [
     "render_taxonomy_text",
     "render_template_hygiene_markdown",
     "render_template_hygiene_text",
+    "render_temporal_grounding_markdown",
+    "render_temporal_grounding_text",
     "render_temporal_markdown",
     "render_temporal_text",
     "render_token_budget_markdown",
