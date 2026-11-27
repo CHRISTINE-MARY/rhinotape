@@ -6652,6 +6652,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_dash = sub.add_parser(
+        "dashboard",
+        help="Generate an offline HTML5 + SVG executive operations dashboard for a cassette suite.",
+    )
+    p_dash.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_dash.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_dash.add_argument(
+        "--title",
+        default="rhinotape Suite Operations Dashboard",
+        help="Dashboard HTML title.",
+    )
+    p_dash.add_argument("--json", action="store_true", dest="as_json", help="Output summary JSON.")
+    p_dash.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6666,6 +6684,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "dashboard":
+            from rhinotape.dashboard import run_dashboard_cli
+
+            return run_dashboard_cli(
+                args.target,
+                output=args.output,
+                title=args.title,
+                as_json=args.as_json,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "memory-check":
             from rhinotape.memory_check import run_memory_check_cli
 
