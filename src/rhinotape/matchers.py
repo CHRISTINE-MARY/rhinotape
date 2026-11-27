@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import difflib
 import math
 import re
@@ -13,6 +14,34 @@ from rhinotape.models import RecordedRequest
 
 RequestMatcher = Callable[[RecordedRequest, RecordedRequest], bool]
 _MISSING: Any = object()
+_UUID_RE = re.compile(
+    r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"
+)
+_ISO_TS_RE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"
+)
+_TOKEN_RE = re.compile(r"\w+")
+_SYSTEM_FIELDS = frozenset({"system", "instructions", "systemInstruction", "system_prompt"})
+_TOOL_FIELDS = frozenset(
+    {"tools", "functions", "function_call", "tool_choice", "toolConfig", "parallel_tool_calls"}
+)
+_SAMPLING_FIELDS = frozenset(
+    {
+        "temperature",
+        "top_p",
+        "top_k",
+        "max_tokens",
+        "max_output_tokens",
+        "max_completion_tokens",
+        "seed",
+        "metadata",
+        "user",
+        "stream",
+        "stream_options",
+        "inferenceConfig",
+        "generationConfig",
+    }
+)
 
 
 def _get_dot_path(node: Any, path: str) -> Any:
@@ -222,5 +251,234 @@ def match_fuzzy_text(
             else difflib.SequenceMatcher(None, rec_norm, inc_norm).ratio()
         )
         return math.isfinite(score) and score >= threshold
+
+    return _matcher
+
+
+def normalize_dynamic_prompt(
+    text: str,
+    *,
+    extra_patterns: Iterable[str | re.Pattern[str]] = (),
+) -> str:
+    """Replace dynamic UUIDs, ISO-8601 timestamps, and custom regex patterns in prompt text."""
+    out = _UUID_RE.sub("<UUID>", text)
+    out = _ISO_TS_RE.sub("<ISO_TS>", out)
+    for raw_pat in extra_patterns:
+        pat = raw_pat if isinstance(raw_pat, re.Pattern) else re.compile(raw_pat)
+        out = pat.sub("<DYNAMIC>", out)
+    return out
+
+
+def _normalize_dynamic_node(
+    node: Any,
+    compiled_extra: tuple[re.Pattern[str], ...] = (),
+) -> Any:
+    if isinstance(node, str):
+        out = _UUID_RE.sub("<UUID>", node)
+        out = _ISO_TS_RE.sub("<ISO_TS>", out)
+        for pat in compiled_extra:
+            out = pat.sub("<DYNAMIC>", out)
+        return out
+    if isinstance(node, list):
+        return [_normalize_dynamic_node(item, compiled_extra) for item in node]
+    if isinstance(node, dict):
+        return {k: _normalize_dynamic_node(v, compiled_extra) for k, v in node.items()}
+    return node
+
+
+def _extract_user_turns(body: Any) -> list[str] | None:
+    if isinstance(body, str):
+        return [body]
+    if not isinstance(body, dict):
+        return None
+    if isinstance(body.get("messages"), list):
+        turns: list[str] = []
+        for msg in body["messages"]:
+            if isinstance(msg, dict) and str(msg.get("role", "")).lower() == "user":
+                flat = _flatten_text_value(msg.get("content"))
+                if flat is not None:
+                    turns.append(flat)
+        return turns
+    if "input" in body:
+        inp = body["input"]
+        if isinstance(inp, str):
+            return [inp]
+        if isinstance(inp, list):
+            turns = []
+            for item in inp:
+                if isinstance(item, str):
+                    turns.append(item)
+                elif isinstance(item, dict) and str(item.get("role", "")).lower() == "user":
+                    flat = _flatten_text_value(item.get("content"))
+                    if flat is not None:
+                        turns.append(flat)
+            return turns
+    if isinstance(body.get("contents"), list):
+        turns = []
+        for item in body["contents"]:
+            if isinstance(item, dict):
+                role = str(item.get("role", "user")).lower()
+                if role == "user":
+                    flat = _flatten_text_value(item.get("parts"))
+                    if flat is not None:
+                        turns.append(flat)
+        return turns
+    for single_key in ("message", "prompt"):
+        if isinstance(body.get(single_key), str):
+            return [str(body[single_key])]
+    return None
+
+
+def match_user_messages(
+    *,
+    last_n: int | None = None,
+    normalize_whitespace: bool = True,
+    strip_dynamic: bool = False,
+) -> RequestMatcher:
+    """Match LLM requests on ordered user-role messages, ignoring system/tools/sampling tweaks."""
+    if last_n is not None and (isinstance(last_n, bool) or last_n < 1):
+        raise ValueError(f"last_n must be a positive integer >= 1 or None, got {last_n!r}")
+
+    def _clean_turns(turns: list[str]) -> list[str]:
+        selected = turns[-last_n:] if last_n is not None else turns
+        cleaned: list[str] = []
+        for t in selected:
+            val = normalize_dynamic_prompt(t) if strip_dynamic else t
+            cleaned.append(" ".join(val.split()) if normalize_whitespace else val)
+        return cleaned
+
+    def _matcher(recorded: RecordedRequest, incoming: RecordedRequest) -> bool:
+        rec_turns = _extract_user_turns(recorded.body)
+        inc_turns = _extract_user_turns(incoming.body)
+        if rec_turns is None or inc_turns is None:
+            return False
+        return _clean_turns(rec_turns) == _clean_turns(inc_turns)
+
+    return _matcher
+
+
+def _strip_llm_noise(
+    body: Any,
+    *,
+    ignore_tools: bool,
+    ignore_sampling: bool,
+    strip_dynamic: bool,
+) -> Any:
+    if not isinstance(body, dict):
+        return _normalize_dynamic_node(body) if strip_dynamic else body
+    drop_keys = set(_SYSTEM_FIELDS)
+    if ignore_tools:
+        drop_keys |= _TOOL_FIELDS
+    if ignore_sampling:
+        drop_keys |= _SAMPLING_FIELDS
+
+    cleaned: dict[str, Any] = {}
+    for k, v in body.items():
+        if k in drop_keys:
+            continue
+        if k in {"messages", "input", "contents"} and isinstance(v, list):
+            kept: list[Any] = []
+            for item in v:
+                if isinstance(item, dict) and str(item.get("role", "")).lower() in {
+                    "system",
+                    "developer",
+                }:
+                    continue
+                kept.append(copy.deepcopy(item))
+            cleaned[k] = kept
+        else:
+            cleaned[k] = copy.deepcopy(v)
+    return _normalize_dynamic_node(cleaned) if strip_dynamic else cleaned
+
+
+def match_without_system_prompt(
+    *,
+    ignore_tools: bool = True,
+    ignore_sampling: bool = True,
+    strip_dynamic: bool = False,
+) -> RequestMatcher:
+    """Match LLM requests structurally while stripping system prompts, tools, and sampling."""
+
+    def _matcher(recorded: RecordedRequest, incoming: RecordedRequest) -> bool:
+        rec_norm = _strip_llm_noise(
+            recorded.body,
+            ignore_tools=ignore_tools,
+            ignore_sampling=ignore_sampling,
+            strip_dynamic=strip_dynamic,
+        )
+        inc_norm = _strip_llm_noise(
+            incoming.body,
+            ignore_tools=ignore_tools,
+            ignore_sampling=ignore_sampling,
+            strip_dynamic=strip_dynamic,
+        )
+        return bool(rec_norm == inc_norm)
+
+    return _matcher
+
+
+def match_normalized_prompt(
+    path: str | None = None,
+    *,
+    extra_patterns: Iterable[str | re.Pattern[str]] = (),
+    case_sensitive: bool = False,
+    normalize_whitespace: bool = True,
+) -> RequestMatcher:
+    """Match prompts after normalizing UUIDs, ISO timestamps, and custom dynamic patterns."""
+    compiled_extra = tuple(
+        p if isinstance(p, re.Pattern) else re.compile(p) for p in extra_patterns
+    )
+
+    def _norm(text: str) -> str:
+        out = normalize_dynamic_prompt(text, extra_patterns=compiled_extra)
+        if normalize_whitespace:
+            out = " ".join(out.split())
+        return out if case_sensitive else out.lower()
+
+    def _matcher(recorded: RecordedRequest, incoming: RecordedRequest) -> bool:
+        rec_raw = _extract_prompt_text(recorded.body, path)
+        inc_raw = _extract_prompt_text(incoming.body, path)
+        if rec_raw is None or inc_raw is None:
+            return False
+        return _norm(rec_raw) == _norm(inc_raw)
+
+    return _matcher
+
+
+def match_token_jaccard(
+    path: str | None = None,
+    *,
+    threshold: float = 0.80,
+    ngram: int = 2,
+    case_sensitive: bool = False,
+) -> RequestMatcher:
+    """O(N) token n-gram Jaccard similarity matcher suited for large RAG prompts."""
+    if isinstance(threshold, bool) or not math.isfinite(threshold) or not (0.0 <= threshold <= 1.0):
+        raise ValueError(f"threshold must be a finite float in [0.0, 1.0], got {threshold!r}")
+    if isinstance(ngram, bool) or not isinstance(ngram, int) or ngram < 1:
+        raise ValueError(f"ngram must be a positive integer >= 1, got {ngram!r}")
+
+    def _shingles(text: str) -> set[tuple[str, ...]]:
+        norm = text if case_sensitive else text.lower()
+        tokens = _TOKEN_RE.findall(norm)
+        if not tokens:
+            return set()
+        if len(tokens) < ngram:
+            return {tuple(tokens)}
+        return {tuple(tokens[i : i + ngram]) for i in range(len(tokens) - ngram + 1)}
+
+    def _matcher(recorded: RecordedRequest, incoming: RecordedRequest) -> bool:
+        rec_raw = _extract_prompt_text(recorded.body, path)
+        inc_raw = _extract_prompt_text(incoming.body, path)
+        if rec_raw is None or inc_raw is None:
+            return False
+        s_a = _shingles(rec_raw)
+        s_b = _shingles(inc_raw)
+        if not s_a and not s_b:
+            return True
+        union_len = len(s_a | s_b)
+        if union_len == 0:
+            return False
+        return (len(s_a & s_b) / union_len) >= threshold
 
     return _matcher

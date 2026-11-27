@@ -60,6 +60,8 @@ _VALID_TAPE_MARKER_KWARGS: frozenset[str] = frozenset(
         "replay_latency_scale",
         "allow_playback_repeats",
         "save_on_error",
+        "heal",
+        "heal_matcher",
         "patch_httpx",
         "patch_requests",
         "patch_aiohttp",
@@ -166,6 +168,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         type=float,
         default=None,
         help="Re-record ONCE-mode cassettes older than this many days.",
+    )
+    group.addoption(
+        "--tape-heal",
+        action="store_true",
+        default=False,
+        help="Auto-heal replay fingerprint mismatches using structural LLM prompt matching.",
     )
 
     parser.addini(
@@ -299,7 +307,8 @@ def pytest_configure(config: pytest.Config) -> None:
         "scrub_body=None, match_on=None, match_headers=(), custom_matcher=None, "
         "on_replay=None, on_record=None, metadata=None, store=None, "
         "max_interactions=None, max_cost_usd=None, replay_latency_scale=0.0, "
-        "allow_playback_repeats=False, save_on_error=False, patch_httpx=True, "
+        "allow_playback_repeats=False, save_on_error=False, heal=False, heal_matcher=None, "
+        "patch_httpx=True, "
         "patch_requests=True, patch_aiohttp=True, patch_urllib=False): "
         "configure cassette options for the rhinotape fixture.",
     )
@@ -624,6 +633,8 @@ def rhinotape(request: pytest.FixtureRequest) -> Generator[TapeSession, None, No
     cli_mode = request.config.getoption("--tape-mode")
     cli_compress = bool(request.config.getoption("--tape-compress"))
     cli_encrypt = bool(request.config.getoption("--tape-encrypt"))
+    cli_heal = bool(request.config.getoption("--tape-heal"))
+    env_heal = os.environ.get("RHINOTAPE_HEAL", "").strip().lower() in {"1", "true", "yes", "on"}
 
     ini_mode = str(request.config.getini("tape_mode") or TapeMode.ONCE.value)
     ini_compress = bool(request.config.getini("tape_compress"))
@@ -730,6 +741,12 @@ def rhinotape(request: pytest.FixtureRequest) -> Generator[TapeSession, None, No
         replay_latency_scale=float(marker_kwargs.get("replay_latency_scale", 0.0)),
         allow_playback_repeats=bool(marker_kwargs.get("allow_playback_repeats", False)),
         save_on_error=bool(marker_kwargs.get("save_on_error", False)),
+        heal=(
+            bool(marker_kwargs["heal"])
+            if marker_kwargs.get("heal") is not None
+            else (cli_heal or env_heal)
+        ),
+        heal_matcher=marker_kwargs.get("heal_matcher"),
         encryption_key=marker_kwargs.get("encryption_key"),
         signing_key=marker_kwargs.get("signing_key"),
         patch_httpx=bool(marker_kwargs.get("patch_httpx", True)),

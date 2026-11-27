@@ -47,6 +47,7 @@ from rhinotape.fuzz import (
     inject_prompt_injection,
 )
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
+from rhinotape.heal import find_heal_candidate, rehash_cassette
 from rhinotape.html_report import render_html_report
 from rhinotape.integrations import (
     GenericHTTPRequest,
@@ -75,7 +76,12 @@ from rhinotape.matchers import (
     match_json_regex,
     match_json_subset,
     match_method,
+    match_normalized_prompt,
     match_path,
+    match_token_jaccard,
+    match_user_messages,
+    match_without_system_prompt,
+    normalize_dynamic_prompt,
 )
 from rhinotape.mock import CassetteBuilder
 from rhinotape.models import (
@@ -203,6 +209,7 @@ __all__ = [
     "evaluate_compare_gates",
     "fail_first",
     "fail_nth",
+    "find_heal_candidate",
     "fuzz_cassette",
     "fuzz_tool_arguments",
     "generate_pytest_code",
@@ -224,10 +231,16 @@ __all__ = [
     "match_json_regex",
     "match_json_subset",
     "match_method",
+    "match_normalized_prompt",
     "match_path",
+    "match_token_jaccard",
+    "match_user_messages",
+    "match_without_system_prompt",
+    "normalize_dynamic_prompt",
     "normalize_json_array_order",
     "redact_body",
     "redact_text",
+    "rehash_cassette",
     "render_ascii_graph",
     "render_compare_markdown",
     "render_compare_text",
