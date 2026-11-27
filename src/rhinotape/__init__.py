@@ -685,6 +685,14 @@ from rhinotape.snapshot import (
     assert_matches_snapshot,
     render_golden_snapshot,
 )
+from rhinotape.sql_audit import (
+    SQLAuditIssue,
+    SQLAuditReport,
+    SQLQueryEvent,
+    audit_sql_queries,
+    render_sql_audit_markdown,
+    render_sql_audit_text,
+)
 from rhinotape.sqlite_store import (
     CassetteSearchHit,
     SQLiteCassetteStore,
@@ -1026,6 +1034,9 @@ __all__ = [
     "SLOReport",
     "SLOSpec",
     "SNAPSHOT_UPDATE_ENV",
+    "SQLAuditIssue",
+    "SQLAuditReport",
+    "SQLQueryEvent",
     "SQLiteCassetteStore",
     "SUPPORTED_BRIDGE_FORMATS",
     "SUPPORTED_DATASET_FORMATS",
@@ -1139,6 +1150,7 @@ __all__ = [
     "audit_retry_behavior",
     "audit_sampling_hygiene",
     "audit_side_effects",
+    "audit_sql_queries",
     "audit_structured_outputs",
     "audit_sycophancy",
     "audit_template_hygiene",
@@ -1410,6 +1422,8 @@ __all__ = [
     "render_side_effects_text",
     "render_slo_markdown",
     "render_slo_text",
+    "render_sql_audit_markdown",
+    "render_sql_audit_text",
     "render_stream_profile_markdown",
     "render_stream_profile_text",
     "render_structured_markdown",

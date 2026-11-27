@@ -4117,6 +4117,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Sycophancy / appeasement findings: {details}")
 
+    def assert_safe_sql(
+        self,
+        *,
+        read_only: bool = True,
+        tenant_column: str | None = None,
+        require_limit: bool = False,
+    ) -> None:
+        """Assert extracted SQL queries pass DDL/injection/tenant/limit safety checks."""
+        from rhinotape.sql_audit import audit_sql_queries
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_sql_queries(
+            snapshot,
+            read_only=read_only,
+            tenant_column=tenant_column,
+            require_limit=require_limit,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"SQL safety audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
