@@ -3814,6 +3814,18 @@ class TapeSession:
                 f"unattributed=${report.unattributed_cost_usd:.6f})."
             )
 
+    def assert_unicode_integrity(self) -> None:
+        """Assert cassette turns contain no BiDi overrides, homoglyphs, U+FFFD, or mojibake."""
+        from rhinotape.unicode_audit import audit_unicode_integrity
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_unicode_integrity(snapshot)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Unicode integrity issues detected: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

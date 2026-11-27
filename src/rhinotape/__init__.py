@@ -653,6 +653,13 @@ from rhinotape.transpile import (
     transpile_interaction,
 )
 from rhinotape.transport import AsyncTapeTransport, TapeTransport
+from rhinotape.unicode_audit import (
+    UnicodeAuditIssue,
+    UnicodeAuditReport,
+    audit_unicode_integrity,
+    render_unicode_markdown,
+    render_unicode_text,
+)
 from rhinotape.websocket_tape import (
     RecordingWebSocket,
     ReplayWebSocket,
@@ -863,6 +870,8 @@ __all__ = [
     "TurnClassification",
     "TurnContextBreakdown",
     "TurnDiff",
+    "UnicodeAuditIssue",
+    "UnicodeAuditReport",
     "UnmatchedRequestError",
     "Usage",
     "VALID_MATCH_ON",
@@ -894,6 +903,7 @@ __all__ = [
     "audit_rerank_calls",
     "audit_retry_behavior",
     "audit_sampling_hygiene",
+    "audit_unicode_integrity",
     "build_chargeback_report",
     "build_lockfile",
     "build_suite_dashboard_summary",
@@ -1131,6 +1141,8 @@ __all__ = [
     "render_tool_profile_text",
     "render_trajectory_markdown",
     "render_trajectory_text",
+    "render_unicode_markdown",
+    "render_unicode_text",
     "render_verify_sarif",
     "replace_response",
     "require_session",

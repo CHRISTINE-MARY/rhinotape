@@ -7063,6 +7063,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_uni = sub.add_parser(
+        "unicode-audit",
+        help="Detect Trojan-Source BiDi controls, homoglyphs, U+FFFD, and UTF-8 mojibake.",
+    )
+    p_uni.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_uni.add_argument(
+        "--no-mojibake",
+        action="store_true",
+        help="Skip UTF-8-as-Latin-1 mojibake checks.",
+    )
+    p_uni.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when integrity checks fail."
+    )
+    p_uni.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_uni.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_uni.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_uni.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -7077,6 +7101,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "unicode-audit":
+            from rhinotape.unicode_audit import run_unicode_audit_cli
+
+            return run_unicode_audit_cli(
+                args.target,
+                check_mojibake=not args.no_mojibake,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "chargeback":
             from rhinotape.chargeback import run_chargeback_cli
 
