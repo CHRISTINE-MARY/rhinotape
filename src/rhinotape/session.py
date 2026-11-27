@@ -3549,6 +3549,25 @@ class TapeSession:
         if not report.passed:
             raise TapeAssertionError("; ".join(report.issues))
 
+    def assert_mcp_safe(
+        self,
+        *,
+        allow_localhost: bool = False,
+        allowed_tools: Sequence[str] | None = None,
+    ) -> None:
+        """Assert recorded/replayed MCP JSON-RPC calls pass security auditing."""
+        from rhinotape.mcp_audit import audit_mcp_security
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_mcp_security(
+            snapshot,
+            allow_localhost=allow_localhost,
+            allowed_tools=allowed_tools,
+        )
+        if not report.passed:
+            details = "; ".join(f"{f.rule_id}: {f.detail}" for f in report.findings)
+            raise TapeAssertionError(f"MCP security audit failed: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

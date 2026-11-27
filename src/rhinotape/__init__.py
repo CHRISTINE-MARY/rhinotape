@@ -199,6 +199,13 @@ from rhinotape.mcp import (
     match_mcp_jsonrpc,
     rewrite_mcp_interaction_id,
 )
+from rhinotape.mcp_audit import (
+    MCPAuditFinding,
+    MCPAuditReport,
+    audit_mcp_security,
+    render_mcp_audit_markdown,
+    render_mcp_audit_text,
+)
 from rhinotape.metrics import MetricsRegistry, export_cassette_metrics
 from rhinotape.minimize import (
     MinimizeResult,
@@ -444,6 +451,8 @@ __all__ = [
     "MATCH_RELAXED",
     "MATCH_STRICT",
     "MAX_BUNDLE_BYTES",
+    "MCPAuditFinding",
+    "MCPAuditReport",
     "MCPStdioProxy",
     "MCPToolCall",
     "MINIMAL_1X1_PNG_B64",
@@ -532,6 +541,7 @@ __all__ = [
     "analyze_finops",
     "analyze_trajectory",
     "assert_matches_snapshot",
+    "audit_mcp_security",
     "audit_media",
     "build_lockfile",
     "build_verify_sarif",
@@ -653,6 +663,8 @@ __all__ = [
     "render_lineage_markdown",
     "render_lineage_text",
     "render_live_console_html",
+    "render_mcp_audit_markdown",
+    "render_mcp_audit_text",
     "render_mermaid_graph",
     "render_policy_markdown",
     "render_policy_sarif",
