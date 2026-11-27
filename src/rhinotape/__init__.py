@@ -372,6 +372,15 @@ from rhinotape.memory_check import (
     render_memory_check_text,
     verify_conversation_memory,
 )
+from rhinotape.metamorphic import (
+    PERTURBATION_TRANSFORMS,
+    MetamorphicCaseResult,
+    MetamorphicSuiteReport,
+    generate_metamorphic_cassette,
+    render_metamorphic_markdown,
+    render_metamorphic_text,
+    verify_metamorphic_relation,
+)
 from rhinotape.metrics import MetricsRegistry, export_cassette_metrics
 from rhinotape.minimize import (
     MinimizeResult,
@@ -850,6 +859,8 @@ __all__ = [
     "MediaAuditReport",
     "MemoryCassetteStore",
     "MemoryConsistencyReport",
+    "MetamorphicCaseResult",
+    "MetamorphicSuiteReport",
     "MetricsRegistry",
     "MigrationReport",
     "MinedSuiteInvariants",
@@ -862,6 +873,7 @@ __all__ = [
     "ModerationIssue",
     "MultiAgentReport",
     "OPENAPI_SPEC_VERSION",
+    "PERTURBATION_TRANSFORMS",
     "PII_CREDIT_CARD",
     "PII_EMAIL",
     "PII_IPV4",
@@ -1073,6 +1085,7 @@ __all__ = [
     "fuzz_cassette",
     "fuzz_tool_arguments",
     "generate_compliance_dossier",
+    "generate_metamorphic_cassette",
     "generate_openapi_spec",
     "generate_pytest_code",
     "get_deprecation_notice",
@@ -1207,6 +1220,8 @@ __all__ = [
     "render_memory_check_markdown",
     "render_memory_check_text",
     "render_mermaid_graph",
+    "render_metamorphic_markdown",
+    "render_metamorphic_text",
     "render_mined_pytest_assertions",
     "render_moderation_markdown",
     "render_moderation_text",
@@ -1323,6 +1338,7 @@ __all__ = [
     "verify_citations",
     "verify_conversation_memory",
     "verify_grounding",
+    "verify_metamorphic_relation",
     "verify_temporal_contracts",
     "welch_t_test",
     "wrap_botocore_client",

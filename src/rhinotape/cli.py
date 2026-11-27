@@ -7441,6 +7441,51 @@ def build_parser() -> argparse.ArgumentParser:
     p_cb.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_cb.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_meta = sub.add_parser(
+        "metamorphic",
+        help="Generate perturbed cassettes and verify metamorphic invariance relations.",
+    )
+    meta_sub = p_meta.add_subparsers(dest="meta_action", required=True)
+
+    p_mg = meta_sub.add_parser("generate", help="Generate a perturbed metamorphic cassette.")
+    p_mg.add_argument("source", type=Path, help="Input cassette path.")
+    p_mg.add_argument("-o", "--output", type=Path, default=None, help="Output cassette path.")
+    p_mg.add_argument(
+        "--transform",
+        choices=(
+            "whitespace_jitter",
+            "polite_prefix",
+            "tool_schema_shuffle",
+            "json_key_reorder",
+            "system_paraphrase_wrap",
+        ),
+        default="polite_prefix",
+        help="Metamorphic perturbation transform (default: polite_prefix).",
+    )
+    p_mg.add_argument("--seed", type=int, default=42, help="Deterministic RNG seed.")
+    p_mg.add_argument("--json", action="store_true", dest="as_json", help="Output summary JSON.")
+    p_mg.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
+    p_mv = meta_sub.add_parser("verify", help="Verify invariance between baseline and perturbed.")
+    p_mv.add_argument("baseline", type=Path, help="Baseline cassette path.")
+    p_mv.add_argument("candidate", type=Path, help="Perturbed candidate cassette path.")
+    p_mv.add_argument(
+        "--min-jaccard",
+        type=float,
+        default=0.0,
+        help="Min word Jaccard similarity in [0.0, 1.0] (default: 0.0).",
+    )
+    p_mv.add_argument(
+        "--check-tool-args", action="store_true", help="Also enforce exact tool arg equality."
+    )
+    p_mv.add_argument("--warn-only", action="store_true", help="Exit 0 even when invariance fails.")
+    p_mv.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_mv.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_mv.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_mv.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7455,6 +7500,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "metamorphic":
+            from rhinotape.metamorphic import run_metamorphic_cli
+
+            return run_metamorphic_cli(
+                args.meta_action,
+                source=getattr(args, "source", None),
+                baseline=getattr(args, "baseline", None),
+                candidate=getattr(args, "candidate", None),
+                transform=getattr(args, "transform", "polite_prefix"),
+                seed=getattr(args, "seed", 42),
+                output=getattr(args, "output", None),
+                min_jaccard=getattr(args, "min_jaccard", 0.0),
+                check_tool_args=getattr(args, "check_tool_args", False),
+                warn_only=getattr(args, "warn_only", False),
+                as_markdown=getattr(args, "as_markdown", False),
+                as_json=getattr(args, "as_json", False),
+                encryption_key=getattr(args, "encryption_key", None),
+            )
         if args.command == "circuit-breaker":
             from rhinotape.circuit_breaker import run_circuit_breaker_cli
 
