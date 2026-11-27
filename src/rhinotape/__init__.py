@@ -423,6 +423,14 @@ from rhinotape.policy import (
     render_policy_sarif,
     render_policy_text,
 )
+from rhinotape.prefix_optimizer import (
+    PrefixBustEvent,
+    PrefixCacheAuditReport,
+    analyze_prefix_cache,
+    optimize_cassette_prefix_cache,
+    render_prefix_cache_markdown,
+    render_prefix_cache_text,
+)
 from rhinotape.pricing import (
     DEFAULT_PRICING,
     DEPRECATED_MODELS,
@@ -833,6 +841,8 @@ __all__ = [
     "PolicyViolation",
     "PreCommitCheckReport",
     "PreCommitFileIssue",
+    "PrefixBustEvent",
+    "PrefixCacheAuditReport",
     "PromptCatalogReport",
     "PromptConsistencyGroup",
     "PromptTemplateEntry",
@@ -941,6 +951,7 @@ __all__ = [
     "analyze_finops",
     "analyze_logprobs",
     "analyze_multi_agent",
+    "analyze_prefix_cache",
     "analyze_reasoning",
     "analyze_refusal_calibration",
     "analyze_suite_coverage",
@@ -1074,6 +1085,7 @@ __all__ = [
     "minimize_cassette",
     "normalize_dynamic_prompt",
     "normalize_json_array_order",
+    "optimize_cassette_prefix_cache",
     "parse_image_dimensions",
     "parse_w3c_traceparent",
     "percentile",
@@ -1163,6 +1175,8 @@ __all__ = [
     "render_policy_sarif",
     "render_policy_text",
     "render_pre_commit_config_yaml",
+    "render_prefix_cache_markdown",
+    "render_prefix_cache_text",
     "render_promptfoo_yaml",
     "render_prompts_markdown",
     "render_prompts_text",
