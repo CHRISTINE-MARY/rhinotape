@@ -1083,6 +1083,7 @@ class TapeSession:
         custom_matcher: Callable[[RecordedRequest, RecordedRequest], bool] | None = None,
         on_replay: Callable[[Interaction, int], Interaction | None] | None = None,
         on_record: Callable[[Interaction], Interaction | None] | None = None,
+        on_interaction: Callable[[Interaction, bool], None] | None = None,
         metadata: dict[str, Any] | None = None,
         store: CassetteStore | None = None,
         max_interactions: int | None = None,
@@ -1175,6 +1176,7 @@ class TapeSession:
         self.custom_matcher = custom_matcher
         self.on_replay = on_replay
         self.on_record = on_record
+        self.on_interaction = on_interaction
         self.metadata: dict[str, Any] = copy.deepcopy(metadata) if metadata else {}
         self.store = store
         self._store_key = str(cassette_path)
@@ -1825,7 +1827,11 @@ class TapeSession:
 
             if on_replay_cb is None:
                 self._interactions.append(orig_interaction)
-                return orig_interaction, False
+
+        if on_replay_cb is None:
+            if self.on_interaction is not None:
+                self.on_interaction(orig_interaction, False)
+            return orig_interaction, False
 
         interaction = orig_interaction
         try:
@@ -1860,6 +1866,8 @@ class TapeSession:
             self._interactions.append(interaction)
             if fork_slot_id is not None:
                 self._fork_prefix_slots[fork_slot_id] = interaction
+        if self.on_interaction is not None:
+            self.on_interaction(interaction, False)
         return interaction, False
 
     def _pop_replay_interaction(self, recorded_req: RecordedRequest) -> Interaction:
@@ -2204,6 +2212,9 @@ class TapeSession:
                     )
                 else:
                     recorded_cost = 0.0
+
+            if self.on_interaction is not None:
+                self.on_interaction(interaction, True)
 
             if self.max_cost_usd is not None:
                 if (
@@ -3438,6 +3449,7 @@ def tape(
     custom_matcher: Callable[[RecordedRequest, RecordedRequest], bool] | None = None,
     on_replay: Callable[[Interaction, int], Interaction | None] | None = None,
     on_record: Callable[[Interaction], Interaction | None] | None = None,
+    on_interaction: Callable[[Interaction, bool], None] | None = None,
     metadata: dict[str, Any] | None = None,
     store: CassetteStore | None = None,
     max_interactions: int | None = None,
@@ -3480,6 +3492,7 @@ def tape(
         custom_matcher=custom_matcher,
         on_replay=on_replay,
         on_record=on_record,
+        on_interaction=on_interaction,
         metadata=metadata,
         store=store,
         max_interactions=max_interactions,

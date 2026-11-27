@@ -211,6 +211,12 @@ from rhinotape.server import AUTO_PROVIDER_ROUTES, TapeReplayServer
 from rhinotape.server_ui import render_live_console_html
 from rhinotape.session import TapeSession, replace_response, tape, use_tape
 from rhinotape.stores import CassetteStore, FileCassetteStore, MemoryCassetteStore
+from rhinotape.telemetry import (
+    GenAISpan,
+    TelemetryCollector,
+    format_w3c_traceparent,
+    parse_w3c_traceparent,
+)
 from rhinotape.transport import AsyncTapeTransport, TapeTransport
 
 __all__ = [
@@ -233,6 +239,7 @@ __all__ = [
     "EvalSuiteReport",
     "FileCassetteStore",
     "FinOpsReport",
+    "GenAISpan",
     "GenericHTTPRequest",
     "GenericHTTPResponse",
     "GlobalTapeHandle",
@@ -283,6 +290,7 @@ __all__ = [
     "TapeTestCaseMixin",
     "TapeTransport",
     "TapeWSGIMiddleware",
+    "TelemetryCollector",
     "TieredCassetteStore",
     "ToolCall",
     "UnmatchedRequestError",
@@ -317,6 +325,7 @@ __all__ = [
     "fail_mcp_tool",
     "fail_nth",
     "find_heal_candidate",
+    "format_w3c_traceparent",
     "fuzz_cassette",
     "fuzz_tool_arguments",
     "generate_pytest_code",
@@ -356,6 +365,7 @@ __all__ = [
     "match_without_system_prompt",
     "normalize_dynamic_prompt",
     "normalize_json_array_order",
+    "parse_w3c_traceparent",
     "pull_cassettes",
     "push_cassettes",
     "redact_body",
