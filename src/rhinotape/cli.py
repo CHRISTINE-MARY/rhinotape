@@ -6507,6 +6507,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_tprof = sub.add_parser(
+        "tool-profile",
+        help="Profile per-tool call frequency, duplicate args, error rate, and payload sizes.",
+    )
+    p_tprof.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_tprof.add_argument(
+        "--max-duplicates",
+        type=int,
+        default=0,
+        help="Maximum allowed identical duplicate tool calls (default: 0).",
+    )
+    p_tprof.add_argument(
+        "--max-error-rate",
+        type=float,
+        default=0.10,
+        help="Maximum allowed per-tool error rate in [0, 1] (default: 0.10).",
+    )
+    p_tprof.add_argument(
+        "--strict", action="store_true", help="Exit 1 if duplicate or error-rate thresholds fail."
+    )
+    p_tprof.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_tprof.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_tprof.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_tprof.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6521,6 +6552,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "tool-profile":
+            from rhinotape.tool_profiler import run_tool_profile_cli
+
+            return run_tool_profile_cli(
+                args.target,
+                max_duplicate_calls=args.max_duplicates,
+                max_tool_error_rate=args.max_error_rate,
+                strict=args.strict,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "refcheck":
             from rhinotape.refcheck import run_refcheck_cli
 
