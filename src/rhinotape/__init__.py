@@ -295,6 +295,13 @@ from rhinotape.pricing import (
     get_deprecation_notice,
     load_pricing_file,
 )
+from rhinotape.prompt_shield import (
+    ShieldFinding,
+    ShieldReport,
+    render_shield_markdown,
+    render_shield_text,
+    scan_prompt_shield,
+)
 from rhinotape.prompts import (
     PromptCatalogReport,
     PromptTemplateEntry,
@@ -589,6 +596,8 @@ __all__ = [
     "SemanticCacheReport",
     "ShadowReplayReport",
     "ShadowTurnResult",
+    "ShieldFinding",
+    "ShieldReport",
     "SnapshotMismatchError",
     "StreamProfileReport",
     "StreamTurnProfile",
@@ -793,6 +802,8 @@ __all__ = [
     "render_semcache_text",
     "render_shadow_markdown",
     "render_shadow_text",
+    "render_shield_markdown",
+    "render_shield_text",
     "render_slo_markdown",
     "render_slo_text",
     "render_stream_profile_markdown",
@@ -811,6 +822,7 @@ __all__ = [
     "run_eval_suite",
     "run_shadow_replay",
     "scan_guardrails",
+    "scan_prompt_shield",
     "search_cassettes",
     "sign_s3_request",
     "simulate_provider_outage",
