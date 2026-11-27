@@ -268,6 +268,13 @@ from rhinotape.telemetry import (
     format_w3c_traceparent,
     parse_w3c_traceparent,
 )
+from rhinotape.tool_contracts import (
+    ToolContractIssue,
+    ToolContractReport,
+    render_contracts_markdown,
+    render_contracts_text,
+    validate_tool_contracts,
+)
 from rhinotape.trajectory import (
     TrajectoryAnomaly,
     TrajectoryReport,
@@ -379,6 +386,8 @@ __all__ = [
     "TelemetryCollector",
     "TieredCassetteStore",
     "ToolCall",
+    "ToolContractIssue",
+    "ToolContractReport",
     "TrajectoryAnomaly",
     "TrajectoryReport",
     "TrajectoryStep",
@@ -476,6 +485,8 @@ __all__ = [
     "render_cassette_textconv",
     "render_compare_markdown",
     "render_compare_text",
+    "render_contracts_markdown",
+    "render_contracts_text",
     "render_eval_junit",
     "render_eval_markdown",
     "render_eval_text",
@@ -517,6 +528,7 @@ __all__ = [
     "truncate_stream",
     "use_tape",
     "validate_json_schema",
+    "validate_tool_contracts",
     "verify_bundle",
     "verify_grounding",
     "wrap_botocore_client",

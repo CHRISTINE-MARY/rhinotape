@@ -5503,6 +5503,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_contracts = sub.add_parser(
+        "contracts",
+        help="Validate declared tool schemas, arguments, and optional OpenAPI 3.x contracts.",
+    )
+    p_contracts.add_argument("target", type=Path, help="Input cassette file.")
+    p_contracts.add_argument(
+        "--openapi",
+        type=Path,
+        default=None,
+        dest="openapi_spec",
+        help="Optional OpenAPI 3.x JSON spec path to check parameter drift.",
+    )
+    p_contracts.add_argument(
+        "--require-descriptions",
+        action="store_true",
+        help="Flag tools missing non-empty descriptions.",
+    )
+    p_contracts.add_argument(
+        "--strict-schema",
+        action="store_true",
+        help="Enforce additionalProperties=false on declared tool object schemas.",
+    )
+    p_contracts.add_argument(
+        "--markdown",
+        action="store_true",
+        dest="as_markdown",
+        help="Markdown report.",
+    )
+    p_contracts.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_contracts.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_contracts.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5517,6 +5553,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "contracts":
+            from rhinotape.tool_contracts import run_contracts_cli
+
+            return run_contracts_cli(
+                args.target,
+                openapi_spec=args.openapi_spec,
+                require_descriptions=args.require_descriptions,
+                strict_schema=args.strict_schema,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "shadow":
             from rhinotape.shadow import run_shadow_cli
 

@@ -18,7 +18,7 @@ import threading
 import time
 import zlib
 from collections import defaultdict, deque
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
 from urllib.parse import urlsplit
@@ -3405,6 +3405,27 @@ class TapeSession:
         with self._lock:
             self._instrumented_handles.append(handle)
         return handle
+
+    def assert_valid_tool_contracts(
+        self,
+        *,
+        openapi_spec: Mapping[str, Any] | str | Path | None = None,
+        require_descriptions: bool = False,
+        strict_schema: bool = False,
+    ) -> None:
+        """Assert declared tool schemas, arguments, and optional OpenAPI specs align."""
+        from rhinotape.tool_contracts import validate_tool_contracts
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = validate_tool_contracts(
+            snapshot,
+            openapi_spec=openapi_spec,
+            require_descriptions=require_descriptions,
+            strict_schema=strict_schema,
+        )
+        if not report.passed:
+            errs = [iss.message for iss in report.issues if iss.severity == "error"]
+            raise TapeAssertionError(f"Tool contract validation failed: {'; '.join(errs[:5])}")
 
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
