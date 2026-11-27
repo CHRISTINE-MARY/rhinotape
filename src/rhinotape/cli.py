@@ -5711,6 +5711,55 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_rubric = sub.add_parser(
+        "rubric",
+        help="Score a cassette deterministically against quality rubric checks.",
+    )
+    p_rubric.add_argument("target", type=Path, help="Input cassette file.")
+    p_rubric.add_argument("--min-score", type=float, default=0.8, help="Min score in [0..1].")
+    p_rubric.add_argument("--min-words", type=int, default=None, help="Minimum word count.")
+    p_rubric.add_argument("--max-words", type=int, default=None, help="Maximum word count.")
+    p_rubric.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        dest="required_patterns",
+        help="Required regex pattern in response text (repeatable).",
+    )
+    p_rubric.add_argument(
+        "--forbid",
+        action="append",
+        default=[],
+        dest="forbidden_patterns",
+        help="Forbidden regex pattern in response text (repeatable).",
+    )
+    p_rubric.add_argument("--no-hedging", action="store_true", help="Penalize AI hedging phrases.")
+    p_rubric.add_argument(
+        "--balanced-fences",
+        action="store_true",
+        help="Require balanced ``` markdown code fences.",
+    )
+    p_rubric.add_argument(
+        "--must-be-json",
+        action="store_true",
+        help="Require final assistant text to parse as valid JSON.",
+    )
+    p_rubric.add_argument("--max-latency-ms", type=float, default=None, help="Max total latency.")
+    p_rubric.add_argument("--max-cost-usd", type=float, default=None, help="Max total USD cost.")
+    p_rubric.add_argument(
+        "--markdown",
+        action="store_true",
+        dest="as_markdown",
+        help="Markdown report.",
+    )
+    p_rubric.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_rubric.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_rubric.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5725,6 +5774,26 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "rubric":
+            from rhinotape.rubric import run_rubric_cli
+
+            return run_rubric_cli(
+                args.target,
+                min_score=args.min_score,
+                min_words=args.min_words,
+                max_words=args.max_words,
+                required_patterns=args.required_patterns,
+                forbidden_patterns=args.forbidden_patterns,
+                no_hedging=args.no_hedging,
+                balanced_fences=args.balanced_fences,
+                must_be_json=args.must_be_json,
+                max_latency_ms=args.max_latency_ms,
+                max_cost_usd=args.max_cost_usd,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "failover":
             from rhinotape.router_sim import run_failover_cli
 
