@@ -5820,6 +5820,45 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_ci = sub.add_parser(
+        "ci-report",
+        help="Emit native GitHub Actions, GitLab CodeQuality, or JUnit XML CI reports.",
+    )
+    p_ci.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_ci.add_argument(
+        "--format",
+        dest="output_format",
+        choices=["github", "step-summary", "gitlab", "junit", "json"],
+        default="github",
+        help="Output CI report format (default: github).",
+    )
+    p_ci.add_argument(
+        "--step-summary-file",
+        type=Path,
+        default=None,
+        help="Optional Markdown file path (e.g. GITHUB_STEP_SUMMARY) to also write.",
+    )
+    p_ci.add_argument("--max-cost-usd", type=float, default=None, help="Max total suite USD cost.")
+    p_ci.add_argument(
+        "--max-latency-ms",
+        type=float,
+        default=None,
+        help="Max per-call latency in milliseconds.",
+    )
+    p_ci.add_argument(
+        "--no-guardrails", action="store_true", help="Skip security guardrail checks."
+    )
+    p_ci.add_argument("--no-truncation", action="store_true", help="Skip output truncation checks.")
+    p_ci.add_argument(
+        "--warn-only", action="store_true", help="Always exit 0 even when error annotations exist."
+    )
+    p_ci.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_ci.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5834,6 +5873,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "ci-report":
+            from rhinotape.ci_reporters import run_ci_report_cli
+
+            return run_ci_report_cli(
+                args.target,
+                output_format=args.output_format,
+                max_cost_usd=args.max_cost_usd,
+                max_latency_ms=args.max_latency_ms,
+                check_guardrails=not args.no_guardrails,
+                check_truncation=not args.no_truncation,
+                step_summary_file=args.step_summary_file,
+                warn_only=args.warn_only,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "context":
             from rhinotape.context_window import run_context_cli
 
