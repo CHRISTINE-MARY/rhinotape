@@ -324,6 +324,7 @@ from rhinotape.sqlite_store import (
     search_cassettes,
 )
 from rhinotape.stores import CassetteStore, FileCassetteStore, MemoryCassetteStore
+from rhinotape.synth import synthesize_cassette_from_schema, synthesize_json_value
 from rhinotape.telemetry import (
     GenAISpan,
     TelemetryCollector,
@@ -632,6 +633,8 @@ __all__ = [
     "sse_chunks_to_eventstream_bytes",
     "summarize_json_diff",
     "summarize_ws_realtime",
+    "synthesize_cassette_from_schema",
+    "synthesize_json_value",
     "tape",
     "tape_from_env",
     "truncate_stream",
