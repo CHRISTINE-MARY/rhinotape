@@ -462,6 +462,14 @@ from rhinotape.stream_profile import (
     render_stream_profile_markdown,
     render_stream_profile_text,
 )
+from rhinotape.sustainability import (
+    GRID_CARBON_INTENSITY_G_PER_KWH,
+    CarbonFootprintReport,
+    ModelEnergyProfile,
+    estimate_carbon_footprint,
+    render_carbon_markdown,
+    render_carbon_text,
+)
 from rhinotape.synth import synthesize_cassette_from_schema, synthesize_json_value
 from rhinotape.telemetry import (
     GenAISpan,
@@ -515,6 +523,7 @@ __all__ = [
     "CIReportSummary",
     "CacheEntryMatch",
     "CacheOpportunity",
+    "CarbonFootprintReport",
     "Cassette",
     "CassetteBuilder",
     "CassetteCoverageEntry",
@@ -543,6 +552,7 @@ __all__ = [
     "FailoverReport",
     "FileCassetteStore",
     "FinOpsReport",
+    "GRID_CARBON_INTENSITY_G_PER_KWH",
     "GenAISpan",
     "GenericHTTPRequest",
     "GenericHTTPResponse",
@@ -581,6 +591,7 @@ __all__ = [
     "MinimizeResult",
     "ModelBOMEntry",
     "ModelCostProjection",
+    "ModelEnergyProfile",
     "ModelPrice",
     "MultiAgentReport",
     "OPENAPI_SPEC_VERSION",
@@ -701,6 +712,7 @@ __all__ = [
     "encrypt_bytes",
     "enforce_rate_limit",
     "estimate_cache_savings_usd",
+    "estimate_carbon_footprint",
     "estimate_cost_usd",
     "evaluate_compare_gates",
     "evaluate_policy",
@@ -783,6 +795,8 @@ __all__ = [
     "render_ascii_graph",
     "render_benchmark_markdown",
     "render_benchmark_text",
+    "render_carbon_markdown",
+    "render_carbon_text",
     "render_cassette_textconv",
     "render_ci_junit_xml",
     "render_compaction_markdown",
