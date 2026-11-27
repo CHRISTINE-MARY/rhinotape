@@ -42,6 +42,15 @@ from rhinotape.chaos import (
     inject_latency,
     truncate_stream,
 )
+from rhinotape.ci_reporters import (
+    CIAnnotation,
+    CIReportSummary,
+    collect_ci_report,
+    render_ci_junit_xml,
+    render_github_annotations,
+    render_github_step_summary,
+    render_gitlab_codequality,
+)
 from rhinotape.codegen import generate_pytest_code
 from rhinotape.compare import (
     CassettePairComparison,
@@ -374,6 +383,8 @@ __all__ = [
     "BatchExportSummary",
     "BundleEntry",
     "BundleManifest",
+    "CIAnnotation",
+    "CIReportSummary",
     "CacheOpportunity",
     "Cassette",
     "CassetteBuilder",
@@ -505,6 +516,7 @@ __all__ = [
     "build_verify_sarif",
     "catalog_prompts",
     "chain_replay_hooks",
+    "collect_ci_report",
     "compact_inline_media",
     "compact_stream_chunks",
     "compare_cassettes",
@@ -593,6 +605,7 @@ __all__ = [
     "rehash_cassette",
     "render_ascii_graph",
     "render_cassette_textconv",
+    "render_ci_junit_xml",
     "render_compare_markdown",
     "render_compare_text",
     "render_context_markdown",
@@ -606,6 +619,9 @@ __all__ = [
     "render_failover_text",
     "render_finops_markdown",
     "render_finops_text",
+    "render_github_annotations",
+    "render_github_step_summary",
+    "render_gitlab_codequality",
     "render_golden_snapshot",
     "render_grounding_markdown",
     "render_grounding_text",
