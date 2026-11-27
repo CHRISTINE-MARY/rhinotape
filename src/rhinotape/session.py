@@ -3341,6 +3341,30 @@ class TapeSession:
                 f"Expected no MCP JSON-RPC errors, but observed error response(s) at: {rpc_errs}."
             )
 
+    def assert_no_tool_loops(self, *, max_repeat_streak: int = 3) -> None:
+        """Assert no consecutive identical tool call retry loop reaches `max_repeat_streak`."""
+        from rhinotape.trajectory import analyze_trajectory
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_trajectory(snapshot, max_repeat_streak=max_repeat_streak)
+        loops = [
+            a.message
+            for a in report.anomalies
+            if a.kind == "tool_retry_loop" and a.severity == "error"
+        ]
+        if loops:
+            raise TapeAssertionError("; ".join(loops))
+
+    def assert_only_declared_tools(self) -> None:
+        """Assert every invoked tool name was declared in that turn's request schema."""
+        from rhinotape.trajectory import analyze_trajectory
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_trajectory(snapshot)
+        undeclared = [a.message for a in report.anomalies if a.kind == "undeclared_tool_call"]
+        if undeclared:
+            raise TapeAssertionError("; ".join(undeclared))
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

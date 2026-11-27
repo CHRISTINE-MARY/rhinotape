@@ -5306,6 +5306,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_minimize.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
 
+    p_traj = sub.add_parser(
+        "trajectory",
+        help="Analyze an agentic cassette trajectory for tool loops, drift, and context bloat.",
+    )
+    p_traj.add_argument("target", type=Path, help="Input cassette file.")
+    p_traj.add_argument(
+        "--max-repeat-streak",
+        type=int,
+        default=3,
+        help="Consecutive identical tool call streak that fails (default: 3).",
+    )
+    p_traj.add_argument(
+        "--bloat-ratio",
+        type=float,
+        default=5.0,
+        help="Input-token growth ratio across >=3 turns to flag as context bloat (default: 5.0).",
+    )
+    p_traj.add_argument("--fail-on-warn", action="store_true", help="Exit 1 on warnings too.")
+    p_traj.add_argument("--markdown", action="store_true", dest="as_markdown", help="Markdown.")
+    p_traj.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_traj.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_traj.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -5320,6 +5343,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "trajectory":
+            from rhinotape.trajectory import run_trajectory_cli
+
+            return run_trajectory_cli(
+                args.target,
+                max_repeat_streak=args.max_repeat_streak,
+                bloat_ratio=args.bloat_ratio,
+                fail_on_warn=args.fail_on_warn,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "inspect":
             return _cmd_inspect(
                 args.path,
