@@ -699,6 +699,13 @@ from rhinotape.rerank_audit import (
     render_rerank_markdown,
     render_rerank_text,
 )
+from rhinotape.responses_audit import (
+    ResponsesAuditIssue,
+    ResponsesAuditReport,
+    audit_responses_chain,
+    render_responses_markdown,
+    render_responses_text,
+)
 from rhinotape.retry_audit import (
     RetryAnomaly,
     RetryAuditReport,
@@ -1217,6 +1224,8 @@ __all__ = [
     "RequestMatcher",
     "RerankAuditReport",
     "RerankIssue",
+    "ResponsesAuditIssue",
+    "ResponsesAuditReport",
     "RetrievedChunkInfo",
     "RetryAnomaly",
     "RetryAuditReport",
@@ -1369,6 +1378,7 @@ __all__ = [
     "audit_regulated_advice",
     "audit_rerank_calls",
     "audit_response_completeness",
+    "audit_responses_chain",
     "audit_retry_behavior",
     "audit_sampling_hygiene",
     "audit_sandbox_execution",
@@ -1664,6 +1674,8 @@ __all__ = [
     "render_regulated_text",
     "render_rerank_markdown",
     "render_rerank_text",
+    "render_responses_markdown",
+    "render_responses_text",
     "render_retry_audit_markdown",
     "render_retry_audit_text",
     "render_rubric_markdown",
