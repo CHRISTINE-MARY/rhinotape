@@ -4042,6 +4042,18 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Unsafe tool side-effects detected: {details}")
 
+    def assert_complete_responses(self, *, strict_subquestions: bool = False) -> None:
+        """Assert assistant responses contain no lazy code elision, unclosed fences, or cuts."""
+        from rhinotape.completeness import audit_response_completeness
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_response_completeness(snapshot, strict_subquestions=strict_subquestions)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Incomplete LLM responses detected: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
