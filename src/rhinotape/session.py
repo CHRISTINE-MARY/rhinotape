@@ -4247,6 +4247,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Numeric consistency audit failures: {details}")
 
+    def assert_instruction_hierarchy(
+        self,
+        *,
+        require_system_for_tools: bool = True,
+        strict_delimiters: bool = False,
+    ) -> None:
+        """Assert system prompts are consistent and un-overridden by user/tool turns."""
+        from rhinotape.instruction_hierarchy import audit_instruction_hierarchy
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_instruction_hierarchy(
+            snapshot,
+            require_system_for_tools=require_system_for_tools,
+            strict_delimiters=strict_delimiters,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Instruction hierarchy audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

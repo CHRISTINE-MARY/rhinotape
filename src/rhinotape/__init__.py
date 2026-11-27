@@ -324,6 +324,13 @@ from rhinotape.importers import (
     import_from_otel,
     import_trace,
 )
+from rhinotape.instruction_hierarchy import (
+    InstructionHierarchyIssue,
+    InstructionHierarchyReport,
+    audit_instruction_hierarchy,
+    render_instruction_hierarchy_markdown,
+    render_instruction_hierarchy_text,
+)
 from rhinotape.integrations import (
     GenericHTTPRequest,
     GenericHTTPResponse,
@@ -980,6 +987,8 @@ __all__ = [
     "ImageGenAuditReport",
     "ImageGenIssue",
     "ImageGenTurnSummary",
+    "InstructionHierarchyIssue",
+    "InstructionHierarchyReport",
     "InstrumentedClientHandle",
     "Interaction",
     "JudgeItemVerdict",
@@ -1189,6 +1198,7 @@ __all__ = [
     "audit_embeddings",
     "audit_generated_code",
     "audit_image_generations",
+    "audit_instruction_hierarchy",
     "audit_locale_consistency",
     "audit_mcp_security",
     "audit_media",
@@ -1413,6 +1423,8 @@ __all__ = [
     "render_html_report",
     "render_image_audit_markdown",
     "render_image_audit_text",
+    "render_instruction_hierarchy_markdown",
+    "render_instruction_hierarchy_text",
     "render_invariants_markdown",
     "render_invariants_text",
     "render_lineage_markdown",
