@@ -20,6 +20,15 @@ from rhinotape.compare import (
     render_compare_markdown,
     render_compare_text,
 )
+from rhinotape.eval_runner import (
+    EvalCaseResult,
+    EvalSuiteReport,
+    load_eval_suite,
+    render_eval_junit,
+    render_eval_markdown,
+    render_eval_text,
+    run_eval_suite,
+)
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
 from rhinotape.html_report import render_html_report
 from rhinotape.integrations import (
@@ -109,6 +118,8 @@ __all__ = [
     "DEFAULT_MATCH_ON",
     "DEFAULT_PRICING",
     "DEPRECATED_MODELS",
+    "EvalCaseResult",
+    "EvalSuiteReport",
     "FileCassetteStore",
     "GenericHTTPRequest",
     "GenericHTTPResponse",
@@ -164,6 +175,7 @@ __all__ = [
     "handle_generic_request",
     "handle_generic_request_async",
     "inject_latency",
+    "load_eval_suite",
     "load_pricing_file",
     "make_async_httpx_client",
     "make_httpx_client",
@@ -181,11 +193,15 @@ __all__ = [
     "render_ascii_graph",
     "render_compare_markdown",
     "render_compare_text",
+    "render_eval_junit",
+    "render_eval_markdown",
+    "render_eval_text",
     "render_html_report",
     "render_mermaid_graph",
     "replace_response",
     "require_session",
     "resolve_pii_patterns",
+    "run_eval_suite",
     "summarize_json_diff",
     "tape",
     "tape_from_env",
