@@ -1014,6 +1014,8 @@ class TapeSession:
         save_on_error: bool = False,
         fork_at: int | None = None,
         fork_output: str | Path | None = None,
+        encryption_key: str | bytes | None = None,
+        signing_key: str | bytes | None = None,
         patch_httpx: bool = True,
         patch_requests: bool = True,
         patch_aiohttp: bool = True,
@@ -1100,6 +1102,8 @@ class TapeSession:
         self.replay_latency_scale = float(replay_latency_scale)
         self.allow_playback_repeats = allow_playback_repeats
         self.save_on_error = save_on_error
+        self.encryption_key = encryption_key
+        self.signing_key = signing_key
         self.patch_httpx = patch_httpx
         self.patch_requests = patch_requests
         self.patch_aiohttp = patch_aiohttp
@@ -1215,13 +1219,13 @@ class TapeSession:
     def _load_cassette(self) -> Cassette:
         if self.store is not None:
             return self.store.load(self._store_key)
-        return Cassette.load(self.cassette_path)
+        return Cassette.load(self.cassette_path, encryption_key=self.encryption_key)
 
     def _save_cassette(self, cassette: Cassette) -> None:
         if self.store is not None:
             self.store.save(self._store_key, cassette)
         else:
-            cassette.save()
+            cassette.save(encryption_key=self.encryption_key)
 
     def _load_replay_queues(self, cassette: Cassette) -> None:
         with self._lock:
@@ -1337,8 +1341,11 @@ class TapeSession:
             combined = recorded_copy if self._is_recording else list(self.interactions)
             merged_meta = {**copy.deepcopy(self.metadata), "rhinotape_version": __version__}
 
+        cassette = Cassette(path=target, interactions=combined, metadata=merged_meta)
+        if self.signing_key is not None:
+            cassette.sign(self.signing_key)
         return (
-            Cassette(path=target, interactions=combined, metadata=merged_meta),
+            cassette,
             prefix_copy,
             recorded_copy,
         )
@@ -1380,7 +1387,7 @@ class TapeSession:
                 )
                 self.store.save(dest_key, cassette)
             else:
-                cassette.save()
+                cassette.save(encryption_key=self.encryption_key)
 
     def save(self, path: str | Path | None = None) -> Path:
         """Explicitly flush recorded interactions to disk or store (default: self.cassette_path)."""
@@ -1399,7 +1406,7 @@ class TapeSession:
             )
             self.store.save(dest_key, cassette)
         else:
-            cassette.save()
+            cassette.save(encryption_key=self.encryption_key)
         return target
 
     def __enter__(self) -> TapeSession:
@@ -3081,6 +3088,8 @@ def tape(
     save_on_error: bool = False,
     fork_at: int | None = None,
     fork_output: str | Path | None = None,
+    encryption_key: str | bytes | None = None,
+    signing_key: str | bytes | None = None,
     patch_httpx: bool = True,
     patch_requests: bool = True,
     patch_aiohttp: bool = True,
@@ -3118,6 +3127,8 @@ def tape(
         save_on_error=save_on_error,
         fork_at=fork_at,
         fork_output=fork_output,
+        encryption_key=encryption_key,
+        signing_key=signing_key,
         patch_httpx=patch_httpx,
         patch_requests=patch_requests,
         patch_aiohttp=patch_aiohttp,

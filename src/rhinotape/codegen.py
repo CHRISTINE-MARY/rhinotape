@@ -12,11 +12,14 @@ from rhinotape.cassette import Cassette
 __all__ = ["generate_pytest_code"]
 
 _CASSETTE_SUFFIXES: tuple[str, ...] = (
+    ".tape.json.gz.enc",
+    ".tape.json.enc",
     ".tape.json.gz",
     ".tape.json",
     ".json.gz",
     ".json",
     ".gz",
+    ".enc",
 )
 _MAX_EXCERPT_CHARS = 60
 _LINE_LIMIT = 100

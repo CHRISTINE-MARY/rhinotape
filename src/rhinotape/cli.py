@@ -40,6 +40,10 @@ from rhinotape.compare import (
     render_compare_markdown,
     render_compare_text,
 )
+from rhinotape.crypto import (
+    SUPPORTED_ENCRYPTION_ALGS,
+    is_encrypted_cassette_path,
+)
 from rhinotape.eval_runner import (
     render_eval_junit,
     render_eval_markdown,
@@ -584,9 +588,10 @@ def _cmd_verify(
     max_age: str | None = None,
     warn_deprecated_models: bool = False,
     fail_on_deprecated_models: bool = False,
+    verify_signatures: bool = False,
     as_json: bool = False,
 ) -> int:
-    """Validate .tape.json(.gz) cassette(s) for schema integrity, secrets, staleness, and models."""
+    """Validate .tape.json(.gz/.enc) cassettes for schema, secrets, staleness, and signatures."""
     if not targets:
         targets = [Path(".")]
     for target in targets:
@@ -622,6 +627,7 @@ def _cmd_verify(
     secret_findings: list[dict[str, str]] = []
     stale_findings: list[dict[str, Any]] = []
     deprecated_findings: list[dict[str, str]] = []
+    signature_errors: list[dict[str, str]] = []
     now_utc = datetime.now(timezone.utc)
     check_deprecated = warn_deprecated_models or fail_on_deprecated_models
 
@@ -637,6 +643,18 @@ def _cmd_verify(
             schema_errors.append({"path": str(file_path), "error": issue})
             if not as_json:
                 print(f"FAIL {file_path}: {issue}", file=sys.stderr)
+        if verify_signatures:
+            try:
+                sig_ok = cassette.verify_signature()
+            except TapeError as exc:
+                sig_ok = False
+                err_msg = str(exc)
+            else:
+                err_msg = "missing or invalid HMAC-SHA256 cassette signature" if not sig_ok else ""
+            if not sig_ok:
+                signature_errors.append({"path": str(file_path), "error": err_msg})
+                if not as_json:
+                    print(f"SIGNATURE FAIL {file_path}: {err_msg}", file=sys.stderr)
         if compiled_patterns:
             for hit in _scan_cassette_secrets(cassette, compiled_patterns):
                 entry = {"path": str(file_path), **hit}
@@ -691,6 +709,7 @@ def _cmd_verify(
         not schema_errors
         and not secret_findings
         and not stale_findings
+        and not signature_errors
         and (not fail_on_deprecated_models or not deprecated_findings)
     )
     if as_json:
@@ -703,6 +722,7 @@ def _cmd_verify(
                     "secret_findings": secret_findings,
                     "stale_findings": stale_findings,
                     "deprecated_findings": deprecated_findings,
+                    "signature_errors": signature_errors,
                 },
                 indent=2,
             )
@@ -716,6 +736,8 @@ def _cmd_verify(
         ]
         if stale_findings:
             parts.append(f"{len(stale_findings)} stale cassette(s)")
+        if signature_errors:
+            parts.append(f"{len(signature_errors)} signature failure(s)")
         if fail_on_deprecated_models and deprecated_findings:
             parts.append(f"{len(deprecated_findings)} deprecated model(s)")
         print(
@@ -1198,7 +1220,7 @@ def _discover_test_names(tests_dir: Path) -> set[str]:
 def _cassette_stem(path: Path) -> str:
     name = path.name
     lower = name.lower()
-    for suffix in (".tape.json.gz", ".tape.json"):
+    for suffix in (".tape.json.gz.enc", ".tape.json.enc", ".tape.json.gz", ".tape.json"):
         if lower.endswith(suffix):
             return name[: -len(suffix)]
     return path.stem
@@ -1945,6 +1967,8 @@ def _cmd_convert(
     converted = 0
     conflicts = 0
     for file_path in files:
+        if is_encrypted_cassette_path(file_path.name):
+            continue
         is_gz = file_path.name.lower().endswith(".gz")
         if (to_format == "gzip" and is_gz) or (to_format == "json" and not is_gz):
             continue
@@ -3223,6 +3247,164 @@ def _cmd_fuzz(
     return 0
 
 
+def _collect_safe_cassettes(target: Path) -> list[Path]:
+    if target.is_file():
+        return [target]
+    resolved_root = target.resolve()
+    return [
+        p
+        for p in iter_cassette_files(target)
+        if not p.is_symlink() and p.is_file() and p.resolve().is_relative_to(resolved_root)
+    ]
+
+
+def _cmd_encrypt(
+    target: Path,
+    *,
+    key_env: str = "RHINOTAPE_ENCRYPTION_KEY",
+    alg: str = "auto",
+    delete_source: bool = False,
+    dry_run: bool = False,
+    force: bool = False,
+) -> int:
+    """Encrypt plain .tape.json(.gz) cassettes into .tape.json(.gz).enc files."""
+    if not target.exists():
+        print(f"Error: path not found: {target}", file=sys.stderr)
+        return 1
+    key_val = os.environ.get(key_env, "")
+    if not key_val:
+        print(
+            f"Error: encryption key env var {key_env} is not set or empty.",
+            file=sys.stderr,
+        )
+        return 1
+
+    files = _collect_safe_cassettes(target)
+    encrypted = 0
+    conflicts = 0
+    for file_path in files:
+        if is_encrypted_cassette_path(file_path.name):
+            continue
+        stem = _cassette_stem(file_path)
+        is_gz = file_path.name.lower().endswith(".tape.json.gz")
+        new_ext = ".tape.json.gz.enc" if is_gz else ".tape.json.enc"
+        dest_path = file_path.with_name(f"{stem}{new_ext}")
+        if (dest_path.exists() or dest_path.is_symlink()) and not force:
+            conflicts += 1
+            print(
+                f"CONFLICT: destination already exists: {dest_path} (pass --force to overwrite)",
+                file=sys.stderr,
+            )
+            continue
+        encrypted += 1
+        if dry_run:
+            print(f"WOULD ENCRYPT: {file_path} -> {dest_path}")
+            continue
+        cassette = Cassette.load(file_path)
+        cassette.path = dest_path
+        cassette.save(encryption_key=key_val, encryption_alg=alg)
+        if delete_source and dest_path.resolve() != file_path.resolve():
+            file_path.unlink(missing_ok=True)
+        print(f"ENCRYPTED: {file_path} -> {dest_path}")
+
+    suffix = " (dry-run)" if dry_run else ""
+    print(f"Done: {encrypted}/{len(files)} cassette(s) encrypted{suffix}.")
+    return 1 if conflicts else 0
+
+
+def _cmd_decrypt(
+    target: Path,
+    *,
+    key_env: str = "RHINOTAPE_ENCRYPTION_KEY",
+    compress: bool = False,
+    delete_source: bool = False,
+    dry_run: bool = False,
+    force: bool = False,
+) -> int:
+    """Decrypt .tape.json(.gz).enc cassettes back into plain .tape.json(.gz) files."""
+    if not target.exists():
+        print(f"Error: path not found: {target}", file=sys.stderr)
+        return 1
+    key_val = os.environ.get(key_env, "")
+    if not key_val:
+        print(
+            f"Error: encryption key env var {key_env} is not set or empty.",
+            file=sys.stderr,
+        )
+        return 1
+
+    files = _collect_safe_cassettes(target)
+    decrypted = 0
+    conflicts = 0
+    for file_path in files:
+        if not is_encrypted_cassette_path(file_path.name):
+            continue
+        stem = _cassette_stem(file_path)
+        want_gz = compress or file_path.name.lower().endswith(".tape.json.gz.enc")
+        new_ext = ".tape.json.gz" if want_gz else ".tape.json"
+        dest_path = file_path.with_name(f"{stem}{new_ext}")
+        if (dest_path.exists() or dest_path.is_symlink()) and not force:
+            conflicts += 1
+            print(
+                f"CONFLICT: destination already exists: {dest_path} (pass --force to overwrite)",
+                file=sys.stderr,
+            )
+            continue
+        decrypted += 1
+        if dry_run:
+            print(f"WOULD DECRYPT: {file_path} -> {dest_path}")
+            continue
+        cassette = Cassette.load(file_path, encryption_key=key_val)
+        cassette.path = dest_path
+        cassette.save(compress=want_gz)
+        if delete_source and dest_path.resolve() != file_path.resolve():
+            file_path.unlink(missing_ok=True)
+        print(f"DECRYPTED: {file_path} -> {dest_path}")
+
+    suffix = " (dry-run)" if dry_run else ""
+    print(f"Done: {decrypted}/{len(files)} cassette(s) decrypted{suffix}.")
+    return 1 if conflicts else 0
+
+
+def _cmd_rekey(
+    target: Path,
+    *,
+    old_key_env: str = "RHINOTAPE_ENCRYPTION_KEY",
+    new_key_env: str = "RHINOTAPE_NEW_ENCRYPTION_KEY",
+    alg: str = "auto",
+    dry_run: bool = False,
+) -> int:
+    """Re-encrypt encrypted cassettes in place with a rotated encryption key."""
+    if not target.exists():
+        print(f"Error: path not found: {target}", file=sys.stderr)
+        return 1
+    old_key = os.environ.get(old_key_env, "")
+    new_key = os.environ.get(new_key_env, "")
+    if not old_key:
+        print(f"Error: old encryption key env var {old_key_env} is not set.", file=sys.stderr)
+        return 1
+    if not new_key:
+        print(f"Error: new encryption key env var {new_key_env} is not set.", file=sys.stderr)
+        return 1
+
+    files = _collect_safe_cassettes(target)
+    rekeyed = 0
+    for file_path in files:
+        if not is_encrypted_cassette_path(file_path.name):
+            continue
+        rekeyed += 1
+        if dry_run:
+            print(f"WOULD REKEY: {file_path}")
+            continue
+        cassette = Cassette.load(file_path, encryption_key=old_key)
+        cassette.save(encryption_key=new_key, encryption_alg=alg)
+        print(f"REKEYED: {file_path}")
+
+    suffix = " (dry-run)" if dry_run else ""
+    print(f"Done: {rekeyed}/{len(files)} cassette(s) rekeyed{suffix}.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -3336,6 +3518,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--fail-on-deprecated-models",
         action="store_true",
         help="Fail verification when cassettes reference known deprecated or retired LLM models.",
+    )
+    p_verify.add_argument(
+        "--verify-signatures",
+        action="store_true",
+        help="Verify HMAC-SHA256 cassette signatures using RHINOTAPE_SIGNING_KEY.",
     )
     p_verify.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
 
@@ -4010,6 +4197,64 @@ def build_parser() -> argparse.ArgumentParser:
         help="Overwrite destination cassette files if they already exist.",
     )
 
+    p_encrypt = sub.add_parser(
+        "encrypt",
+        help="Encrypt plain .tape.json(.gz) cassettes into authenticated .enc envelopes.",
+    )
+    p_encrypt.add_argument("target", type=Path, nargs="?", default=Path("."))
+    p_encrypt.add_argument(
+        "--key-env",
+        default="RHINOTAPE_ENCRYPTION_KEY",
+        help="Environment variable holding the encryption key (default: RHINOTAPE_ENCRYPTION_KEY).",
+    )
+    p_encrypt.add_argument(
+        "--alg",
+        choices=["auto", *SUPPORTED_ENCRYPTION_ALGS],
+        default="auto",
+        help="Encryption algorithm (default: auto).",
+    )
+    p_encrypt.add_argument("--delete-source", action="store_true")
+    p_encrypt.add_argument("--dry-run", action="store_true")
+    p_encrypt.add_argument("--force", action="store_true")
+
+    p_decrypt = sub.add_parser(
+        "decrypt",
+        help="Decrypt .tape.json(.gz).enc cassettes back to plain JSON/gzip.",
+    )
+    p_decrypt.add_argument("target", type=Path, nargs="?", default=Path("."))
+    p_decrypt.add_argument(
+        "--key-env",
+        default="RHINOTAPE_ENCRYPTION_KEY",
+        help="Environment variable holding the decryption key (default: RHINOTAPE_ENCRYPTION_KEY).",
+    )
+    p_decrypt.add_argument("--compress", action="store_true")
+    p_decrypt.add_argument("--delete-source", action="store_true")
+    p_decrypt.add_argument("--dry-run", action="store_true")
+    p_decrypt.add_argument("--force", action="store_true")
+
+    p_rekey = sub.add_parser(
+        "rekey",
+        help="Rotate encryption keys across .tape.json(.gz).enc cassettes in place.",
+    )
+    p_rekey.add_argument("target", type=Path, nargs="?", default=Path("."))
+    p_rekey.add_argument(
+        "--old-key-env",
+        default="RHINOTAPE_ENCRYPTION_KEY",
+        help="Env var for current key (default: RHINOTAPE_ENCRYPTION_KEY).",
+    )
+    p_rekey.add_argument(
+        "--new-key-env",
+        default="RHINOTAPE_NEW_ENCRYPTION_KEY",
+        help="Env var for rotated key (default: RHINOTAPE_NEW_ENCRYPTION_KEY).",
+    )
+    p_rekey.add_argument(
+        "--alg",
+        choices=["auto", *SUPPORTED_ENCRYPTION_ALGS],
+        default="auto",
+        help="Target encryption algorithm (default: auto).",
+    )
+    p_rekey.add_argument("--dry-run", action="store_true")
+
     return parser
 
 
@@ -4050,6 +4295,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_age=args.max_age,
                 warn_deprecated_models=args.warn_deprecated_models,
                 fail_on_deprecated_models=args.fail_on_deprecated_models,
+                verify_signatures=args.verify_signatures,
                 as_json=args.as_json,
             )
         if args.command == "diff":
@@ -4220,6 +4466,32 @@ def main(argv: list[str] | None = None) -> int:
                 payloads=args.payloads,
                 position=args.position,
                 force=args.force,
+            )
+        if args.command == "encrypt":
+            return _cmd_encrypt(
+                args.target,
+                key_env=args.key_env,
+                alg=args.alg,
+                delete_source=args.delete_source,
+                dry_run=args.dry_run,
+                force=args.force,
+            )
+        if args.command == "decrypt":
+            return _cmd_decrypt(
+                args.target,
+                key_env=args.key_env,
+                compress=args.compress,
+                delete_source=args.delete_source,
+                dry_run=args.dry_run,
+                force=args.force,
+            )
+        if args.command == "rekey":
+            return _cmd_rekey(
+                args.target,
+                old_key_env=args.old_key_env,
+                new_key_env=args.new_key_env,
+                alg=args.alg,
+                dry_run=args.dry_run,
             )
     except (TapeError, re.error) as exc:
         print(f"Error: {exc}", file=sys.stderr)

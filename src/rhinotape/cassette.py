@@ -18,10 +18,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from rhinotape.crypto import (
+    decrypt_bytes,
+    encrypt_bytes,
+    is_encrypted_cassette_path,
+    is_encrypted_envelope,
+    resolve_encryption_key,
+    sign_canonical_payload,
+    verify_canonical_signature,
+)
 from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeNotFoundError
 
 SCHEMA_VERSION = 2
-CASSETTE_EXTENSIONS: tuple[str, ...] = (".tape.json", ".tape.json.gz")
+CASSETTE_EXTENSIONS: tuple[str, ...] = (
+    ".tape.json",
+    ".tape.json.gz",
+    ".tape.json.enc",
+    ".tape.json.gz.enc",
+)
 MAX_CASSETTE_BYTES = 100 * 1024 * 1024  # 100 MiB decompression safety cap
 _GZIP_MAGIC = b"\x1f\x8b"
 
@@ -782,9 +796,49 @@ class Cassette:
             metadata=metadata,
         )
 
-    def to_bytes(self, *, compress: bool = False, indent: int | None = 2) -> bytes:
-        """Serialize this cassette to UTF-8 JSON bytes (optionally gzip-compressed)."""
+    def _canonical_signature_bytes(self) -> bytes:
+        clean_meta = {k: v for k, v in self.metadata.items() if k != "signature"}
+        payload = {
+            "schema_version": SCHEMA_VERSION,
+            "recorded_at": self.recorded_at,
+            "metadata": clean_meta,
+            "interactions": [i.to_dict() for i in self.interactions],
+        }
+        return json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+
+    def sign(self, key: str | bytes | None = None) -> Cassette:
+        """Sign this cassette with an HMAC-SHA256 signature stored in metadata['signature']."""
+        self.metadata["signature"] = sign_canonical_payload(self._canonical_signature_bytes(), key)
+        return self
+
+    def verify_signature(self, key: str | bytes | None = None) -> bool:
+        """Return True iff metadata['signature'] is valid for this cassette and key."""
+        sig = self.metadata.get("signature")
+        return verify_canonical_signature(self._canonical_signature_bytes(), sig, key)
+
+    def to_bytes(
+        self,
+        *,
+        compress: bool = False,
+        indent: int | None = 2,
+        encryption_key: str | bytes | None = None,
+        encryption_alg: str = "auto",
+    ) -> bytes:
+        """Serialize this cassette to UTF-8 JSON, gzip-compressed, or encrypted bytes."""
         serialized = self.to_json(indent=indent).encode("utf-8")
+        if encryption_key is not None:
+            return encrypt_bytes(
+                serialized,
+                encryption_key,
+                alg=encryption_alg,
+                compress_inner=True,
+                indent=indent,
+            )
         return gzip.compress(serialized, mtime=0) if compress else serialized
 
     @classmethod
@@ -794,12 +848,22 @@ class Cassette:
         *,
         path: str | Path = Path("memory.tape.json"),
         max_bytes: int | None = None,
+        encryption_key: str | bytes | None = None,
     ) -> Cassette:
-        """Deserialize a Cassette from plain UTF-8 or gzip-compressed bytes."""
+        """Deserialize a Cassette from plain UTF-8, gzip-compressed, or encrypted bytes."""
         cassette_path = Path(path)
         limit = MAX_CASSETTE_BYTES if max_bytes is None else max_bytes
         try:
-            if cassette_path.suffix.lower() == ".gz" or raw_bytes[:2] == _GZIP_MAGIC:
+            is_enc = is_encrypted_cassette_path(cassette_path.name) or is_encrypted_envelope(
+                raw_bytes
+            )
+            if is_enc:
+                if not is_encrypted_envelope(raw_bytes):
+                    raise CorruptCassetteError(
+                        f"Encrypted cassette {cassette_path} does not contain a valid envelope."
+                    )
+                text = decrypt_bytes(raw_bytes, encryption_key, max_bytes=limit).decode("utf-8")
+            elif cassette_path.suffix.lower() == ".gz" or raw_bytes[:2] == _GZIP_MAGIC:
                 text = _decompress_gzip_bounded(raw_bytes, max_bytes=limit).decode("utf-8")
             else:
                 if len(raw_bytes) > limit:
@@ -807,14 +871,14 @@ class Cassette:
                         f"Cassette {cassette_path} exceeds safety size limit ({limit} bytes)."
                     )
                 text = raw_bytes.decode("utf-8")
-        except CorruptCassetteError:
+        except (CorruptCassetteError, TapeError):
             raise
         except (OSError, gzip.BadGzipFile, zlib.error, EOFError, UnicodeDecodeError) as exc:
             raise CorruptCassetteError(f"Failed to read cassette {cassette_path}: {exc}") from exc
         return cls.from_json(text, path=cassette_path)
 
     @classmethod
-    def load(cls, path: str | Path) -> Cassette:
+    def load(cls, path: str | Path, *, encryption_key: str | bytes | None = None) -> Cassette:
         cassette_path = Path(path)
         if not cassette_path.exists():
             raise TapeNotFoundError(
@@ -845,8 +909,21 @@ class Cassette:
                         raise CorruptCassetteError(
                             f"Cassette {cassette_path} exceeds safety size limit ({limit} bytes)."
                         )
-                    text = raw_bytes.decode("utf-8")
-        except CorruptCassetteError:
+                    is_enc = is_encrypted_cassette_path(
+                        cassette_path.name
+                    ) or is_encrypted_envelope(raw_bytes)
+                    if is_enc:
+                        if not is_encrypted_envelope(raw_bytes):
+                            raise CorruptCassetteError(
+                                f"Encrypted cassette {cassette_path} does not contain a valid "
+                                "envelope."
+                            )
+                        text = decrypt_bytes(raw_bytes, encryption_key, max_bytes=limit).decode(
+                            "utf-8"
+                        )
+                    else:
+                        text = raw_bytes.decode("utf-8")
+        except (CorruptCassetteError, TapeError):
             raise
         except FileNotFoundError as exc:
             raise TapeNotFoundError(
@@ -857,10 +934,25 @@ class Cassette:
             raise CorruptCassetteError(f"Failed to read cassette {cassette_path}: {exc}") from exc
         return cls.from_json(text, path=cassette_path)
 
-    def save(self, *, compress: bool | None = None) -> None:
+    def save(
+        self,
+        *,
+        compress: bool | None = None,
+        encryption_key: str | bytes | None = None,
+        encryption_alg: str = "auto",
+    ) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        use_gzip = self.path.suffix.lower() == ".gz" if compress is None else compress
-        data_bytes = self.to_bytes(compress=use_gzip)
+        is_enc = encryption_key is not None or is_encrypted_cassette_path(self.path.name)
+        if is_enc:
+            resolved_key = resolve_encryption_key(encryption_key)
+            data_bytes = self.to_bytes(
+                compress=True,
+                encryption_key=resolved_key,
+                encryption_alg=encryption_alg,
+            )
+        else:
+            use_gzip = self.path.suffix.lower() == ".gz" if compress is None else compress
+            data_bytes = self.to_bytes(compress=use_gzip)
 
         tmp_path: str | None = None
         try:
