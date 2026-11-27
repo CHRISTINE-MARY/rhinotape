@@ -94,6 +94,13 @@ from rhinotape.dataset import (
     extract_dpo_pairs,
     extract_sft_records,
 )
+from rhinotape.doctor import (
+    DoctorCheckResult,
+    DoctorReport,
+    render_doctor_markdown,
+    render_doctor_text,
+    run_doctor,
+)
 from rhinotape.drift import (
     DriftMetricResult,
     DriftReport,
@@ -479,6 +486,8 @@ __all__ = [
     "DEFAULT_PRICING",
     "DEPRECATED_MODELS",
     "DatasetStats",
+    "DoctorCheckResult",
+    "DoctorReport",
     "DriftMetricResult",
     "DriftReport",
     "ENCRYPTION_KEY_ENV",
@@ -727,6 +736,8 @@ __all__ = [
     "render_contracts_text",
     "render_coverage_markdown",
     "render_coverage_text",
+    "render_doctor_markdown",
+    "render_doctor_text",
     "render_drift_markdown",
     "render_drift_text",
     "render_eval_junit",
@@ -785,6 +796,7 @@ __all__ = [
     "resolve_pii_patterns",
     "resolve_signing_key",
     "rewrite_mcp_interaction_id",
+    "run_doctor",
     "run_eval_suite",
     "run_shadow_replay",
     "scan_guardrails",
