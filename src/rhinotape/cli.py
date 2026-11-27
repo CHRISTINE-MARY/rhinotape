@@ -6817,6 +6817,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_exp = sub.add_parser(
+        "experiment",
+        help="Compare control vs treatment cohorts with Welch t-tests and 95% bootstrap CIs.",
+    )
+    p_exp.add_argument("control", type=Path, help="Control baseline cassette file or directory.")
+    p_exp.add_argument(
+        "treatment", type=Path, help="Treatment candidate cassette file or directory."
+    )
+    p_exp.add_argument(
+        "--alpha",
+        type=float,
+        default=0.05,
+        help="Significance level alpha in (0, 1) (default: 0.05).",
+    )
+    p_exp.add_argument(
+        "--seed",
+        type=int,
+        default=42,
+        help="Deterministic bootstrap RNG seed (default: 42).",
+    )
+    p_exp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_exp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_exp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_exp.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6831,6 +6862,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "experiment":
+            from rhinotape.experiment import run_experiment_cli
+
+            return run_experiment_cli(
+                args.control,
+                args.treatment,
+                alpha=args.alpha,
+                seed=args.seed,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "mine-invariants":
             from rhinotape.invariant_miner import run_mine_invariants_cli
 
