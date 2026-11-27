@@ -49,6 +49,13 @@ from rhinotape.crypto import (
     resolve_encryption_key,
     resolve_signing_key,
 )
+from rhinotape.dataset import (
+    SUPPORTED_DATASET_FORMATS,
+    DatasetStats,
+    export_dataset_jsonl,
+    extract_dpo_pairs,
+    extract_sft_records,
+)
 from rhinotape.eval_runner import (
     EvalCaseResult,
     EvalSuiteReport,
@@ -191,6 +198,7 @@ __all__ = [
     "DEFAULT_MATCH_ON",
     "DEFAULT_PRICING",
     "DEPRECATED_MODELS",
+    "DatasetStats",
     "ENCRYPTION_KEY_ENV",
     "EVENTSTREAM_CONTENT_TYPE",
     "EvalCaseResult",
@@ -227,6 +235,7 @@ __all__ = [
     "SARIF_SCHEMA_URL",
     "SARIF_VERSION",
     "SIGNING_KEY_ENV",
+    "SUPPORTED_DATASET_FORMATS",
     "SUPPORTED_ENCRYPTION_ALGS",
     "TapeASGIMiddleware",
     "TapeAssertionError",
@@ -262,7 +271,10 @@ __all__ = [
     "estimate_cost_usd",
     "evaluate_compare_gates",
     "eventstream_bytes_to_sse_chunks",
+    "export_dataset_jsonl",
+    "extract_dpo_pairs",
     "extract_mcp_tool_calls",
+    "extract_sft_records",
     "fail_first",
     "fail_mcp_tool",
     "fail_nth",

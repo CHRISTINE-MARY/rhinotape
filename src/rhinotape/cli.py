@@ -52,6 +52,12 @@ from rhinotape.crypto import (
     SUPPORTED_ENCRYPTION_ALGS,
     is_encrypted_cassette_path,
 )
+from rhinotape.dataset import (
+    SUPPORTED_DATASET_FORMATS,
+    export_dataset_jsonl,
+    extract_dpo_pairs,
+    extract_sft_records,
+)
 from rhinotape.eval_runner import (
     render_eval_junit,
     render_eval_markdown,
@@ -3730,6 +3736,66 @@ def _cmd_import(
     return 0
 
 
+def _parse_redact_pii_flag(redact_pii: str | None) -> bool | list[str]:
+    if redact_pii is None:
+        return False
+    parsed = [p.strip() for p in redact_pii.split(",") if p.strip()]
+    return parsed if parsed else True
+
+
+def _cmd_dataset(
+    target: Path,
+    *,
+    fmt: str = "openai",
+    rejected: Path | None = None,
+    match_by: str = "prompt",
+    output: Path | None = None,
+    min_output_tokens: int = 0,
+    model: str | None = None,
+    provider: str | None = None,
+    status_only_2xx: bool = True,
+    deduplicate: bool = True,
+    include_tools: bool = True,
+    include_system: bool = True,
+    redact_pii: str | None = None,
+    stats_json: bool = False,
+) -> int:
+    """Extract fine-tuning SFT or DPO preference datasets from recorded cassettes."""
+    effective_pii = _parse_redact_pii_flag(redact_pii)
+    if fmt == "dpo":
+        if rejected is None:
+            print("Error: --rejected <path> is required when --format dpo.", file=sys.stderr)
+            return 1
+        records, stats = extract_dpo_pairs(
+            target,
+            rejected,
+            match_by=match_by,
+            deduplicate=deduplicate,
+            redact_pii=effective_pii,
+        )
+    else:
+        records, stats = extract_sft_records(
+            target,
+            fmt=fmt,
+            status_only_2xx=status_only_2xx,
+            min_output_tokens=min_output_tokens,
+            model_filter=model,
+            provider_filter=provider,
+            deduplicate=deduplicate,
+            redact_pii=effective_pii,
+            include_tools=include_tools,
+            include_system=include_system,
+        )
+    rendered = export_dataset_jsonl(records, output=output)
+    if stats_json:
+        print(json.dumps(stats.to_dict(), indent=2))
+    elif output is not None:
+        print(f"Exported {stats.records_emitted} {fmt} record(s) -> {output}")
+    else:
+        sys.stdout.write(rendered)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -4738,6 +4804,60 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_import.add_argument("--force", action="store_true", help="Overwrite existing output files.")
 
+    p_dataset = sub.add_parser(
+        "dataset",
+        help="Export SFT or DPO fine-tuning JSONL datasets from recorded cassettes.",
+    )
+    p_dataset.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_dataset.add_argument(
+        "--format",
+        choices=list(SUPPORTED_DATASET_FORMATS),
+        default="openai",
+        dest="fmt",
+        help="Output dataset format (default: openai).",
+    )
+    p_dataset.add_argument(
+        "--rejected",
+        type=Path,
+        default=None,
+        help="Rejected baseline/candidate cassette file or dir (required for --format dpo).",
+    )
+    p_dataset.add_argument(
+        "--match-by",
+        choices=["prompt", "stem"],
+        default="prompt",
+        dest="match_by",
+        help="Pairing strategy for DPO datasets (default: prompt).",
+    )
+    p_dataset.add_argument(
+        "-o", "--output", type=Path, default=None, help="Output JSONL file path."
+    )
+    p_dataset.add_argument("--min-output-tokens", type=int, default=0, help="Min output tokens.")
+    p_dataset.add_argument("--model", default=None, help="Glob filter on model name.")
+    p_dataset.add_argument("--provider", default=None, help="Filter on provider name.")
+    p_dataset.add_argument(
+        "--include-errors",
+        action="store_true",
+        help="Include non-2xx error responses in SFT output.",
+    )
+    p_dataset.add_argument("--no-dedupe", action="store_true", help="Keep duplicate records.")
+    p_dataset.add_argument(
+        "--no-tools", action="store_true", help="Exclude tool definitions/calls."
+    )
+    p_dataset.add_argument("--no-system", action="store_true", help="Exclude system messages.")
+    p_dataset.add_argument(
+        "--redact-pii",
+        nargs="?",
+        const="all",
+        default=None,
+        help="Redact built-in PII presets from exported dataset records.",
+    )
+    p_dataset.add_argument(
+        "--stats-json",
+        action="store_true",
+        help="Print extraction stats JSON summary to stdout.",
+    )
+
     return parser
 
 
@@ -5032,6 +5152,23 @@ def main(argv: list[str] | None = None) -> int:
                 redact_pii=args.redact_pii,
                 gen_test=args.gen_test,
                 force=args.force,
+            )
+        if args.command == "dataset":
+            return _cmd_dataset(
+                args.target,
+                fmt=args.fmt,
+                rejected=args.rejected,
+                match_by=args.match_by,
+                output=args.output,
+                min_output_tokens=args.min_output_tokens,
+                model=args.model,
+                provider=args.provider,
+                status_only_2xx=not args.include_errors,
+                deduplicate=not args.no_dedupe,
+                include_tools=not args.no_tools,
+                include_system=not args.no_system,
+                redact_pii=args.redact_pii,
+                stats_json=args.stats_json,
             )
     except (TapeError, re.error) as exc:
         print(f"Error: {exc}", file=sys.stderr)
