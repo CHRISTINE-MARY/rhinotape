@@ -7994,6 +7994,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_ihr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_ihr.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_pag = sub.add_parser(
+        "pagination-audit",
+        help="Audit cursor traversal, pagination loops, hallucinated cursors, and page sizes.",
+    )
+    p_pag.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_pag.add_argument(
+        "--max-page-size",
+        type=int,
+        default=250,
+        help="Maximum allowed page_size / limit argument (default: 250).",
+    )
+    p_pag.add_argument(
+        "--strict-page-size",
+        action="store_true",
+        help="Treat PAG004 abusive/non-positive page sizes as hard errors.",
+    )
+    p_pag.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_pag.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_pag.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_pag.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_pag.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8008,6 +8032,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "pagination-audit":
+            from rhinotape.pagination_audit import run_pagination_audit_cli
+
+            return run_pagination_audit_cli(
+                args.target,
+                max_page_size=args.max_page_size,
+                strict_page_size=args.strict_page_size,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "instruction-hierarchy":
             from rhinotape.instruction_hierarchy import run_instruction_hierarchy_cli
 

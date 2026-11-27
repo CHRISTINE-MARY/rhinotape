@@ -4268,6 +4268,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Instruction hierarchy audit failures: {details}")
 
+    def assert_complete_pagination(
+        self,
+        *,
+        max_page_size: int = 250,
+        strict_page_size: bool = False,
+    ) -> None:
+        """Assert paginated tools advance cursors cleanly without premature completeness claims."""
+        from rhinotape.pagination_audit import audit_pagination
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_pagination(
+            snapshot,
+            max_page_size=max_page_size,
+            strict_page_size=strict_page_size,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Pagination audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
