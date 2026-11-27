@@ -6793,6 +6793,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_mine = sub.add_parser(
+        "mine-invariants",
+        help="Mine empirical suite invariants into policy configs or pytest assertions.",
+    )
+    p_mine.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_mine.add_argument(
+        "--headroom-pct",
+        type=float,
+        default=20.0,
+        help="Headroom percentage above observed maxima (default: 20.0).",
+    )
+    p_mine.add_argument(
+        "--format",
+        choices=["text", "markdown", "policy-json", "pytest", "json"],
+        default="text",
+        help="Output format (default: text).",
+    )
+    p_mine.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_mine.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6807,6 +6831,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "mine-invariants":
+            from rhinotape.invariant_miner import run_mine_invariants_cli
+
+            return run_mine_invariants_cli(
+                args.target,
+                headroom_pct=args.headroom_pct,
+                output_format=args.format,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "taint":
             from rhinotape.taint import run_taint_cli
 
