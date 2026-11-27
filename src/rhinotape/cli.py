@@ -79,6 +79,13 @@ from rhinotape.models import (
     ToolCall,
 )
 from rhinotape.parsers import parse_llm_interaction, redact_stream_chunks
+from rhinotape.policy import (
+    evaluate_policy,
+    render_policy_markdown,
+    render_policy_sarif,
+    render_policy_text,
+    write_policy_output,
+)
 from rhinotape.pricing import (
     DEFAULT_PRICING,
     PRICING_FILE_ENV,
@@ -88,6 +95,9 @@ from rhinotape.pricing import (
     load_pricing_file,
 )
 from rhinotape.sarif import render_verify_sarif
+from rhinotape.scrubbing import (
+    BUILTIN_SECRET_PATTERNS as _BUILTIN_SECRET_PATTERNS,
+)
 from rhinotape.scrubbing import (
     DEFAULT_MATCH_ON,
     PII_PRESETS,
@@ -99,42 +109,6 @@ from rhinotape.scrubbing import (
     scrub_headers,
     scrub_url,
     validate_match_on,
-)
-
-_BUILTIN_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("anthropic_key", re.compile(r"(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
-    (
-        "openai_key",
-        re.compile(
-            r"(?<![A-Za-z0-9_-])sk-(?!ant-)(?:proj-|svcacct-|admin-)?"
-            r"[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"
-        ),
-    ),
-    ("google_api_key", re.compile(r"(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])")),
-    ("aws_access_key", re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])")),
-    (
-        "github_token",
-        re.compile(
-            r"(?<![A-Za-z0-9_])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}(?![A-Za-z0-9_])"
-            r"|(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{22,}(?![A-Za-z0-9_])"
-        ),
-    ),
-    ("slack_token", re.compile(r"(?<![A-Za-z0-9_-])xox[baprs]-[0-9A-Za-z-]{10,}(?![A-Za-z0-9_-])")),
-    (
-        "huggingface_token",
-        re.compile(r"(?<![A-Za-z0-9_-])hf_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])"),
-    ),
-    ("groq_key", re.compile(r"(?<![A-Za-z0-9_-])gsk_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])")),
-    ("perplexity_key", re.compile(r"(?<![A-Za-z0-9_-])pplx-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
-    ("xai_key", re.compile(r"(?<![A-Za-z0-9_-])xai-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
-    (
-        "pem_private_key",
-        re.compile(r"-----BEGIN (?:[A-Z0-9]{1,32}(?: [A-Z0-9]{1,32}){0,5} )?PRIVATE KEY-----"),
-    ),
-    (
-        "bearer_token",
-        re.compile(r"(?i)\bBearer\s+(?!\[REDACTED\]|REDACTED|<REDACTED>)[A-Za-z0-9._~+/=-]{16,}"),
-    ),
 )
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -3796,6 +3770,44 @@ def _cmd_dataset(
     return 0
 
 
+def _cmd_policy(
+    target: Path,
+    *,
+    config: Path,
+    fmt: str = "text",
+    as_json: bool = False,
+    output: Path | None = None,
+    fail_on_warn: bool = False,
+    encryption_key: str | None = None,
+    signing_key: str | None = None,
+) -> int:
+    """Evaluate recorded cassettes against a declarative TOML/JSON governance policy."""
+    eff_fmt = "json" if as_json else fmt
+    report = evaluate_policy(
+        target,
+        config,
+        encryption_key=encryption_key,
+        signing_key=signing_key,
+    )
+    if eff_fmt == "json":
+        rendered = json.dumps(report.to_dict(), indent=2) + "\n"
+    elif eff_fmt == "markdown":
+        rendered = render_policy_markdown(report)
+    elif eff_fmt == "sarif":
+        rendered = render_policy_sarif(report)
+    else:
+        rendered = render_policy_text(report)
+
+    if output is not None:
+        write_policy_output(output, rendered)
+        print(f"Wrote {eff_fmt} policy report ({report.cassettes_checked} cassette(s)) -> {output}")
+    else:
+        sys.stdout.write(rendered)
+
+    ok = report.passed and (not fail_on_warn or report.warning_count == 0)
+    return 0 if ok else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -4858,6 +4870,46 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print extraction stats JSON summary to stdout.",
     )
 
+    p_policy = sub.add_parser(
+        "policy",
+        help="Evaluate cassettes against a declarative TOML/JSON governance & security policy.",
+    )
+    p_policy.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_policy.add_argument(
+        "--config",
+        type=Path,
+        required=True,
+        help="Path to policy .toml or .json configuration file.",
+    )
+    p_policy.add_argument(
+        "--format",
+        choices=["text", "json", "markdown", "sarif"],
+        default="text",
+        dest="fmt",
+        help="Report format (default: text).",
+    )
+    p_policy.add_argument(
+        "--json", action="store_true", dest="as_json", help="Alias for --format json."
+    )
+    p_policy.add_argument(
+        "-o", "--output", type=Path, default=None, help="Output report file path."
+    )
+    p_policy.add_argument(
+        "--fail-on-warn",
+        action="store_true",
+        help="Exit non-zero if any warnings are reported.",
+    )
+    p_policy.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Decryption passphrase for encrypted cassettes (or use RHINOTAPE_ENCRYPTION_KEY).",
+    )
+    p_policy.add_argument(
+        "--signing-key",
+        default=None,
+        help="HMAC key to verify signed cassettes (or use RHINOTAPE_SIGNING_KEY).",
+    )
+
     return parser
 
 
@@ -5169,6 +5221,17 @@ def main(argv: list[str] | None = None) -> int:
                 include_system=not args.no_system,
                 redact_pii=args.redact_pii,
                 stats_json=args.stats_json,
+            )
+        if args.command == "policy":
+            return _cmd_policy(
+                args.target,
+                config=args.config,
+                fmt=args.fmt,
+                as_json=args.as_json,
+                output=args.output,
+                fail_on_warn=args.fail_on_warn,
+                encryption_key=args.encryption_key,
+                signing_key=args.signing_key,
             )
     except (TapeError, re.error) as exc:
         print(f"Error: {exc}", file=sys.stderr)
