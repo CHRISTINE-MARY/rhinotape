@@ -53,6 +53,7 @@ from rhinotape.eval_runner import (
 from rhinotape.fuzz import FUZZ_POSITIONS, INJECTION_PAYLOADS, fuzz_cassette
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
 from rhinotape.heal import rehash_cassette
+from rhinotape.mcp import MCPStdioProxy
 from rhinotape.models import (
     CorruptCassetteError,
     Interaction,
@@ -3544,6 +3545,34 @@ def _cmd_heal(
     return 0
 
 
+def _cmd_mcp_proxy(
+    tape_path: Path,
+    command: list[str],
+    *,
+    mode: str = "once",
+    redact_pii: str | None = None,
+) -> int:
+    """Run an MCP stdio proxy recording or replaying JSON-RPC 2.0 traffic."""
+    cmd = list(command)
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+
+    effective_pii: bool | list[str]
+    if redact_pii is None:
+        effective_pii = False
+    else:
+        parsed_pii = [p.strip() for p in redact_pii.split(",") if p.strip()]
+        effective_pii = parsed_pii if parsed_pii else True
+
+    with MCPStdioProxy(
+        tape_path,
+        command=cmd or None,
+        mode=mode,
+        redact_pii=effective_pii,
+    ) as proxy:
+        return proxy.run_stdio()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -4456,13 +4485,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_heal.add_argument("--dry-run", action="store_true")
     p_heal.add_argument("--json", action="store_true", dest="as_json")
 
+    p_mcp = sub.add_parser(
+        "mcp-proxy",
+        help="Record or replay MCP stdio JSON-RPC 2.0 server traffic.",
+    )
+    p_mcp.add_argument(
+        "-t",
+        "--tape",
+        type=Path,
+        required=True,
+        help="Destination or replay cassette path (.tape.json/.gz/.enc).",
+    )
+    p_mcp.add_argument(
+        "--mode",
+        choices=["once", "replay", "record", "new_episodes", "none"],
+        default="once",
+        help="Tape mode (default: once).",
+    )
+    p_mcp.add_argument(
+        "--redact-pii",
+        nargs="?",
+        const="all",
+        default=None,
+        help="Redact built-in PII presets when recording.",
+    )
+    p_mcp.add_argument("cmd", nargs="*", help="MCP server command to spawn after `--`.")
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     run_passthrough: list[str] | None = None
-    if raw_argv and raw_argv[0] == "run" and "--" in raw_argv:
+    if raw_argv and raw_argv[0] in {"run", "mcp-proxy"} and "--" in raw_argv:
         sep_idx = raw_argv.index("--")
         run_passthrough = raw_argv[sep_idx + 1 :]
         raw_argv = raw_argv[:sep_idx]
@@ -4711,6 +4766,13 @@ def main(argv: list[str] | None = None) -> int:
                 match_headers=args.match_headers,
                 dry_run=args.dry_run,
                 as_json=args.as_json,
+            )
+        if args.command == "mcp-proxy":
+            return _cmd_mcp_proxy(
+                args.tape,
+                run_passthrough if run_passthrough is not None else args.cmd,
+                mode=args.mode,
+                redact_pii=args.redact_pii,
             )
     except (TapeError, re.error) as exc:
         print(f"Error: {exc}", file=sys.stderr)

@@ -39,6 +39,13 @@ from rhinotape.eventstream import (
     sse_chunks_to_eventstream_frames,
 )
 from rhinotape.heal import find_heal_candidate
+from rhinotape.mcp import (
+    MCPToolCall,
+    _match_arguments_subset,
+    _mcp_request_has_error_response,
+    extract_mcp_tool_calls,
+    rewrite_mcp_interaction_id,
+)
 from rhinotape.models import (
     Interaction,
     LLMCallSummary,
@@ -1787,6 +1794,17 @@ class TapeSession:
             self._consumed_indices.add(orig_idx)
             call_idx = self._replay_call_seq
             self._replay_call_seq += 1
+            if (
+                isinstance(recorded_req.body, dict)
+                and recorded_req.body.get("jsonrpc") == "2.0"
+                and "id" in recorded_req.body
+                and isinstance(orig_interaction.request.body, dict)
+                and orig_interaction.request.body.get("jsonrpc") == "2.0"
+                and recorded_req.body.get("id") != orig_interaction.request.body.get("id")
+            ):
+                orig_interaction = rewrite_mcp_interaction_id(
+                    orig_interaction, recorded_req.body["id"]
+                )
             if self.fork_at is not None:
                 fork_slot_id = self._fork_slot_seq
                 self._fork_slot_seq += 1
@@ -2489,6 +2507,11 @@ class TapeSession:
         return [tc.name for tc in self.tool_calls]
 
     @property
+    def mcp_tool_calls(self) -> tuple[MCPToolCall, ...]:
+        """Normalized MCP JSON-RPC 2.0 `tools/call` invocations observed in this session."""
+        return extract_mcp_tool_calls(self.interactions)
+
+    @property
     def all_texts(self) -> list[str]:
         with self._lock:
             return [i.llm.text for i in self._interactions if i.llm.text]
@@ -3169,6 +3192,70 @@ class TapeSession:
                         f"Markdown image exfiltration detected at call[{idx}]: "
                         f"external host {host!r} is not in allowed_domains."
                     )
+
+    def assert_mcp_tool_called(
+        self,
+        name: str,
+        *,
+        arguments_subset: dict[str, Any] | None = None,
+        times: int | None = None,
+    ) -> None:
+        """Assert an MCP `tools/call` invoked `name` (optionally matching args & count)."""
+        if times is not None and (isinstance(times, bool) or times < 0):
+            raise ValueError("times must be a non-negative integer")
+        calls = self.mcp_tool_calls
+        named = [tc for tc in calls if tc.name == name]
+        if arguments_subset is not None:
+            matched = [
+                tc for tc in named if _match_arguments_subset(tc.arguments, arguments_subset)
+            ]
+        else:
+            matched = named
+
+        if times is not None:
+            if len(matched) != times:
+                raise TapeAssertionError(
+                    f"Expected MCP tool {name!r} to be called {times} time(s)"
+                    + (
+                        f" matching arguments {arguments_subset!r}"
+                        if arguments_subset is not None
+                        else ""
+                    )
+                    + f", but observed {len(matched)} match(es) across {[c.name for c in calls]}."
+                )
+            return
+
+        if not matched:
+            raise TapeAssertionError(
+                f"Expected MCP tool {name!r} to be called"
+                + (
+                    f" with arguments subset {arguments_subset!r}"
+                    if arguments_subset is not None
+                    else ""
+                )
+                + f", but observed calls: {[c.to_dict() for c in calls]}."
+            )
+
+    def assert_mcp_no_errors(self) -> None:
+        """Assert that no MCP JSON-RPC error or `result.isError=True` occurred."""
+        bad_tools = [
+            f"call[{tc.interaction_index}] {tc.name}: {tc.result!r}"
+            for tc in self.mcp_tool_calls
+            if tc.is_error
+        ]
+        if bad_tools:
+            raise TapeAssertionError(
+                f"Expected no MCP tool errors, but observed: {'; '.join(bad_tools)}."
+            )
+        rpc_errs = [
+            f"call[{idx}] {i.request.url}"
+            for idx, i in enumerate(self.interactions)
+            if _mcp_request_has_error_response(i)
+        ]
+        if rpc_errs:
+            raise TapeAssertionError(
+                f"Expected no MCP JSON-RPC errors, but observed error response(s) at: {rpc_errs}."
+            )
 
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:

@@ -96,6 +96,15 @@ from rhinotape.matchers import (
     match_without_system_prompt,
     normalize_dynamic_prompt,
 )
+from rhinotape.mcp import (
+    MCPStdioProxy,
+    MCPToolCall,
+    extract_mcp_tool_calls,
+    fail_mcp_tool,
+    is_mcp_jsonrpc_body,
+    match_mcp_jsonrpc,
+    rewrite_mcp_interaction_id,
+)
 from rhinotape.mock import CassetteBuilder
 from rhinotape.models import (
     CorruptCassetteError,
@@ -177,6 +186,8 @@ __all__ = [
     "MATCH_PATH_AND_BODY",
     "MATCH_RELAXED",
     "MATCH_STRICT",
+    "MCPStdioProxy",
+    "MCPToolCall",
     "MemoryCassetteStore",
     "MigrationReport",
     "ModelPrice",
@@ -227,7 +238,9 @@ __all__ = [
     "estimate_cost_usd",
     "evaluate_compare_gates",
     "eventstream_bytes_to_sse_chunks",
+    "extract_mcp_tool_calls",
     "fail_first",
+    "fail_mcp_tool",
     "fail_nth",
     "find_heal_candidate",
     "fuzz_cassette",
@@ -241,6 +254,7 @@ __all__ = [
     "inject_prompt_injection",
     "is_encrypted_cassette_path",
     "is_encrypted_envelope",
+    "is_mcp_jsonrpc_body",
     "load_eval_suite",
     "load_pricing_file",
     "make_async_httpx_client",
@@ -251,6 +265,7 @@ __all__ = [
     "match_header_equals",
     "match_json_regex",
     "match_json_subset",
+    "match_mcp_jsonrpc",
     "match_method",
     "match_normalized_prompt",
     "match_path",
@@ -277,6 +292,7 @@ __all__ = [
     "resolve_encryption_key",
     "resolve_pii_patterns",
     "resolve_signing_key",
+    "rewrite_mcp_interaction_id",
     "run_eval_suite",
     "sse_chunks_to_eventstream_bytes",
     "summarize_json_diff",
