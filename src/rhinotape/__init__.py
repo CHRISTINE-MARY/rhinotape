@@ -406,6 +406,13 @@ from rhinotape.refcheck import (
     render_refcheck_markdown,
     render_refcheck_text,
 )
+from rhinotape.retry_audit import (
+    RetryAnomaly,
+    RetryAuditReport,
+    audit_retry_behavior,
+    render_retry_audit_markdown,
+    render_retry_audit_text,
+)
 from rhinotape.router_sim import (
     FailoverEvent,
     FailoverReport,
@@ -702,6 +709,8 @@ __all__ = [
     "ReplayWebSocket",
     "RequestMatcher",
     "RetrievedChunkInfo",
+    "RetryAnomaly",
+    "RetryAuditReport",
     "RubricCriterion",
     "RubricCriterionResult",
     "RubricReport",
@@ -778,6 +787,7 @@ __all__ = [
     "audit_mcp_security",
     "audit_media",
     "audit_rag_context",
+    "audit_retry_behavior",
     "audit_sampling_hygiene",
     "build_lockfile",
     "build_suite_dashboard_summary",
@@ -960,6 +970,8 @@ __all__ = [
     "render_reasoning_text",
     "render_refcheck_markdown",
     "render_refcheck_text",
+    "render_retry_audit_markdown",
+    "render_retry_audit_text",
     "render_rubric_markdown",
     "render_rubric_text",
     "render_sampling_markdown",
