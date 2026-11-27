@@ -4201,6 +4201,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Temporal grounding audit failures: {details}")
 
+    def assert_lean_tool_catalog(
+        self,
+        *,
+        max_tools_per_turn: int = 32,
+        duplicate_similarity: float = 0.75,
+        strict_token_tax: bool = False,
+    ) -> None:
+        """Assert declared tools are bounded, documented, non-duplicate, and token-lean."""
+        from rhinotape.tool_catalog import audit_tool_catalog
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_tool_catalog(
+            snapshot,
+            max_tools_per_turn=max_tools_per_turn,
+            duplicate_similarity=duplicate_similarity,
+            strict_token_tax=strict_token_tax,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Tool catalog audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
