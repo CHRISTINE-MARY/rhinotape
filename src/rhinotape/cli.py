@@ -39,6 +39,12 @@ from rhinotape.compare import (
     render_compare_markdown,
     render_compare_text,
 )
+from rhinotape.eval_runner import (
+    render_eval_junit,
+    render_eval_markdown,
+    render_eval_text,
+    run_eval_suite,
+)
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
 from rhinotape.models import (
     CorruptCassetteError,
@@ -2904,6 +2910,67 @@ def _cmd_run(
         server.stop()
 
 
+def _cmd_eval(
+    suite_path: Path,
+    *,
+    fmt: str = "text",
+    output: Path | None = None,
+    min_pass_rate: float | None = None,
+) -> int:
+    """Run a declarative .toml or .json LLM evaluation suite against recorded cassettes."""
+    if min_pass_rate is not None and (
+        isinstance(min_pass_rate, bool)
+        or not math.isfinite(min_pass_rate)
+        or min_pass_rate < 0.0
+        or min_pass_rate > 100.0
+    ):
+        print(
+            "Error: --min-pass-rate must be a finite number between 0.0 and 100.0.",
+            file=sys.stderr,
+        )
+        return 1
+    if output is not None and output.exists() and output.is_dir():
+        print(
+            f"Error: output path is an existing directory: {output}",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        report = run_eval_suite(suite_path)
+    except (TapeError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if fmt == "json":
+        rendered = (
+            json.dumps(report.to_dict(), indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+        )
+    elif fmt == "markdown":
+        rendered = render_eval_markdown(report)
+    elif fmt == "junit":
+        rendered = render_eval_junit(report)
+    else:
+        rendered = render_eval_text(report)
+
+    if output is not None:
+        try:
+            _write_text_atomic(output, rendered)
+        except OSError as exc:
+            print(f"Error: failed to write eval report to {output}: {exc}", file=sys.stderr)
+            return 1
+        print(
+            f"Wrote {fmt} eval report ({report.passed_cases}/{report.total_cases} passed) "
+            f"to {output}."
+        )
+    else:
+        sys.stdout.write(rendered)
+
+    if min_pass_rate is not None:
+        return 0 if report.pass_rate >= min_pass_rate else 1
+    return 0 if report.failed_cases == 0 else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -3577,6 +3644,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fail if any matched cassette pair changes tool call sequence.",
     )
 
+    p_eval = sub.add_parser(
+        "eval",
+        help="Run a declarative .toml or .json evaluation suite across cassettes.",
+    )
+    p_eval.add_argument("suite", type=Path, help="Path to the .toml or .json eval suite file.")
+    p_eval.add_argument(
+        "--format",
+        choices=["text", "markdown", "json", "junit"],
+        default="text",
+        dest="fmt",
+        help="Report output format (default: text).",
+    )
+    p_eval.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="Optional file path to write the rendered report (defaults to stdout).",
+    )
+    p_eval.add_argument(
+        "--min-pass-rate",
+        type=float,
+        default=None,
+        help="Minimum passing percentage (0.0..100.0) required to exit 0.",
+    )
+
     return parser
 
 
@@ -3760,6 +3853,13 @@ def main(argv: list[str] | None = None) -> int:
                 min_similarity=args.min_similarity,
                 max_cost_increase_pct=args.max_cost_increase_pct,
                 fail_on_tool_drift=args.fail_on_tool_drift,
+            )
+        if args.command == "eval":
+            return _cmd_eval(
+                args.suite,
+                fmt=args.fmt,
+                output=args.output,
+                min_pass_rate=args.min_pass_rate,
             )
     except (TapeError, re.error) as exc:
         print(f"Error: {exc}", file=sys.stderr)
