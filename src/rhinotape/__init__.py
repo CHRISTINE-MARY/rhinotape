@@ -1023,6 +1023,13 @@ from rhinotape.unicode_audit import (
     render_unicode_markdown,
     render_unicode_text,
 )
+from rhinotape.vector_store_audit import (
+    VectorStoreIssue,
+    VectorStoreReport,
+    audit_vector_store,
+    render_vector_markdown,
+    render_vector_text,
+)
 from rhinotape.websocket_tape import (
     RecordingWebSocket,
     ReplayWebSocket,
@@ -1351,6 +1358,8 @@ __all__ = [
     "UnmatchedRequestError",
     "Usage",
     "VALID_MATCH_ON",
+    "VectorStoreIssue",
+    "VectorStoreReport",
     "WORKLOAD_CATEGORIES",
     "WSCassette",
     "WSFrame",
@@ -1422,6 +1431,7 @@ __all__ = [
     "audit_trace_continuity",
     "audit_transport_security",
     "audit_unicode_integrity",
+    "audit_vector_store",
     "audit_zdr_compliance",
     "bradley_terry_ratings",
     "build_chargeback_report",
@@ -1772,6 +1782,8 @@ __all__ = [
     "render_transport_security_text",
     "render_unicode_markdown",
     "render_unicode_text",
+    "render_vector_markdown",
+    "render_vector_text",
     "render_verify_sarif",
     "render_zdr_markdown",
     "render_zdr_text",
