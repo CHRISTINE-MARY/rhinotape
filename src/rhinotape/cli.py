@@ -7139,6 +7139,50 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_zdr = sub.add_parser(
+        "zdr-audit",
+        help="Audit cassettes for Zero-Data-Retention and sovereign residency compliance.",
+    )
+    p_zdr.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_zdr.add_argument(
+        "--no-require-store-false",
+        action="store_true",
+        help="Do not require explicit 'store': false on OpenAI /chat/completions and /responses.",
+    )
+    p_zdr.add_argument(
+        "--allowed-host",
+        action="append",
+        dest="allowed_hosts",
+        default=None,
+        help="Allowed endpoint hostname or wildcard pattern (repeatable).",
+    )
+    p_zdr.add_argument(
+        "--required-region",
+        choices=("eu", "us"),
+        default=None,
+        help="Require host sovereign residency markers for region.",
+    )
+    p_zdr.add_argument(
+        "--require-header",
+        action="append",
+        dest="require_headers",
+        default=None,
+        help="Required request header KEY=VALUE or KEY=* (repeatable).",
+    )
+    p_zdr.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when ZDR violations exist."
+    )
+    p_zdr.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_zdr.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_zdr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_zdr.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -7153,6 +7197,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "zdr-audit":
+            from rhinotape.zdr_audit import run_zdr_audit_cli
+
+            return run_zdr_audit_cli(
+                args.target,
+                require_explicit_store_false=not args.no_require_store_false,
+                allowed_hosts=args.allowed_hosts,
+                required_region=args.required_region,
+                require_header_specs=args.require_headers,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "structured-audit":
             from rhinotape.structured_output import run_structured_audit_cli
 

@@ -3859,6 +3859,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Structured JSON output pathologies: {details}")
 
+    def assert_zdr_compliant(
+        self,
+        *,
+        require_explicit_store_false: bool = True,
+        allowed_hosts: Sequence[str] | None = None,
+        required_region: str | None = None,
+        required_headers: Mapping[str, str] | None = None,
+    ) -> None:
+        """Assert interactions comply with Zero-Data-Retention and residency policies."""
+        from rhinotape.zdr_audit import audit_zdr_compliance
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_zdr_compliance(
+            snapshot,
+            require_explicit_store_false=require_explicit_store_false,
+            allowed_hosts=allowed_hosts,
+            required_region=required_region,
+            required_headers=required_headers,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"ZDR compliance failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

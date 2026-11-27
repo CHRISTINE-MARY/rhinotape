@@ -684,6 +684,13 @@ from rhinotape.websocket_tape import (
     summarize_ws_realtime,
     ws_tape,
 )
+from rhinotape.zdr_audit import (
+    ZDRAuditIssue,
+    ZDRAuditReport,
+    audit_zdr_compliance,
+    render_zdr_markdown,
+    render_zdr_text,
+)
 
 __all__ = [
     "AUTO_PROVIDER_ROUTES",
@@ -899,6 +906,8 @@ __all__ = [
     "WSFrame",
     "WSRealtimeSummary",
     "WorkloadTaxonomyReport",
+    "ZDRAuditIssue",
+    "ZDRAuditReport",
     "__version__",
     "activate_from_env",
     "activate_tape",
@@ -925,6 +934,7 @@ __all__ = [
     "audit_sampling_hygiene",
     "audit_structured_outputs",
     "audit_unicode_integrity",
+    "audit_zdr_compliance",
     "build_chargeback_report",
     "build_lockfile",
     "build_suite_dashboard_summary",
@@ -1169,6 +1179,8 @@ __all__ = [
     "render_unicode_markdown",
     "render_unicode_text",
     "render_verify_sarif",
+    "render_zdr_markdown",
+    "render_zdr_text",
     "repair_json_text",
     "replace_response",
     "require_session",
