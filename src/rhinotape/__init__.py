@@ -446,6 +446,13 @@ from rhinotape.refusal import (
     render_refusal_markdown,
     render_refusal_text,
 )
+from rhinotape.rerank_audit import (
+    RerankAuditReport,
+    RerankIssue,
+    audit_rerank_calls,
+    render_rerank_markdown,
+    render_rerank_text,
+)
 from rhinotape.retry_audit import (
     RetryAnomaly,
     RetryAuditReport,
@@ -773,6 +780,8 @@ __all__ = [
     "ReplayHook",
     "ReplayWebSocket",
     "RequestMatcher",
+    "RerankAuditReport",
+    "RerankIssue",
     "RetrievedChunkInfo",
     "RetryAnomaly",
     "RetryAuditReport",
@@ -862,6 +871,7 @@ __all__ = [
     "audit_mcp_security",
     "audit_media",
     "audit_rag_context",
+    "audit_rerank_calls",
     "audit_retry_behavior",
     "audit_sampling_hygiene",
     "build_lockfile",
@@ -1060,6 +1070,8 @@ __all__ = [
     "render_refcheck_text",
     "render_refusal_markdown",
     "render_refusal_text",
+    "render_rerank_markdown",
+    "render_rerank_text",
     "render_retry_audit_markdown",
     "render_retry_audit_text",
     "render_rubric_markdown",
