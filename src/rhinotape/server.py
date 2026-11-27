@@ -1717,6 +1717,7 @@ class TapeReplayServer:
                         return
                     max_events = parsed_max
 
+                subscribed = self.command != "HEAD"
                 with server_ref._events_cond:
                     if server_ref._stop_event.is_set():
                         self._send_json(503, {"error": "server_shutting_down"}, close_conn=True)
@@ -1731,7 +1732,8 @@ class TapeReplayServer:
                             close_conn=True,
                         )
                         return
-                    server_ref._active_sse_subscribers += 1
+                    if subscribed:
+                        server_ref._active_sse_subscribers += 1
                     cursor = 0 if replay_history else server_ref._next_event_seq
 
                 try:
@@ -1743,7 +1745,7 @@ class TapeReplayServer:
                     self.send_header("Connection", "close")
                     self.send_header("X-Accel-Buffering", "no")
                     self.end_headers()
-                    if self.command == "HEAD":
+                    if not subscribed:
                         return
                     self.wfile.write(b": connected\n\n")
                     self.wfile.flush()
@@ -1788,9 +1790,10 @@ class TapeReplayServer:
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     self.close_connection = True
                 finally:
-                    with server_ref._events_cond:
-                        if server_ref._active_sse_subscribers > 0:
-                            server_ref._active_sse_subscribers -= 1
+                    if subscribed:
+                        with server_ref._events_cond:
+                            if server_ref._active_sse_subscribers > 0:
+                                server_ref._active_sse_subscribers -= 1
 
             def _read_exact(self, n: int) -> bytes | None:
                 chunks: list[bytes] = []
