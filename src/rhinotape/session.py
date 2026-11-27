@@ -4224,6 +4224,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Tool catalog audit failures: {details}")
 
+    def assert_numeric_consistency(
+        self,
+        *,
+        tolerance: float = 0.02,
+        pct_tolerance: float = 0.5,
+        strict_precision: bool = False,
+    ) -> None:
+        """Assert Markdown tables, equations, percentages, and floats are exact."""
+        from rhinotape.numeric_audit import audit_numeric_consistency
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_numeric_consistency(
+            snapshot,
+            tolerance=tolerance,
+            pct_tolerance=pct_tolerance,
+            strict_precision=strict_precision,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Numeric consistency audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
