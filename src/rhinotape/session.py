@@ -3702,6 +3702,18 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Citation verification failures: {details}")
 
+    def assert_healthy_retries(self, *, max_amplification: float = 1.5) -> None:
+        """Assert client retries respect amplification caps, 4xx rules, and idempotency."""
+        from rhinotape.retry_audit import audit_retry_behavior
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_retry_behavior(snapshot, max_amplification=max_amplification)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {a.turn_index} [{a.rule_id}]: {a.detail}" for a in report.anomalies
+            )
+            raise TapeAssertionError(f"Retry behavior anomalies detected: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
