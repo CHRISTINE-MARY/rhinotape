@@ -3759,6 +3759,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Embedding geometry issues detected: {details}")
 
+    def assert_confident_logprobs(
+        self,
+        *,
+        min_mean_prob: float = 0.50,
+        min_token_prob: float = 0.05,
+    ) -> None:
+        """Assert recorded token logprobs show high sequence confidence and no spikes."""
+        from rhinotape.logprobs import analyze_logprobs
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_logprobs(
+            snapshot,
+            min_mean_prob=min_mean_prob,
+            min_token_prob=min_token_prob,
+        )
+        if not report.passed:
+            raise TapeAssertionError(
+                f"Logprob uncertainty detected: min_mean_prob={report.min_mean_prob_observed:.3f}, "
+                f"spikes={len(report.spikes)}."
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
