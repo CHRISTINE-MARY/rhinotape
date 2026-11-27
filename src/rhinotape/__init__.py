@@ -351,6 +351,13 @@ from rhinotape.sqlite_store import (
     search_cassettes,
 )
 from rhinotape.stores import CassetteStore, FileCassetteStore, MemoryCassetteStore
+from rhinotape.stream_profile import (
+    StreamProfileReport,
+    StreamTurnProfile,
+    profile_streams,
+    render_stream_profile_markdown,
+    render_stream_profile_text,
+)
 from rhinotape.synth import synthesize_cassette_from_schema, synthesize_json_value
 from rhinotape.telemetry import (
     GenAISpan,
@@ -489,6 +496,8 @@ __all__ = [
     "ShadowReplayReport",
     "ShadowTurnResult",
     "SnapshotMismatchError",
+    "StreamProfileReport",
+    "StreamTurnProfile",
     "TapeASGIMiddleware",
     "TapeAssertionError",
     "TapeConfig",
@@ -610,6 +619,7 @@ __all__ = [
     "parse_image_dimensions",
     "parse_w3c_traceparent",
     "percentile",
+    "profile_streams",
     "pull_cassettes",
     "push_cassettes",
     "redact_body",
@@ -659,6 +669,8 @@ __all__ = [
     "render_shadow_text",
     "render_slo_markdown",
     "render_slo_text",
+    "render_stream_profile_markdown",
+    "render_stream_profile_text",
     "render_trajectory_markdown",
     "render_trajectory_text",
     "render_verify_sarif",
