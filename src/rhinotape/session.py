@@ -3941,6 +3941,27 @@ class TapeSession:
                 f"{report.trip.turn_index}: {report.trip.detail}"
             )
 
+    def assert_language_consistency(
+        self,
+        *,
+        expected_language: str | None = None,
+        check_script_bleed: bool = True,
+    ) -> None:
+        """Assert replies stay in expected locale without unprompted script bleed."""
+        from rhinotape.locale_audit import audit_locale_consistency
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_locale_consistency(
+            snapshot,
+            expected_language=expected_language,
+            check_script_bleed=check_script_bleed,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Locale / script-bleed audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

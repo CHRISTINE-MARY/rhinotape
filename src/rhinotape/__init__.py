@@ -325,6 +325,14 @@ from rhinotape.loadtest import (
     render_benchmark_text,
     run_replay_benchmark,
 )
+from rhinotape.locale_audit import (
+    LocaleAuditIssue,
+    LocaleAuditReport,
+    audit_locale_consistency,
+    detect_text_language,
+    render_locale_markdown,
+    render_locale_text,
+)
 from rhinotape.logprobs import (
     LogprobReport,
     LogprobTokenSpike,
@@ -842,6 +850,8 @@ __all__ = [
     "LineageHop",
     "LineageReport",
     "LoadBenchmarkResult",
+    "LocaleAuditIssue",
+    "LocaleAuditReport",
     "LogprobReport",
     "LogprobTokenSpike",
     "LogprobTurnStats",
@@ -1010,6 +1020,7 @@ __all__ = [
     "analyze_trajectory",
     "assert_matches_snapshot",
     "audit_embeddings",
+    "audit_locale_consistency",
     "audit_mcp_security",
     "audit_media",
     "audit_moderation",
@@ -1044,6 +1055,7 @@ __all__ = [
     "decode_eventstream_messages",
     "decrypt_bytes",
     "detect_cohort_drift",
+    "detect_text_language",
     "diff_cassettes",
     "diff_prompt_templates",
     "encode_eventstream_message",
@@ -1213,6 +1225,8 @@ __all__ = [
     "render_lineage_markdown",
     "render_lineage_text",
     "render_live_console_html",
+    "render_locale_markdown",
+    "render_locale_text",
     "render_logprobs_markdown",
     "render_logprobs_text",
     "render_mcp_audit_markdown",
