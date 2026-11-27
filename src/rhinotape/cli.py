@@ -64,6 +64,13 @@ from rhinotape.eval_runner import (
     render_eval_text,
     run_eval_suite,
 )
+from rhinotape.finops import (
+    DEFAULT_CANDIDATE_MODELS,
+    analyze_finops,
+    render_finops_markdown,
+    render_finops_text,
+    write_finops_output,
+)
 from rhinotape.fuzz import FUZZ_POSITIONS, INJECTION_PAYLOADS, fuzz_cassette
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
 from rhinotape.heal import rehash_cassette
@@ -3808,6 +3815,39 @@ def _cmd_policy(
     return 0 if ok else 1
 
 
+def _cmd_finops(
+    target: Path,
+    *,
+    models: list[str] | None = None,
+    min_prefix_tokens: int = 1024,
+    pricing_file: Path | None = None,
+    as_markdown: bool = False,
+    as_json: bool = False,
+    output: Path | None = None,
+) -> int:
+    """Analyze prompt-caching opportunities and cross-model FinOps cost projections."""
+    custom_pricing = load_pricing_file(pricing_file) if pricing_file is not None else None
+    candidates = tuple(_parse_csv_flags(models)) if models else DEFAULT_CANDIDATE_MODELS
+    report = analyze_finops(
+        target,
+        candidate_models=candidates,
+        min_prefix_tokens=min_prefix_tokens,
+        custom_pricing=custom_pricing,
+    )
+    if as_json:
+        rendered = json.dumps(report.to_dict(), indent=2) + "\n"
+    elif as_markdown:
+        rendered = render_finops_markdown(report)
+    else:
+        rendered = render_finops_text(report)
+    if output is not None:
+        write_finops_output(output, rendered)
+        print(f"Wrote FinOps report ({report.cassettes_analyzed} cassette(s)) -> {output}")
+    else:
+        sys.stdout.write(rendered)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -4910,6 +4950,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="HMAC key to verify signed cassettes (or use RHINOTAPE_SIGNING_KEY).",
     )
 
+    p_finops = sub.add_parser(
+        "finops",
+        help="Analyze prompt prefix-cache opportunities and model migration costs.",
+    )
+    p_finops.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_finops.add_argument(
+        "--models",
+        action="append",
+        default=None,
+        help="Candidate model(s) for cost simulation (repeatable or comma-separated).",
+    )
+    p_finops.add_argument(
+        "--min-prefix-tokens",
+        type=int,
+        default=1024,
+        help="Minimum shared static prefix tokens to flag as a cache opportunity (default: 1024).",
+    )
+    p_finops.add_argument(
+        "--pricing-file",
+        type=Path,
+        default=None,
+        help="Optional custom model pricing JSON file.",
+    )
+    p_finops.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown table."
+    )
+    p_finops.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_finops.add_argument(
+        "-o", "--output", type=Path, default=None, help="Output report file path."
+    )
+
     return parser
 
 
@@ -5232,6 +5303,16 @@ def main(argv: list[str] | None = None) -> int:
                 fail_on_warn=args.fail_on_warn,
                 encryption_key=args.encryption_key,
                 signing_key=args.signing_key,
+            )
+        if args.command == "finops":
+            return _cmd_finops(
+                args.target,
+                models=args.models,
+                min_prefix_tokens=args.min_prefix_tokens,
+                pricing_file=args.pricing_file,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
             )
     except (TapeError, re.error) as exc:
         print(f"Error: {exc}", file=sys.stderr)
