@@ -52,6 +52,12 @@ from rhinotape.ci_reporters import (
     render_gitlab_codequality,
 )
 from rhinotape.codegen import generate_pytest_code
+from rhinotape.compactor import (
+    HistoryCompactionReport,
+    compact_cassette_history,
+    render_compaction_markdown,
+    render_compaction_text,
+)
 from rhinotape.compare import (
     CassettePairComparison,
     MigrationReport,
@@ -539,6 +545,7 @@ __all__ = [
     "GuardrailReport",
     "HEDGING_PHRASES",
     "HTTPCassetteStore",
+    "HistoryCompactionReport",
     "INJECTION_PAYLOADS",
     "InstrumentedClientHandle",
     "Interaction",
@@ -666,6 +673,7 @@ __all__ = [
     "catalog_prompts",
     "chain_replay_hooks",
     "collect_ci_report",
+    "compact_cassette_history",
     "compact_inline_media",
     "compact_stream_chunks",
     "compare_cassettes",
@@ -767,6 +775,8 @@ __all__ = [
     "render_benchmark_text",
     "render_cassette_textconv",
     "render_ci_junit_xml",
+    "render_compaction_markdown",
+    "render_compaction_text",
     "render_compare_markdown",
     "render_compare_text",
     "render_compliance_markdown",

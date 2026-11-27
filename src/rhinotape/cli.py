@@ -6353,6 +6353,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_compact_hist = sub.add_parser(
+        "compact-history",
+        help="Shrink cassettes via sliding-window message eviction and tool output truncation.",
+    )
+    p_compact_hist.add_argument("source", type=Path, help="Source cassette file.")
+    p_compact_hist.add_argument(
+        "-o", "--output", type=Path, required=True, help="Destination cassette path."
+    )
+    p_compact_hist.add_argument(
+        "--keep-recent",
+        type=int,
+        default=6,
+        help="Number of most-recent conversational messages to keep (default: 6).",
+    )
+    p_compact_hist.add_argument(
+        "--max-tool-chars",
+        type=int,
+        default=1000,
+        help="Truncate kept tool outputs exceeding this length (default: 1000).",
+    )
+    p_compact_hist.add_argument(
+        "--no-marker",
+        action="store_true",
+        help="Do not inject a compaction summary marker note.",
+    )
+    p_compact_hist.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_compact_hist.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_compact_hist.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette encryption/decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6367,6 +6402,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "compact-history":
+            from rhinotape.compactor import run_compact_history_cli
+
+            return run_compact_history_cli(
+                args.source,
+                output=args.output,
+                keep_recent_messages=args.keep_recent,
+                max_tool_chars=args.max_tool_chars,
+                insert_summary_marker=not args.no_marker,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "compliance":
             from rhinotape.compliance import run_compliance_cli
 
