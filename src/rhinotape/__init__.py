@@ -214,6 +214,14 @@ from rhinotape.pricing import (
     get_deprecation_notice,
     load_pricing_file,
 )
+from rhinotape.prompts import (
+    PromptCatalogReport,
+    PromptTemplateEntry,
+    catalog_prompts,
+    diff_prompt_templates,
+    render_prompts_markdown,
+    render_prompts_text,
+)
 from rhinotape.pseudonymize import (
     PSEUDO_SALT_ENV,
     Pseudonymizer,
@@ -389,6 +397,8 @@ __all__ = [
     "PSEUDO_SALT_ENV",
     "PolicyReport",
     "PolicyViolation",
+    "PromptCatalogReport",
+    "PromptTemplateEntry",
     "Pseudonymizer",
     "QuotaSimulationReport",
     "QuotaThrottleEvent",
@@ -449,6 +459,7 @@ __all__ = [
     "audit_media",
     "build_lockfile",
     "build_verify_sarif",
+    "catalog_prompts",
     "chain_replay_hooks",
     "compact_inline_media",
     "compact_stream_chunks",
@@ -459,6 +470,7 @@ __all__ = [
     "decode_eventstream_messages",
     "decrypt_bytes",
     "diff_cassettes",
+    "diff_prompt_templates",
     "encode_eventstream_message",
     "encode_eventstream_stream",
     "encrypt_bytes",
@@ -552,6 +564,8 @@ __all__ = [
     "render_policy_markdown",
     "render_policy_sarif",
     "render_policy_text",
+    "render_prompts_markdown",
+    "render_prompts_text",
     "render_quota_markdown",
     "render_quota_text",
     "render_semantic_diff_markdown",
