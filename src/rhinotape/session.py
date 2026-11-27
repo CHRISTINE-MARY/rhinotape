@@ -3448,6 +3448,25 @@ class TapeSession:
             summary = "; ".join(f"{f.category}: {f.detail}" for f in report.findings[:5])
             raise TapeAssertionError(f"Security guardrail scan failed: {summary}")
 
+    def assert_snapshot(
+        self,
+        snapshot_path: str | Path,
+        *,
+        update: bool | None = None,
+        include_usage: bool = False,
+        include_thinking: bool = True,
+    ) -> Path:
+        """Assert this session's recorded interactions match a golden Markdown snapshot."""
+        from rhinotape.snapshot import assert_matches_snapshot
+
+        return assert_matches_snapshot(
+            self,
+            snapshot_path,
+            update=update,
+            include_usage=include_usage,
+            include_thinking=include_thinking,
+        )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
