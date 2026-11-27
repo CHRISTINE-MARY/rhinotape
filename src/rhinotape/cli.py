@@ -8533,6 +8533,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_fil.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_fil.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_grt = sub.add_parser(
+        "guardrail-tax",
+        help="Profile guardrail latency tax, cost tax, block ROI, and parallel savings.",
+    )
+    p_grt.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_grt.add_argument(
+        "--max-latency-tax-pct",
+        type=float,
+        default=None,
+        help="Maximum guardrail share of total latency [0.0..100.0].",
+    )
+    p_grt.add_argument(
+        "--max-cost-tax-pct",
+        type=float,
+        default=None,
+        help="Maximum guardrail share of total USD cost [0.0..100.0].",
+    )
+    p_grt.add_argument(
+        "--guardrail-model",
+        action="append",
+        dest="guardrail_models",
+        default=None,
+        help="Explicit guardrail model name (repeatable).",
+    )
+    p_grt.add_argument("--warn-only", action="store_true", help="Exit 0 even on budget breaches.")
+    p_grt.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_grt.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_grt.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_grt.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8547,6 +8579,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "guardrail-tax":
+            from rhinotape.guardrail_tax import run_guardrail_tax_cli
+
+            return run_guardrail_tax_cli(
+                args.target,
+                guardrail_models=args.guardrail_models,
+                max_latency_tax_pct=args.max_latency_tax_pct,
+                max_cost_tax_pct=args.max_cost_tax_pct,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "file-ingest-audit":
             from rhinotape.file_ingest_audit import run_file_ingest_cli
 

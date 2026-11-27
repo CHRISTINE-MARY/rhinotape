@@ -4597,6 +4597,28 @@ class TapeSession:
             )
             raise TapeAssertionError(f"File ingest audit failures: {details}")
 
+    def assert_guardrail_budget(
+        self,
+        *,
+        max_latency_tax_pct: float = 35.0,
+        max_cost_tax_pct: float = 25.0,
+        guardrail_models: Sequence[str] | None = None,
+    ) -> None:
+        """Assert guardrail latency and cost tax remain within configured budgets."""
+        from rhinotape.guardrail_tax import analyze_guardrail_tax
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_guardrail_tax(
+            snapshot,
+            guardrail_models=guardrail_models,
+            max_latency_tax_pct=max_latency_tax_pct,
+            max_cost_tax_pct=max_cost_tax_pct,
+        )
+        if not report.passed:
+            raise TapeAssertionError(
+                f"Guardrail overhead budget exceeded: {'; '.join(report.breaches)}"
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

@@ -372,6 +372,13 @@ from rhinotape.grounding import (
     render_grounding_text,
     verify_grounding,
 )
+from rhinotape.guardrail_tax import (
+    GuardrailStageMetrics,
+    GuardrailTaxReport,
+    analyze_guardrail_tax,
+    render_guardrail_tax_markdown,
+    render_guardrail_tax_text,
+)
 from rhinotape.guardrails import (
     GuardrailFinding,
     GuardrailReport,
@@ -1140,6 +1147,8 @@ __all__ = [
     "GroundingReport",
     "GuardrailFinding",
     "GuardrailReport",
+    "GuardrailStageMetrics",
+    "GuardrailTaxReport",
     "HEDGING_PHRASES",
     "HTTPCassetteStore",
     "HistoryCompactionReport",
@@ -1356,6 +1365,7 @@ __all__ = [
     "analyze_consistency",
     "analyze_failover_resilience",
     "analyze_finops",
+    "analyze_guardrail_tax",
     "analyze_logprobs",
     "analyze_model_pareto",
     "analyze_multi_agent",
@@ -1636,6 +1646,8 @@ __all__ = [
     "render_graphql_text",
     "render_grounding_markdown",
     "render_grounding_text",
+    "render_guardrail_tax_markdown",
+    "render_guardrail_tax_text",
     "render_guardrails_markdown",
     "render_guardrails_text",
     "render_html_report",
