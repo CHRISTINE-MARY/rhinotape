@@ -7857,6 +7857,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_cod.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_cod.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_asy = sub.add_parser(
+        "async-audit",
+        help="Audit async job/run polling backoff, dangling runs, and terminal outcomes.",
+    )
+    p_asy.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_asy.add_argument(
+        "--min-poll-interval-ms",
+        type=float,
+        default=250.0,
+        help="Minimum interval in ms between polls of the same job_id (default: 250.0).",
+    )
+    p_asy.add_argument(
+        "--max-polls",
+        type=int,
+        default=20,
+        help="Maximum polls allowed per job_id before ASY004 fires (default: 20).",
+    )
+    p_asy.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_asy.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_asy.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_asy.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_asy.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7871,6 +7896,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "async-audit":
+            from rhinotape.async_lifecycle import run_async_audit_cli
+
+            return run_async_audit_cli(
+                args.target,
+                min_poll_interval_ms=args.min_poll_interval_ms,
+                max_polls_per_job=args.max_polls,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "code-audit":
             from rhinotape.code_audit import run_code_audit_cli
 
