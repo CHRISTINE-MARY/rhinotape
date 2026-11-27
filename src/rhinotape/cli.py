@@ -7030,6 +7030,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_chg = sub.add_parser(
+        "chargeback",
+        help="Attribute LLM spend and cache savings per tenant with budget checks and CSV export.",
+    )
+    p_chg.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_chg.add_argument(
+        "--budget",
+        action="append",
+        default=[],
+        dest="budgets",
+        help="Per-tenant USD budget limit formatted TENANT=USD (repeatable).",
+    )
+    p_chg.add_argument(
+        "--forbid-unattributed",
+        action="store_true",
+        help="Fail when any call cannot be attributed to a tenant.",
+    )
+    p_chg.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when budgets or attribution fail."
+    )
+    p_chg.add_argument(
+        "--format",
+        choices=["text", "markdown", "csv", "json"],
+        default="text",
+        help="Output format (default: text).",
+    )
+    p_chg.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_chg.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -7044,6 +7077,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "chargeback":
+            from rhinotape.chargeback import run_chargeback_cli
+
+            return run_chargeback_cli(
+                args.target,
+                budget_specs=args.budgets,
+                forbid_unattributed=args.forbid_unattributed,
+                warn_only=args.warn_only,
+                output_format=args.format,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "pre-commit":
             from rhinotape.git_hooks import run_pre_commit_cli
 

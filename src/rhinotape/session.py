@@ -3792,6 +3792,28 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Reranker audit failures: {details}")
 
+    def assert_tenant_budgets(
+        self,
+        budgets: Mapping[str, float],
+        *,
+        forbid_unattributed: bool = False,
+    ) -> None:
+        """Assert per-tenant spend stays within configured USD budgets."""
+        from rhinotape.chargeback import build_chargeback_report
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = build_chargeback_report(
+            snapshot,
+            budgets=budgets,
+            forbid_unattributed=forbid_unattributed,
+        )
+        if not report.passed:
+            breached = ", ".join(r.tenant for r in report.tenants if r.budget_exceeded)
+            raise TapeAssertionError(
+                f"Tenant budget/attribution check failed (breached={breached or 'none'}, "
+                f"unattributed=${report.unattributed_cost_usd:.6f})."
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

@@ -49,6 +49,14 @@ from rhinotape.chaos import (
     inject_latency,
     truncate_stream,
 )
+from rhinotape.chargeback import (
+    ChargebackReport,
+    TenantChargebackRow,
+    build_chargeback_report,
+    render_chargeback_csv,
+    render_chargeback_markdown,
+    render_chargeback_text,
+)
 from rhinotape.ci_reporters import (
     CIAnnotation,
     CIReportSummary,
@@ -680,6 +688,7 @@ __all__ = [
     "CassetteSearchHit",
     "CassetteSemanticDiff",
     "CassetteStore",
+    "ChargebackReport",
     "CitationAuditReport",
     "CitationIssue",
     "ComplianceControlResult",
@@ -837,6 +846,7 @@ __all__ = [
     "TapeTransport",
     "TapeWSGIMiddleware",
     "TelemetryCollector",
+    "TenantChargebackRow",
     "TieredCassetteStore",
     "TokenBudgetTrimReport",
     "ToolCall",
@@ -884,6 +894,7 @@ __all__ = [
     "audit_rerank_calls",
     "audit_retry_behavior",
     "audit_sampling_hygiene",
+    "build_chargeback_report",
     "build_lockfile",
     "build_suite_dashboard_summary",
     "build_verify_sarif",
@@ -1007,6 +1018,9 @@ __all__ = [
     "render_carbon_markdown",
     "render_carbon_text",
     "render_cassette_textconv",
+    "render_chargeback_csv",
+    "render_chargeback_markdown",
+    "render_chargeback_text",
     "render_ci_junit_xml",
     "render_citations_markdown",
     "render_citations_text",
