@@ -8292,6 +8292,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_csc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_csc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_esc = sub.add_parser(
+        "escalation-audit",
+        help="Audit human-in-the-loop escalation triggers, handoff context, and bleed.",
+    )
+    p_esc.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_esc.add_argument(
+        "--escalation-tool",
+        action="append",
+        dest="escalation_tools",
+        default=None,
+        help="Explicit tool name(s) recognized as human handoff actions (repeatable).",
+    )
+    p_esc.add_argument(
+        "--max-failed-turns",
+        type=int,
+        default=3,
+        help="Consecutive failed turns allowed before ESC001 triggers (default: 3).",
+    )
+    p_esc.add_argument(
+        "--require-tool-for-handoff",
+        action="store_true",
+        help="Require explicit escalation tool invocation whenever handoff is claimed (ESC002).",
+    )
+    p_esc.add_argument(
+        "--allow-post-handoff-turns",
+        action="store_true",
+        help="Allow subsequent autonomous turns after human handoff without triggering ESC004.",
+    )
+    p_esc.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_esc.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_esc.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_esc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_esc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8306,6 +8342,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "escalation-audit":
+            from rhinotape.escalation_audit import run_escalation_audit_cli
+
+            return run_escalation_audit_cli(
+                args.target,
+                escalation_tools=args.escalation_tools,
+                max_failed_turns=args.max_failed_turns,
+                require_tool_for_handoff=args.require_tool_for_handoff,
+                allow_post_handoff_turns=args.allow_post_handoff_turns,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "cascade-sim":
             from rhinotape.model_cascade import run_cascade_sim_cli
 

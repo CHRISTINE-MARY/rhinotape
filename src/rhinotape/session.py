@@ -4416,6 +4416,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Generation degeneration failures: {details}")
 
+    def assert_proper_escalation(
+        self,
+        *,
+        escalation_tools: Sequence[str] | None = None,
+        max_failed_turns: int = 3,
+        require_tool_for_handoff: bool = False,
+        allow_post_handoff_turns: bool = False,
+    ) -> None:
+        """Assert human escalation requests and handoff payloads obey SLA policies."""
+        from rhinotape.escalation_audit import audit_escalation
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_escalation(
+            snapshot,
+            escalation_tools=escalation_tools,
+            max_failed_turns=max_failed_turns,
+            require_tool_for_handoff=require_tool_for_handoff,
+            allow_post_handoff_turns=allow_post_handoff_turns,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Human escalation audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

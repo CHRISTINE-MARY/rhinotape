@@ -268,6 +268,13 @@ from rhinotape.env_manifest import (
     render_dotenv_template,
     render_github_workflow_yaml,
 )
+from rhinotape.escalation_audit import (
+    EscalationAuditIssue,
+    EscalationAuditReport,
+    audit_escalation,
+    render_escalation_markdown,
+    render_escalation_text,
+)
 from rhinotape.eval_bridges import (
     SUPPORTED_BRIDGE_FORMATS,
     EvalBridgeSummary,
@@ -1053,6 +1060,8 @@ __all__ = [
     "EmbeddingAuditReport",
     "EnvManifestReport",
     "EnvRequirement",
+    "EscalationAuditIssue",
+    "EscalationAuditReport",
     "EvalBridgeSummary",
     "EvalCaseResult",
     "EvalSuiteReport",
@@ -1305,6 +1314,7 @@ __all__ = [
     "audit_dataset_hygiene",
     "audit_degeneration",
     "audit_embeddings",
+    "audit_escalation",
     "audit_format_safety",
     "audit_generated_code",
     "audit_image_generations",
@@ -1526,6 +1536,8 @@ __all__ = [
     "render_drift_text",
     "render_embeddings_markdown",
     "render_embeddings_text",
+    "render_escalation_markdown",
+    "render_escalation_text",
     "render_eval_junit",
     "render_eval_markdown",
     "render_eval_text",
