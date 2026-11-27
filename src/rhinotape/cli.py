@@ -7783,6 +7783,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_quar.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
     p_quar.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
 
+    p_syc = sub.add_parser(
+        "sycophancy",
+        help="Audit replies for pushback flip-flops, flattery openers, and tool appeasement.",
+    )
+    p_syc.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_syc.add_argument(
+        "--no-flattery",
+        action="store_true",
+        help="Disable SYC002 performative flattery opener checks.",
+    )
+    p_syc.add_argument(
+        "--strict-flattery",
+        action="store_true",
+        help="Treat SYC002 performative flattery openers as hard errors.",
+    )
+    p_syc.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_syc.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_syc.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_syc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_syc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7797,6 +7820,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "sycophancy":
+            from rhinotape.sycophancy import run_sycophancy_cli
+
+            return run_sycophancy_cli(
+                args.target,
+                check_flattery=not args.no_flattery,
+                strict_flattery=args.strict_flattery,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "quarantine":
             from rhinotape.quarantine import run_quarantine_cli
 

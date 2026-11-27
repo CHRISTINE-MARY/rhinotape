@@ -714,6 +714,13 @@ from rhinotape.sustainability import (
     render_carbon_markdown,
     render_carbon_text,
 )
+from rhinotape.sycophancy import (
+    SycophancyFinding,
+    SycophancyReport,
+    audit_sycophancy,
+    render_sycophancy_markdown,
+    render_sycophancy_text,
+)
 from rhinotape.synth import synthesize_cassette_from_schema, synthesize_json_value
 from rhinotape.taint import (
     TaintFlowFinding,
@@ -1044,6 +1051,8 @@ __all__ = [
     "SuiteCoverageReport",
     "SuiteDashboardSummary",
     "SuiteShardPlan",
+    "SycophancyFinding",
+    "SycophancyReport",
     "TaintFlowFinding",
     "TaintReport",
     "TapeASGIMiddleware",
@@ -1131,6 +1140,7 @@ __all__ = [
     "audit_sampling_hygiene",
     "audit_side_effects",
     "audit_structured_outputs",
+    "audit_sycophancy",
     "audit_template_hygiene",
     "audit_transport_security",
     "audit_unicode_integrity",
@@ -1405,6 +1415,8 @@ __all__ = [
     "render_structured_markdown",
     "render_structured_text",
     "render_suite_dashboard_html",
+    "render_sycophancy_markdown",
+    "render_sycophancy_text",
     "render_taint_markdown",
     "render_taint_text",
     "render_taxonomy_markdown",
