@@ -101,6 +101,13 @@ from rhinotape.citations import (
     render_citations_text,
     verify_citations,
 )
+from rhinotape.code_audit import (
+    CodeArtifactIssue,
+    CodeArtifactReport,
+    audit_generated_code,
+    render_code_audit_markdown,
+    render_code_audit_text,
+)
 from rhinotape.codegen import generate_pytest_code
 from rhinotape.compactor import (
     HistoryCompactionReport,
@@ -889,6 +896,8 @@ __all__ = [
     "CircuitBreakerTrip",
     "CitationAuditReport",
     "CitationIssue",
+    "CodeArtifactIssue",
+    "CodeArtifactReport",
     "CompletenessIssue",
     "CompletenessReport",
     "ComplianceControlResult",
@@ -1139,6 +1148,7 @@ __all__ = [
     "audit_audio_interactions",
     "audit_crescendo_escalation",
     "audit_embeddings",
+    "audit_generated_code",
     "audit_image_generations",
     "audit_locale_consistency",
     "audit_mcp_security",
@@ -1309,6 +1319,8 @@ __all__ = [
     "render_circuit_breaker_text",
     "render_citations_markdown",
     "render_citations_text",
+    "render_code_audit_markdown",
+    "render_code_audit_text",
     "render_compaction_markdown",
     "render_compaction_text",
     "render_compare_markdown",

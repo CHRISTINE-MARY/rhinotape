@@ -7834,6 +7834,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_sql.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_sql.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_cod = sub.add_parser(
+        "code-audit",
+        help="Verify AST syntax, dangerous sinks, and weak crypto in generated code artifacts.",
+    )
+    p_cod.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_cod.add_argument(
+        "--no-security",
+        action="store_true",
+        help="Skip AST002/AST003 security sink checks (syntax check only).",
+    )
+    p_cod.add_argument(
+        "--strict-weak-crypto",
+        action="store_true",
+        help="Treat AST003 weak hash / verify=False findings as hard errors.",
+    )
+    p_cod.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_cod.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cod.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_cod.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cod.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7848,6 +7871,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "code-audit":
+            from rhinotape.code_audit import run_code_audit_cli
+
+            return run_code_audit_cli(
+                args.target,
+                check_security=not args.no_security,
+                strict_weak_crypto=args.strict_weak_crypto,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "sql-audit":
             from rhinotape.sql_audit import run_sql_audit_cli
 
