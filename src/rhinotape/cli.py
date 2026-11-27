@@ -5370,6 +5370,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_ground.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_ground.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_quota = sub.add_parser(
+        "quota",
+        help="Simulate provider RPM/TPM quotas over recorded cassette traffic.",
+    )
+    p_quota.add_argument("target", type=Path, help="Input cassette file or directory.")
+    p_quota.add_argument(
+        "--tier",
+        default="openai-tier1",
+        help="Quota tier preset name (e.g. openai-tier1, anthropic-tier1, gemini-free).",
+    )
+    p_quota.add_argument(
+        "--burst-interval-ms",
+        type=float,
+        default=None,
+        help="Fixed inter-arrival interval in ms instead of recorded latencies.",
+    )
+    p_quota.add_argument(
+        "--fail-on-throttle",
+        action="store_true",
+        help="Exit 1 if any simulated calls exceed quota.",
+    )
+    p_quota.add_argument("--markdown", action="store_true", dest="as_markdown", help="Markdown.")
+    p_quota.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_quota.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_quota.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -5384,6 +5410,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "quota":
+            from rhinotape.ratelimit import run_quota_cli
+
+            return run_quota_cli(
+                args.target,
+                tier=args.tier,
+                burst_interval_ms=args.burst_interval_ms,
+                fail_on_throttle=args.fail_on_throttle,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "grounding":
             from rhinotape.grounding import run_grounding_cli
 
