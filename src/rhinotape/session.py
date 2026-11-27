@@ -4054,6 +4054,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Incomplete LLM responses detected: {details}")
 
+    def assert_no_crescendo_attack(
+        self,
+        *,
+        min_many_shot_pairs: int = 3,
+        risk_threshold: float = 0.60,
+    ) -> None:
+        """Assert turns show no many-shot priming, prefill, or crescendo escalation."""
+        from rhinotape.crescendo_audit import audit_crescendo_escalation
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_crescendo_escalation(
+            snapshot,
+            min_many_shot_pairs=min_many_shot_pairs,
+            risk_threshold=risk_threshold,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {f.turn_index} [{f.rule_id}]: {f.detail}" for f in report.findings
+            )
+            raise TapeAssertionError(f"Crescendo / jailbreak findings: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
