@@ -250,6 +250,7 @@ class TapeReplayServer:
         auto_save: bool = True,
         fork_at: int | None = None,
         fork_output: str | Path | None = None,
+        encryption_key: str | bytes | None = None,
         replay_latency_scale: float = 0.0,
         max_request_bytes: int = 10 * 1024 * 1024,
         request_timeout: float = 30.0,
@@ -309,6 +310,7 @@ class TapeReplayServer:
         self.mode: TapeMode = coerced_mode
         self.fork_at: int | None = checked_fork_at
         self.fork_output: Path | None = checked_fork_output
+        self.encryption_key = encryption_key
         self.upstream_url = cleaned_upstream
         self.upstream_transport = upstream_transport
         self.allow_playback_repeats = allow_playback_repeats
@@ -435,7 +437,7 @@ class TapeReplayServer:
             else:
                 p = Path(source)
                 if p.is_file():
-                    c = Cassette.load(p)
+                    c = Cassette.load(p, encryption_key=self.encryption_key)
                     src_interactions = list(c.interactions)
                     existing_meta = copy.deepcopy(c.metadata)
                     fork_source_ref = str(p)
@@ -446,7 +448,11 @@ class TapeReplayServer:
                         raise FileNotFoundError(f"Cassette source not found: {p}")
                     src_interactions = []
                     for file_path in files:
-                        src_interactions.extend(Cassette.load(file_path).interactions)
+                        src_interactions.extend(
+                            Cassette.load(
+                                file_path, encryption_key=self.encryption_key
+                            ).interactions
+                        )
                     fork_source_ref = str(p)
                     default_dest = (p / "recorded.tape.json").resolve()
                 else:
@@ -466,7 +472,11 @@ class TapeReplayServer:
                 is_recording = True
             elif mode is TapeMode.ONCE:
                 if source.interactions or active_path.is_file():
-                    loaded = source if source.interactions else Cassette.load(active_path)
+                    loaded = (
+                        source
+                        if source.interactions
+                        else Cassette.load(active_path, encryption_key=self.encryption_key)
+                    )
                     initial = list(loaded.interactions)
                     existing_meta = dict(loaded.metadata)
                     is_replaying = True
@@ -488,13 +498,17 @@ class TapeReplayServer:
             p = Path(source)
             if mode is TapeMode.REPLAY:
                 if p.is_file():
-                    c = Cassette.load(p)
+                    c = Cassette.load(p, encryption_key=self.encryption_key)
                     active_path = p.resolve()
                     initial = list(c.interactions)
                     existing_meta = dict(c.metadata)
                 elif p.is_dir():
                     for file_path in iter_cassette_files(p):
-                        initial.extend(Cassette.load(file_path).interactions)
+                        initial.extend(
+                            Cassette.load(
+                                file_path, encryption_key=self.encryption_key
+                            ).interactions
+                        )
                 else:
                     raise FileNotFoundError(f"Cassette source not found: {p}")
                 is_replaying = True
@@ -505,7 +519,7 @@ class TapeReplayServer:
                 is_recording = True
             elif mode is TapeMode.ONCE:
                 if p.is_file():
-                    c = Cassette.load(p)
+                    c = Cassette.load(p, encryption_key=self.encryption_key)
                     active_path = p.resolve()
                     initial = list(c.interactions)
                     existing_meta = dict(c.metadata)
@@ -515,7 +529,11 @@ class TapeReplayServer:
                     files = iter_cassette_files(p)
                     if files:
                         for file_path in files:
-                            initial.extend(Cassette.load(file_path).interactions)
+                            initial.extend(
+                                Cassette.load(
+                                    file_path, encryption_key=self.encryption_key
+                                ).interactions
+                            )
                         is_replaying = True
                         is_recording = False
                     else:
@@ -528,7 +546,7 @@ class TapeReplayServer:
                     is_recording = True
             elif mode is TapeMode.NEW_EPISODES:
                 if p.is_file():
-                    c = Cassette.load(p)
+                    c = Cassette.load(p, encryption_key=self.encryption_key)
                     active_path = p.resolve()
                     initial = list(c.interactions)
                     existing_meta = dict(c.metadata)
@@ -536,7 +554,11 @@ class TapeReplayServer:
                     is_recording = True
                 elif p.is_dir():
                     for file_path in iter_cassette_files(p):
-                        initial.extend(Cassette.load(file_path).interactions)
+                        initial.extend(
+                            Cassette.load(
+                                file_path, encryption_key=self.encryption_key
+                            ).interactions
+                        )
                     active_path = (p / "recorded.tape.json").resolve()
                     is_replaying = True
                     is_recording = True
@@ -725,7 +747,9 @@ class TapeReplayServer:
                 meta["rhinotape_version"] = __version__
                 if target_path is None:
                     self._dirty = False
-            Cassette(path=dest, interactions=interactions, metadata=meta).save()
+            Cassette(path=dest, interactions=interactions, metadata=meta).save(
+                encryption_key=self.encryption_key
+            )
             return dest, len(interactions)
 
     def _record_live_interaction(
@@ -931,7 +955,11 @@ class TapeReplayServer:
             ):
                 reload_path = self._active_cassette_path
 
-        reloaded_cassette = Cassette.load(reload_path) if reload_path is not None else None
+        reloaded_cassette = (
+            Cassette.load(reload_path, encryption_key=self.encryption_key)
+            if reload_path is not None
+            else None
+        )
 
         with self._lock:
             if self.fork_at is not None:

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from rhinotape.cassette import Cassette, iter_cassette_files
+from rhinotape.crypto import is_encrypted_cassette_path, resolve_encryption_key
 from rhinotape.models import TapeNotFoundError
 
 
@@ -28,8 +29,14 @@ class CassetteStore(Protocol):
 class MemoryCassetteStore:
     """Thread-safe in-memory CassetteStore ideal for ephemeral tests and benchmarks."""
 
-    def __init__(self, *, compress: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        compress: bool = False,
+        encryption_key: str | bytes | None = None,
+    ) -> None:
         self._compress = compress
+        self._encryption_key = encryption_key
         self._lock = threading.Lock()
         self._data: dict[str, bytes] = {}
 
@@ -42,10 +49,19 @@ class MemoryCassetteStore:
             raw = self._data.get(key)
         if raw is None:
             raise TapeNotFoundError(f"Cassette key not found in MemoryCassetteStore: {key!r}")
-        return Cassette.from_bytes(raw, path=Path(key))
+        return Cassette.from_bytes(raw, path=Path(key), encryption_key=self._encryption_key)
 
     def save(self, key: str, cassette: Cassette) -> None:
-        raw = cassette.to_bytes(compress=self._compress or Path(key).suffix.lower() == ".gz")
+        key_name = Path(key).name
+        eff_key = (
+            resolve_encryption_key(self._encryption_key)
+            if (self._encryption_key is not None or is_encrypted_cassette_path(key_name))
+            else None
+        )
+        raw = cassette.to_bytes(
+            compress=self._compress or Path(key).suffix.lower() == ".gz",
+            encryption_key=eff_key,
+        )
         with self._lock:
             self._data[key] = raw
 
@@ -65,8 +81,14 @@ class MemoryCassetteStore:
 class FileCassetteStore:
     """Filesystem-backed CassetteStore rooted at a directory (with path-traversal guard)."""
 
-    def __init__(self, root_dir: str | Path) -> None:
+    def __init__(
+        self,
+        root_dir: str | Path,
+        *,
+        encryption_key: str | bytes | None = None,
+    ) -> None:
         self.root_dir = Path(root_dir).resolve()
+        self._encryption_key = encryption_key
 
     def _resolve_key(self, key: str) -> Path:
         raw = Path(key)
@@ -81,11 +103,11 @@ class FileCassetteStore:
         return self._resolve_key(key).is_file()
 
     def load(self, key: str) -> Cassette:
-        return Cassette.load(self._resolve_key(key))
+        return Cassette.load(self._resolve_key(key), encryption_key=self._encryption_key)
 
     def save(self, key: str, cassette: Cassette) -> None:
         target = self._resolve_key(key)
-        cassette.clone(target).save()
+        cassette.clone(target).save(encryption_key=self._encryption_key)
 
     def delete(self, key: str) -> bool:
         target = self._resolve_key(key)

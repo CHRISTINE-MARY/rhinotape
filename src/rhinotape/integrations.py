@@ -162,6 +162,8 @@ class TapeConfig:
     mode: TapeMode | str = TapeMode.ONCE
     tape_dir: Path = Path("tapes")
     compress: bool = False
+    encrypt: bool = False
+    encryption_key: str | bytes | None = None
     ignore_localhost: bool = False
     ignore_hosts: tuple[str, ...] = ()
     ignore_fields: tuple[str, ...] = ()
@@ -218,6 +220,9 @@ class TapeConfig:
         compress = _parse_env_bool(
             f"{prefix}COMPRESS", os.environ.get(f"{prefix}COMPRESS"), default=False
         )
+        encrypt = _parse_env_bool(
+            f"{prefix}ENCRYPT", os.environ.get(f"{prefix}ENCRYPT"), default=False
+        )
         ignore_localhost = _parse_env_bool(
             f"{prefix}IGNORE_LOCALHOST",
             os.environ.get(f"{prefix}IGNORE_LOCALHOST"),
@@ -269,6 +274,7 @@ class TapeConfig:
             mode=mode,
             tape_dir=tape_dir,
             compress=compress,
+            encrypt=encrypt,
             ignore_localhost=ignore_localhost,
             ignore_hosts=ignore_hosts,
             ignore_fields=ignore_fields,
@@ -289,20 +295,34 @@ class TapeConfig:
             patch_urllib=patch_urllib,
         )
 
-    def resolve_path(self, name: str, *, compress: bool | None = None) -> Path:
+    def resolve_path(
+        self,
+        name: str,
+        *,
+        compress: bool | None = None,
+        encrypt: bool | None = None,
+    ) -> Path:
         """Sanitize a logical cassette name safely inside `tape_dir` and append extension."""
         cleaned = name.strip()
         lower = cleaned.lower()
         use_compress = self.compress if compress is None else compress
-        if lower.endswith(".tape.json.gz"):
+        use_encrypt = self.encrypt if encrypt is None else encrypt
+        if lower.endswith(".tape.json.gz.enc"):
+            raw_stem = cleaned[: -len(".tape.json.gz.enc")]
+            ext = ".tape.json.gz.enc"
+        elif lower.endswith(".tape.json.enc"):
+            raw_stem = cleaned[: -len(".tape.json.enc")]
+            ext = ".tape.json.enc"
+        elif lower.endswith(".tape.json.gz"):
             raw_stem = cleaned[: -len(".tape.json.gz")]
-            ext = ".tape.json.gz"
+            ext = ".tape.json.gz.enc" if use_encrypt else ".tape.json.gz"
         elif lower.endswith(".tape.json"):
             raw_stem = cleaned[: -len(".tape.json")]
-            ext = ".tape.json"
+            ext = ".tape.json.enc" if use_encrypt else ".tape.json"
         else:
             raw_stem = cleaned
-            ext = ".tape.json.gz" if use_compress else ".tape.json"
+            base_ext = ".tape.json.gz" if use_compress else ".tape.json"
+            ext = f"{base_ext}.enc" if use_encrypt else base_ext
 
         safe_stem = _sanitize_cassette_stem(raw_stem)
         base_dir = Path(self.tape_dir)
@@ -315,12 +335,14 @@ class TapeConfig:
         """Construct a TapeSession using this config plus optional keyword overrides."""
         override_copy = dict(overrides)
         compress_override = override_copy.pop("compress", None)
+        encrypt_override = override_copy.pop("encrypt", None)
         if isinstance(name_or_path, Path):
             path = name_or_path
         else:
             path = self.resolve_path(
                 name_or_path,
                 compress=bool(compress_override) if compress_override is not None else None,
+                encrypt=bool(encrypt_override) if encrypt_override is not None else None,
             )
 
         kwargs: dict[str, Any] = {
@@ -344,6 +366,7 @@ class TapeConfig:
             "replay_latency_scale": self.replay_latency_scale,
             "allow_playback_repeats": self.allow_playback_repeats,
             "save_on_error": self.save_on_error,
+            "encryption_key": self.encryption_key,
             "patch_httpx": self.patch_httpx,
             "patch_requests": self.patch_requests,
             "patch_aiohttp": self.patch_aiohttp,

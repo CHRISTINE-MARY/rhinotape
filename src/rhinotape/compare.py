@@ -22,11 +22,14 @@ __all__ = [
 ]
 
 _CASSETTE_SUFFIXES: tuple[str, ...] = (
+    ".tape.json.gz.enc",
+    ".tape.json.enc",
     ".tape.json.gz",
     ".tape.json",
     ".json.gz",
     ".json",
     ".gz",
+    ".enc",
 )
 _CHAR_SIMILARITY_MAX_LEN = 10_000
 

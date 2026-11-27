@@ -30,6 +30,9 @@ _VALID_TAPE_MARKER_KWARGS: frozenset[str] = frozenset(
         "name",
         "mode",
         "compress",
+        "encrypt",
+        "encryption_key",
+        "signing_key",
         "strict_unused",
         "custom_pricing",
         "extra_sensitive_headers",
@@ -108,6 +111,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Write gzip-compressed .tape.json.gz cassettes.",
     )
     group.addoption(
+        "--tape-encrypt",
+        action="store_true",
+        default=False,
+        help="Encrypt saved cassettes as .tape.json.enc using RHINOTAPE_ENCRYPTION_KEY.",
+    )
+    group.addoption(
         "--tape-report",
         action="store_true",
         default=False,
@@ -166,6 +175,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addini(
         "tape_compress",
         help="Write gzip-compressed .tape.json.gz cassettes by default.",
+        type="bool",
+        default=False,
+    )
+    parser.addini(
+        "tape_encrypt",
+        help="Encrypt saved cassettes as .tape.json.enc by default.",
         type="bool",
         default=False,
     )
@@ -269,7 +284,8 @@ def pytest_configure(config: pytest.Config) -> None:
 
     config.addinivalue_line(
         "markers",
-        "tape(name=None, mode=None, compress=None, strict_unused=None, "
+        "tape(name=None, mode=None, compress=None, encrypt=None, encryption_key=None, "
+        "signing_key=None, strict_unused=None, "
         "custom_pricing=None, extra_sensitive_headers=(), extra_sensitive_query_params=(), "
         "ignore_localhost=None, ignore_hosts=(), ignore_request=None, "
         "ignore_fields=(), ignore_query_params=(), ignore_json_array_order=(), "
@@ -547,9 +563,17 @@ def rhinotape(request: pytest.FixtureRequest) -> Generator[TapeSession, None, No
     """Provide an active TapeSession scoped to the current pytest test."""
     cli_mode = request.config.getoption("--tape-mode")
     cli_compress = bool(request.config.getoption("--tape-compress"))
+    cli_encrypt = bool(request.config.getoption("--tape-encrypt"))
 
     ini_mode = str(request.config.getini("tape_mode") or TapeMode.ONCE.value)
     ini_compress = bool(request.config.getini("tape_compress"))
+    ini_encrypt = bool(request.config.getini("tape_encrypt"))
+    env_encrypt = os.environ.get("RHINOTAPE_ENCRYPT", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
     ini_ignore_localhost = bool(request.config.getini("tape_ignore_localhost"))
     ini_ignore_hosts = list(request.config.getini("tape_ignore_hosts") or [])
     ini_ignore_fields = list(request.config.getini("tape_ignore_fields") or [])
@@ -583,7 +607,13 @@ def rhinotape(request: pytest.FixtureRequest) -> Generator[TapeSession, None, No
         if marker_kwargs.get("compress") is not None
         else (cli_compress or ini_compress)
     )
-    ext = ".tape.json.gz" if compress else ".tape.json"
+    encrypt = (
+        bool(marker_kwargs["encrypt"])
+        if marker_kwargs.get("encrypt") is not None
+        else (cli_encrypt or ini_encrypt or env_encrypt)
+    )
+    base_ext = ".tape.json.gz" if compress else ".tape.json"
+    ext = f"{base_ext}.enc" if encrypt else base_ext
     cassette_path = cassette_dir / f"{test_slug}{ext}"
 
     update_stale = request.config.getoption("--tape-update-stale", default=None)
@@ -640,6 +670,8 @@ def rhinotape(request: pytest.FixtureRequest) -> Generator[TapeSession, None, No
         replay_latency_scale=float(marker_kwargs.get("replay_latency_scale", 0.0)),
         allow_playback_repeats=bool(marker_kwargs.get("allow_playback_repeats", False)),
         save_on_error=bool(marker_kwargs.get("save_on_error", False)),
+        encryption_key=marker_kwargs.get("encryption_key"),
+        signing_key=marker_kwargs.get("signing_key"),
         patch_httpx=bool(marker_kwargs.get("patch_httpx", True)),
         patch_requests=bool(marker_kwargs.get("patch_requests", True)),
         patch_aiohttp=bool(marker_kwargs.get("patch_aiohttp", True)),
