@@ -119,6 +119,25 @@ def _interactions_equal(a: Interaction, b: Interaction) -> bool:
     return a.to_dict() == b.to_dict()
 
 
+def _validate_fork_at(value: object, *, max_len: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"fork_at must be a non-bool integer >= 0, got {value!r}")
+    if max_len is not None and value > max_len:
+        raise ValueError(f"fork_at={value} out of range for cassette with {max_len} interaction(s)")
+    return value
+
+
+def _validate_fork_output_path(value: str | Path, *, param_name: str = "fork_output") -> Path:
+    if isinstance(value, str) and not value.strip():
+        raise ValueError(f"{param_name} must be a non-empty file path")
+    path = Path(value)
+    if path.name in {"", ".", ".."}:
+        raise ValueError(f"{param_name} must point to a file, got {value!r}")
+    if path.exists() and path.is_dir():
+        raise ValueError(f"{param_name} must point to a file, got directory: {path}")
+    return path
+
+
 def cassette_json_schema() -> dict[str, Any]:
     """Return a Draft 2020-12 JSON Schema describing the .tape.json cassette v2 format."""
     return {
@@ -550,6 +569,18 @@ class Cassette:
             interactions=list(self.interactions),
             recorded_at=self.recorded_at,
             metadata=dict(self.metadata),
+        )
+
+    def fork(self, fork_at: int, *, output_path: str | Path) -> Cassette:
+        """Return a new Cassette at output_path branched from interactions[:fork_at]."""
+        idx = _validate_fork_at(fork_at, max_len=len(self.interactions))
+        dest = _validate_fork_output_path(output_path, param_name="output_path")
+        forked_meta = copy.deepcopy(self.metadata)
+        forked_meta["forked_from"] = {"source": str(self.path), "fork_at": idx}
+        return Cassette(
+            path=dest,
+            interactions=copy.deepcopy(self.interactions[:idx]),
+            metadata=forked_meta,
         )
 
     def add_interaction(self, interaction: Interaction) -> Cassette:

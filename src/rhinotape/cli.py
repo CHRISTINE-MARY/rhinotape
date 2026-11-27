@@ -2695,6 +2695,41 @@ def _cmd_split(
     return 0
 
 
+def _cmd_fork(
+    source: Path,
+    *,
+    fork_at: int,
+    output: Path,
+    force: bool = False,
+) -> int:
+    """Fork a cassette at the first N interactions into a new cassette file."""
+    if not source.exists() or not source.is_file():
+        print(f"Error: cassette file not found: {source}", file=sys.stderr)
+        return 1
+    if output.exists() and output.is_dir():
+        print(f"Error: destination path is a directory: {output}", file=sys.stderr)
+        return 1
+    cassette = Cassette.load(source)
+    try:
+        forked = cassette.fork(fork_at, output_path=output)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    if (output.exists() or output.is_symlink()) and not force:
+        print(
+            f"Error: destination file already exists: {output} (pass --force to overwrite).",
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        forked.save()
+    except OSError as exc:
+        print(f"Error: failed to write {output}: {exc}", file=sys.stderr)
+        return 1
+    print(f"Forked {source} at {fork_at} interaction(s) -> {output}.")
+    return 0
+
+
 def _cmd_gen_test(
     path: Path,
     *,
@@ -2809,6 +2844,8 @@ def _build_cli_replay_server(
     ignore_fields: list[str] | None = None,
     match_on: list[str] | None = None,
     auto_save: bool = True,
+    fork_at: int | None = None,
+    fork_output: Path | None = None,
 ) -> Any:
     from rhinotape.models import TapeMode
     from rhinotape.server import TapeReplayServer
@@ -2843,6 +2880,8 @@ def _build_cli_replay_server(
         match_on=effective_match_on,
         replay_latency_scale=latency_scale,
         auto_save=auto_save,
+        fork_at=fork_at,
+        fork_output=fork_output,
     )
 
 
@@ -2860,6 +2899,8 @@ def _cmd_serve(
     latency_scale: float = 0.0,
     ignore_fields: list[str] | None = None,
     match_on: list[str] | None = None,
+    fork_at: int | None = None,
+    fork_output: Path | None = None,
 ) -> int:
     """Start a local HTTP replay/reverse-proxy server serving cassette interaction(s)."""
     try:
@@ -2876,6 +2917,8 @@ def _cmd_serve(
             latency_scale=latency_scale,
             ignore_fields=ignore_fields,
             match_on=match_on,
+            fork_at=fork_at,
+            fork_output=fork_output,
         )
     except (ValueError, FileNotFoundError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -2928,6 +2971,8 @@ def _cmd_run(
     save_on_error: bool = False,
     inject_env: bool = True,
     quiet: bool = False,
+    fork_at: int | None = None,
+    fork_output: Path | None = None,
 ) -> int:
     """Run any command against an ephemeral local TapeReplayServer with zero code changes."""
     from rhinotape.models import TapeMode
@@ -2959,6 +3004,8 @@ def _cmd_run(
             ignore_fields=ignore_fields,
             match_on=match_on,
             auto_save=False,
+            fork_at=fork_at,
+            fork_output=fork_output,
         )
     except (ValueError, FileNotFoundError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -2983,9 +3030,19 @@ def _cmd_run(
             print(f"Error: failed to launch command {cmd[0]!r}: {exc}", file=sys.stderr)
             return 1
 
-        if (proc.returncode == 0 or save_on_error) and server._dirty:
-            if server._active_cassette_path is not None:
-                server.save_cassette()
+        if proc.returncode == 0:
+            should_persist = server._dirty or (
+                server.fork_at is not None and not server._fork_in_place
+            )
+        elif save_on_error:
+            if server.fork_at is not None and server._fork_in_place:
+                should_persist = bool(server._recorded)
+            else:
+                should_persist = server._dirty
+        else:
+            should_persist = False
+        if should_persist and server._active_cassette_path is not None:
+            server.save_cassette()
 
         spec: dict[str, Any] = {}
         if max_cost is not None:
@@ -3540,6 +3597,20 @@ def build_parser() -> argparse.ArgumentParser:
         dest="match_on",
         help="Request matching keys (repeatable or comma-separated; default: method,path,body).",
     )
+    p_serve.add_argument(
+        "--fork-at",
+        type=int,
+        default=None,
+        dest="fork_at",
+        help="Replay first N interactions offline, then proxy/record live from --upstream.",
+    )
+    p_serve.add_argument(
+        "--fork-output",
+        type=Path,
+        default=None,
+        dest="fork_output",
+        help="Write forked branch cassette to this path instead of overwriting source.",
+    )
 
     p_run = sub.add_parser(
         "run",
@@ -3572,6 +3643,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_run.add_argument("--ignore-fields", action="append", default=[], dest="ignore_fields")
     p_run.add_argument("--match-on", action="append", default=[], dest="match_on")
+    p_run.add_argument(
+        "--fork-at",
+        type=int,
+        default=None,
+        dest="fork_at",
+        help="Replay first N interactions offline, then proxy/record live from --upstream.",
+    )
+    p_run.add_argument(
+        "--fork-output",
+        type=Path,
+        default=None,
+        dest="fork_output",
+        help="Write forked branch cassette to this path instead of overwriting source.",
+    )
     p_run.add_argument("--max-cost", type=float, default=None, help="Fail if cost exceeds USD.")
     p_run.add_argument("--max-tokens", type=int, default=None, help="Fail if tokens exceed limit.")
     p_run.add_argument(
@@ -3778,6 +3863,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Minimum passing percentage (0.0..100.0) required to exit 0.",
     )
 
+    p_fork = sub.add_parser(
+        "fork",
+        help="Create a new cassette branched from the first N interactions of a source cassette.",
+    )
+    p_fork.add_argument("source", type=Path, help="Source .tape.json(.gz) cassette file.")
+    p_fork.add_argument(
+        "--at",
+        type=int,
+        required=True,
+        dest="fork_at",
+        help="Number of leading interactions (0..N) to keep in the forked cassette.",
+    )
+    p_fork.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        required=True,
+        help="Destination cassette file path (.tape.json or .tape.json.gz).",
+    )
+    p_fork.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite destination file if it already exists.",
+    )
+
     return parser
 
 
@@ -3876,6 +3986,13 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.command == "split":
             return _cmd_split(args.source, output_dir=args.output_dir, compress=args.compress)
+        if args.command == "fork":
+            return _cmd_fork(
+                args.source,
+                fork_at=args.fork_at,
+                output=args.output,
+                force=args.force,
+            )
         if args.command == "serve":
             return _cmd_serve(
                 args.source,
@@ -3890,6 +4007,8 @@ def main(argv: list[str] | None = None) -> int:
                 latency_scale=args.latency_scale,
                 ignore_fields=args.ignore_fields,
                 match_on=args.match_on,
+                fork_at=args.fork_at,
+                fork_output=args.fork_output,
             )
         if args.command == "run":
             return _cmd_run(
@@ -3909,6 +4028,8 @@ def main(argv: list[str] | None = None) -> int:
                 save_on_error=args.save_on_error,
                 inject_env=not args.no_inject_env,
                 quiet=args.quiet,
+                fork_at=args.fork_at,
+                fork_output=args.fork_output,
             )
         if args.command == "pricing":
             return _cmd_pricing(prefix=args.prefix, as_json=args.as_json)
