@@ -264,6 +264,12 @@ from rhinotape.multimodal import (
     compact_inline_media,
     parse_image_dimensions,
 )
+from rhinotape.openapi_gen import (
+    OPENAPI_SPEC_VERSION,
+    generate_openapi_spec,
+    infer_schema_from_samples,
+    render_openapi_json,
+)
 from rhinotape.policy import (
     PolicyReport,
     PolicyViolation,
@@ -520,6 +526,7 @@ __all__ = [
     "ModelCostProjection",
     "ModelPrice",
     "MultiAgentReport",
+    "OPENAPI_SPEC_VERSION",
     "PII_CREDIT_CARD",
     "PII_EMAIL",
     "PII_IPV4",
@@ -655,6 +662,7 @@ __all__ = [
     "format_w3c_traceparent",
     "fuzz_cassette",
     "fuzz_tool_arguments",
+    "generate_openapi_spec",
     "generate_pytest_code",
     "get_deprecation_notice",
     "handle_botocore_request",
@@ -665,6 +673,7 @@ __all__ = [
     "import_from_otel",
     "import_openai_batch_jsonl",
     "import_trace",
+    "infer_schema_from_samples",
     "inject_latency",
     "inject_prompt_injection",
     "inspect_context_window",
@@ -744,6 +753,7 @@ __all__ = [
     "render_mermaid_graph",
     "render_multi_agent_markdown",
     "render_multi_agent_text",
+    "render_openapi_json",
     "render_policy_markdown",
     "render_policy_sarif",
     "render_policy_text",
