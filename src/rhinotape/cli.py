@@ -6184,6 +6184,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_openapi = sub.add_parser(
+        "openapi",
+        help="Generate OpenAPI 3.1.0 contract and JSON Schemas from recorded cassettes.",
+    )
+    p_openapi.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_openapi.add_argument(
+        "--title",
+        default="Recorded LLM & Agent API",
+        help="OpenAPI info.title value.",
+    )
+    p_openapi.add_argument(
+        "--spec-version",
+        default="1.0.0",
+        help="OpenAPI info.version string (default: 1.0.0).",
+    )
+    p_openapi.add_argument(
+        "--server-url",
+        default=None,
+        help="Optional explicit server base URL override.",
+    )
+    p_openapi.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_openapi.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6198,6 +6225,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "openapi":
+            from rhinotape.openapi_gen import run_openapi_cli
+
+            return run_openapi_cli(
+                args.target,
+                title=args.title,
+                spec_version=args.spec_version,
+                server_url=args.server_url,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "drift":
             from rhinotape.drift import run_drift_cli
 
