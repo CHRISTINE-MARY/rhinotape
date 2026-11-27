@@ -2886,6 +2886,23 @@ def _cmd_compare(
     return 0 if passed else 1
 
 
+def _parse_route_specs(
+    raw_routes: list[str] | None, *, auto_routes: bool = False
+) -> dict[str, str]:
+    from rhinotape.server import AUTO_PROVIDER_ROUTES
+
+    merged: dict[str, str] = dict(AUTO_PROVIDER_ROUTES) if auto_routes else {}
+    for item in raw_routes or []:
+        if "=" not in item:
+            raise ValueError(f"Invalid --route {item!r}: expected PREFIX=UPSTREAM_URL.")
+        prefix, target = item.split("=", 1)
+        cleaned_prefix = "/" + prefix.strip().strip("/")
+        if cleaned_prefix == "/" or not target.strip():
+            raise ValueError(f"Invalid --route {item!r}: expected PREFIX=UPSTREAM_URL.")
+        merged[cleaned_prefix] = target.strip()
+    return merged
+
+
 def _build_cli_replay_server(
     source: Path,
     *,
@@ -2893,6 +2910,8 @@ def _build_cli_replay_server(
     port: int = 8787,
     mode: str = "replay",
     upstream: str | None = None,
+    routes: dict[str, str] | None = None,
+    admin_token: str | None = None,
     enable_cors: bool = False,
     enable_ui: bool = False,
     max_request_bytes: int = 10 * 1024 * 1024,
@@ -2930,6 +2949,8 @@ def _build_cli_replay_server(
         port=port,
         mode=coerced_mode,
         upstream_url=upstream,
+        routes=routes,
+        admin_token=admin_token,
         enable_cors=enable_cors,
         enable_ui=enable_ui,
         max_request_bytes=max_request_bytes,
@@ -2951,6 +2972,9 @@ def _cmd_serve(
     port: int = 8787,
     mode: str = "replay",
     upstream: str | None = None,
+    route_specs: list[str] | None = None,
+    auto_routes: bool = False,
+    admin_token: str | None = None,
     enable_cors: bool = False,
     enable_ui: bool = False,
     max_request_bytes: int = 10 * 1024 * 1024,
@@ -2964,12 +2988,15 @@ def _cmd_serve(
 ) -> int:
     """Start a local HTTP replay/reverse-proxy server serving cassette interaction(s)."""
     try:
+        routes = _parse_route_specs(route_specs, auto_routes=auto_routes)
         server = _build_cli_replay_server(
             source,
             host=host,
             port=port,
             mode=mode,
             upstream=upstream,
+            routes=routes or None,
+            admin_token=admin_token,
             enable_cors=enable_cors,
             enable_ui=enable_ui,
             max_request_bytes=max_request_bytes,
@@ -3022,6 +3049,9 @@ def _cmd_run(
     *,
     mode: str = "replay",
     upstream: str | None = None,
+    route_specs: list[str] | None = None,
+    auto_routes: bool = False,
+    admin_token: str | None = None,
     enable_cors: bool = False,
     redact_pii: str | None = None,
     allow_repeats: bool = True,
@@ -3054,12 +3084,15 @@ def _cmd_run(
         return 1
 
     try:
+        routes = _parse_route_specs(route_specs, auto_routes=auto_routes)
         server = _build_cli_replay_server(
             source,
             host="127.0.0.1",
             port=0,
             mode=mode,
             upstream=upstream,
+            routes=routes or None,
+            admin_token=admin_token,
             enable_cors=enable_cors,
             redact_pii=redact_pii,
             allow_repeats=allow_repeats,
@@ -3079,10 +3112,21 @@ def _cmd_run(
         env = dict(os.environ)
         env["RHINOTAPE_URL"] = server.url
         if inject_env:
-            env["OPENAI_BASE_URL"] = f"{server.url}/v1"
-            env["ANTHROPIC_BASE_URL"] = server.url
-            env["GOOGLE_GEMINI_BASE_URL"] = server.url
-            env["OLLAMA_HOST"] = server.url
+            if "/openai" in server.routes:
+                env["OPENAI_BASE_URL"] = f"{server.url}/openai/v1"
+            else:
+                env["OPENAI_BASE_URL"] = f"{server.url}/v1"
+            env["ANTHROPIC_BASE_URL"] = (
+                f"{server.url}/anthropic" if "/anthropic" in server.routes else server.url
+            )
+            env["GOOGLE_GEMINI_BASE_URL"] = (
+                f"{server.url}/gemini" if "/gemini" in server.routes else server.url
+            )
+            if "/cohere" in server.routes:
+                env["COHERE_BASE_URL"] = f"{server.url}/cohere"
+            env["OLLAMA_HOST"] = (
+                f"{server.url}/ollama" if "/ollama" in server.routes else server.url
+            )
             if server.mode is TapeMode.REPLAY:
                 env.setdefault("OPENAI_API_KEY", "rhinotape-replay")
                 env.setdefault("ANTHROPIC_API_KEY", "rhinotape-replay")
@@ -3932,6 +3976,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Upstream base URL (e.g. https://api.openai.com) for reverse-proxy recording.",
     )
     p_serve.add_argument(
+        "--route",
+        action="append",
+        default=[],
+        dest="routes",
+        help="Path-prefix route mapping PREFIX=UPSTREAM_URL (repeatable).",
+    )
+    p_serve.add_argument(
+        "--auto-routes",
+        action="store_true",
+        help="Enable /openai, /anthropic, /gemini, /cohere, and /ollama multi-upstream routes.",
+    )
+    p_serve.add_argument(
+        "--admin-token",
+        default=None,
+        help="Require Bearer/X-Tape-Admin-Token auth on /__tape__/* control endpoints.",
+    )
+    p_serve.add_argument(
         "--cors",
         action="store_true",
         help="Enable permissive CORS headers and 204 OPTIONS preflight responses.",
@@ -4012,6 +4073,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Server mode: replay (default), once, record, or new_episodes.",
     )
     p_run.add_argument("--upstream", default=None, help="Upstream base URL for recording.")
+    p_run.add_argument(
+        "--route",
+        action="append",
+        default=[],
+        dest="routes",
+        help="Path-prefix route mapping PREFIX=UPSTREAM_URL (repeatable).",
+    )
+    p_run.add_argument(
+        "--auto-routes",
+        action="store_true",
+        help="Enable /openai, /anthropic, /gemini, /cohere, /ollama routes and inject env URLs.",
+    )
+    p_run.add_argument(
+        "--admin-token",
+        default=None,
+        help="Require Bearer/X-Tape-Admin-Token auth on /__tape__/* control endpoints.",
+    )
     p_run.add_argument("--cors", action="store_true", help="Enable CORS headers and preflight.")
     p_run.add_argument(
         "--redact-pii",
@@ -4493,6 +4571,9 @@ def main(argv: list[str] | None = None) -> int:
                 port=args.port,
                 mode=args.mode,
                 upstream=args.upstream,
+                route_specs=args.routes,
+                auto_routes=args.auto_routes,
+                admin_token=args.admin_token,
                 enable_cors=args.cors,
                 enable_ui=args.ui,
                 max_request_bytes=args.max_request_bytes,
@@ -4510,6 +4591,9 @@ def main(argv: list[str] | None = None) -> int:
                 run_passthrough if run_passthrough is not None else args.cmd,
                 mode=args.mode,
                 upstream=args.upstream,
+                route_specs=args.routes,
+                auto_routes=args.auto_routes,
+                admin_token=args.admin_token,
                 enable_cors=args.cors,
                 redact_pii=args.redact_pii,
                 allow_repeats=not args.no_repeats,
