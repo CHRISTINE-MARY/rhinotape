@@ -170,6 +170,13 @@ from rhinotape.context_window import (
     render_context_text,
     resolve_context_window,
 )
+from rhinotape.corpus_minimizer import (
+    CorpusEntryFeatures,
+    CorpusPruneReport,
+    render_corpus_prune_markdown,
+    render_corpus_prune_text,
+    select_minimal_corpus,
+)
 from rhinotape.cot_faithfulness import (
     CoTFaithfulnessIssue,
     CoTFaithfulnessReport,
@@ -999,6 +1006,8 @@ __all__ = [
     "ConsistencyReport",
     "ConstraintViolation",
     "ContextWindowReport",
+    "CorpusEntryFeatures",
+    "CorpusPruneReport",
     "CorruptCassetteError",
     "CrescendoAuditReport",
     "CrescendoFinding",
@@ -1463,6 +1472,8 @@ __all__ = [
     "render_context_text",
     "render_contracts_markdown",
     "render_contracts_text",
+    "render_corpus_prune_markdown",
+    "render_corpus_prune_text",
     "render_cot_markdown",
     "render_cot_text",
     "render_coverage_markdown",
@@ -1637,6 +1648,7 @@ __all__ = [
     "scan_guardrails",
     "scan_prompt_shield",
     "search_cassettes",
+    "select_minimal_corpus",
     "select_shard_files",
     "sign_s3_request",
     "simulate_circuit_breaker",

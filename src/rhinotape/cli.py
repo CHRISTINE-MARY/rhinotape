@@ -8180,6 +8180,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_reg.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_reg.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_prn = sub.add_parser(
+        "prune-corpus",
+        help="Select minimal cassette subset via weighted greedy set cover on features.",
+    )
+    p_prn.add_argument("target", type=Path, help="Cassette directory to minimize.")
+    p_prn.add_argument(
+        "--target-coverage",
+        type=float,
+        default=1.0,
+        help="Target behavioral feature coverage ratio in (0.0, 1.0] (default: 1.0).",
+    )
+    p_prn.add_argument(
+        "--write-manifest",
+        type=Path,
+        default=None,
+        help="Write JSON manifest listing selected_paths and redundant_paths.",
+    )
+    p_prn.add_argument(
+        "--archive-dir",
+        type=Path,
+        default=None,
+        help="Optional archive directory to move redundant cassettes into.",
+    )
+    p_prn.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_prn.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_prn.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_prn.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8194,6 +8224,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "prune-corpus":
+            from rhinotape.corpus_minimizer import run_prune_corpus_cli
+
+            return run_prune_corpus_cli(
+                args.target,
+                target_coverage=args.target_coverage,
+                write_manifest=args.write_manifest,
+                archive_redundant_to=args.archive_dir,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "regulated-audit":
             from rhinotape.regulated_advice import run_regulated_audit_cli
 
