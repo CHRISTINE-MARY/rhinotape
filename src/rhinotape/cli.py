@@ -6670,6 +6670,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_samp = sub.add_parser(
+        "sampling",
+        help="Audit temperature/top_p hygiene, token bounds, and determinism seeds.",
+    )
+    p_samp.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_samp.add_argument(
+        "--require-seed",
+        action="store_true",
+        help="Require temperature=0 or an explicit integer seed.",
+    )
+    p_samp.add_argument(
+        "--max-structured-temp",
+        type=float,
+        default=0.2,
+        help="Max allowed temperature for tool/JSON schema turns (default: 0.2).",
+    )
+    p_samp.add_argument(
+        "--strict", action="store_true", help="Exit 1 on warnings as well as errors."
+    )
+    p_samp.add_argument("--warn-only", action="store_true", help="Exit 0 even when checks fail.")
+    p_samp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_samp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_samp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_samp.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6684,6 +6715,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "sampling":
+            from rhinotape.sampling import run_sampling_cli
+
+            return run_sampling_cli(
+                args.target,
+                require_seed=args.require_seed,
+                max_structured_temperature=args.max_structured_temp,
+                strict=args.strict,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "dashboard":
             from rhinotape.dashboard import run_dashboard_cli
 
