@@ -202,6 +202,12 @@ from rhinotape.lineage import (
     stamp_cassette_lineage,
     verify_cassette_lineage,
 )
+from rhinotape.loadtest import (
+    LoadBenchmarkResult,
+    render_benchmark_markdown,
+    render_benchmark_text,
+    run_replay_benchmark,
+)
 from rhinotape.matchers import (
     RequestMatcher,
     match_all,
@@ -531,6 +537,7 @@ __all__ = [
     "LOCKFILE_NAME",
     "LineageHop",
     "LineageReport",
+    "LoadBenchmarkResult",
     "MATCH_PATH_AND_BODY",
     "MATCH_RELAXED",
     "MATCH_STRICT",
@@ -744,6 +751,8 @@ __all__ = [
     "redact_text",
     "rehash_cassette",
     "render_ascii_graph",
+    "render_benchmark_markdown",
+    "render_benchmark_text",
     "render_cassette_textconv",
     "render_ci_junit_xml",
     "render_compare_markdown",
@@ -820,6 +829,7 @@ __all__ = [
     "rewrite_mcp_interaction_id",
     "run_doctor",
     "run_eval_suite",
+    "run_replay_benchmark",
     "run_shadow_replay",
     "scan_guardrails",
     "scan_prompt_shield",

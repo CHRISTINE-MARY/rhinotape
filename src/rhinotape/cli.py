@@ -6293,6 +6293,40 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_bench = sub.add_parser(
+        "bench",
+        help="Run concurrent async replay benchmark for throughput and tail latency.",
+    )
+    p_bench.add_argument("target", type=Path, help="Cassette file path.")
+    p_bench.add_argument(
+        "--requests",
+        type=int,
+        default=50,
+        help="Total concurrent replay requests to execute (default: 50).",
+    )
+    p_bench.add_argument(
+        "--concurrency",
+        type=int,
+        default=10,
+        help="Max in-flight concurrent requests (default: 10).",
+    )
+    p_bench.add_argument(
+        "--max-p95-ms",
+        type=float,
+        default=None,
+        help="Fail with exit 1 if client P95 latency exceeds this ms budget.",
+    )
+    p_bench.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_bench.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_bench.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_bench.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6307,6 +6341,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "bench":
+            from rhinotape.loadtest import run_bench_cli
+
+            return run_bench_cli(
+                args.target,
+                total_requests=args.requests,
+                concurrency=args.concurrency,
+                max_p95_ms=args.max_p95_ms,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "shield":
             from rhinotape.prompt_shield import run_shield_cli
 
