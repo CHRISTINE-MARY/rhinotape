@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 import httpx
 
 import rhinotape.cassette as _cassette_mod
+from rhinotape._filelock import advisory_file_lock
 from rhinotape._version import __version__
 from rhinotape.aiohttp_adapter import acquire_aiohttp_patch, release_aiohttp_patch
 from rhinotape.cassette import Cassette, _validate_fork_at, _validate_fork_output_path
@@ -1386,6 +1387,36 @@ class TapeSession:
                     else self._store_key
                 )
                 self.store.save(dest_key, cassette)
+            elif self.mode is TapeMode.NEW_EPISODES and recorded_copy and self.fork_at is None:
+                with advisory_file_lock(default_target):
+                    if default_target.exists():
+                        try:
+                            disk_cassette = Cassette.load(
+                                default_target, encryption_key=self.encryption_key
+                            )
+                        except TapeError:
+                            disk_cassette = None
+                        if disk_cassette is not None:
+                            base_count = len(self._existing_interactions)
+                            if len(disk_cassette.interactions) > base_count:
+                                disk_extra = disk_cassette.interactions[base_count:]
+                                merged_meta = {
+                                    **disk_cassette.metadata,
+                                    **copy.deepcopy(self.metadata),
+                                    "rhinotape_version": __version__,
+                                }
+                                cassette = Cassette(
+                                    path=default_target,
+                                    interactions=[
+                                        *self._existing_interactions,
+                                        *disk_extra,
+                                        *recorded_copy,
+                                    ],
+                                    metadata=merged_meta,
+                                )
+                                if self.signing_key is not None:
+                                    cassette.sign(self.signing_key)
+                    cassette.save(encryption_key=self.encryption_key)
             else:
                 cassette.save(encryption_key=self.encryption_key)
 
