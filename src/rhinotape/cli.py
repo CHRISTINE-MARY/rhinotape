@@ -6959,6 +6959,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_rrk = sub.add_parser(
+        "rerank-audit",
+        help="Audit cross-encoder reranker top-1 relevance, margin, top_n, and rank shifts.",
+    )
+    p_rrk.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_rrk.add_argument(
+        "--min-top-score",
+        type=float,
+        default=0.25,
+        help="Minimum allowed top-1 relevance score (default: 0.25).",
+    )
+    p_rrk.add_argument(
+        "--min-margin",
+        type=float,
+        default=0.03,
+        help="Minimum top-1 minus median relevance score margin (default: 0.03).",
+    )
+    p_rrk.add_argument("--warn-only", action="store_true", help="Exit 0 even when checks fail.")
+    p_rrk.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_rrk.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_rrk.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_rrk.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6973,6 +7002,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "rerank-audit":
+            from rhinotape.rerank_audit import run_rerank_audit_cli
+
+            return run_rerank_audit_cli(
+                args.target,
+                min_top_score=args.min_top_score,
+                min_margin=args.min_margin,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "logprobs":
             from rhinotape.logprobs import run_logprobs_cli
 

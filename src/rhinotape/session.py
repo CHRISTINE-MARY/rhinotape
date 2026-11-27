@@ -3780,6 +3780,18 @@ class TapeSession:
                 f"spikes={len(report.spikes)}."
             )
 
+    def assert_healthy_rerank(self, *, min_top_score: float = 0.20) -> None:
+        """Assert cross-encoder reranker calls achieve minimum top-1 score and validity."""
+        from rhinotape.rerank_audit import audit_rerank_calls
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_rerank_calls(snapshot, min_top_score=min_top_score)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Reranker audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
