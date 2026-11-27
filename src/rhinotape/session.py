@@ -3479,6 +3479,22 @@ class TapeSession:
                 "unrecovered HTTP error turn(s)."
             )
 
+    def assert_rubric_score(
+        self,
+        criteria: Sequence[Any],
+        *,
+        min_score: float = 0.8,
+    ) -> None:
+        """Assert weighted deterministic rubric score meets or exceeds `min_score`."""
+        from rhinotape.rubric import evaluate_rubric
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = evaluate_rubric(snapshot, criteria, min_passing_score=min_score)
+        if not report.passed:
+            raise TapeAssertionError(
+                f"Rubric score {report.weighted_score:.3f} below threshold {min_score:.3f}."
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
