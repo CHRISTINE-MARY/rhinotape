@@ -6071,6 +6071,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_transpile = sub.add_parser(
+        "transpile",
+        help="Transpile cassettes across OpenAI, Anthropic, and Gemini wire dialects.",
+    )
+    p_transpile.add_argument("source", type=Path, help="Source cassette file path.")
+    p_transpile.add_argument(
+        "-o", "--output", type=Path, required=True, help="Destination cassette path."
+    )
+    p_transpile.add_argument(
+        "--to",
+        dest="to_provider",
+        choices=["openai", "anthropic", "gemini"],
+        required=True,
+        help="Target LLM provider wire dialect.",
+    )
+    p_transpile.add_argument("--model", default=None, help="Optional target model override.")
+    p_transpile.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_transpile.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette encryption/decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6085,6 +6108,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "transpile":
+            from rhinotape.transpile import run_transpile_cli
+
+            return run_transpile_cli(
+                args.source,
+                output=args.output,
+                to_provider=args.to_provider,
+                model=args.model,
+                as_json=args.as_json,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "rag-audit":
             from rhinotape.rag_audit import run_rag_audit_cli
 
