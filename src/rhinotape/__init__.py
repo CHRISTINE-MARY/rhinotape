@@ -200,6 +200,13 @@ from rhinotape.dataset import (
     extract_dpo_pairs,
     extract_sft_records,
 )
+from rhinotape.dataset_audit import (
+    DatasetAuditIssue,
+    DatasetAuditReport,
+    audit_dataset_hygiene,
+    render_dataset_audit_markdown,
+    render_dataset_audit_text,
+)
 from rhinotape.doctor import (
     DoctorCheckResult,
     DoctorReport,
@@ -957,6 +964,8 @@ __all__ = [
     "DEFAULT_MATCH_ON",
     "DEFAULT_PRICING",
     "DEPRECATED_MODELS",
+    "DatasetAuditIssue",
+    "DatasetAuditReport",
     "DatasetStats",
     "DoctorCheckResult",
     "DoctorReport",
@@ -1204,6 +1213,7 @@ __all__ = [
     "audit_async_lifecycle",
     "audit_audio_interactions",
     "audit_crescendo_escalation",
+    "audit_dataset_hygiene",
     "audit_embeddings",
     "audit_generated_code",
     "audit_image_generations",
@@ -1403,6 +1413,8 @@ __all__ = [
     "render_coverage_text",
     "render_crescendo_markdown",
     "render_crescendo_text",
+    "render_dataset_audit_markdown",
+    "render_dataset_audit_text",
     "render_doctor_markdown",
     "render_doctor_text",
     "render_dotenv_template",

@@ -8018,6 +8018,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_pag.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_pag.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_dsa = sub.add_parser(
+        "dataset-audit",
+        help="Audit SFT/DPO JSONL or cassette datasets for alternation, conflicts, bias & leaks.",
+    )
+    p_dsa.add_argument("target", type=Path, help="JSONL file, cassette file, or directory.")
+    p_dsa.add_argument(
+        "--eval-target",
+        type=Path,
+        default=None,
+        help="Optional held-out eval cassette/JSONL path to check for contamination (DSA004).",
+    )
+    p_dsa.add_argument(
+        "--max-length-bias",
+        type=float,
+        default=0.85,
+        help="Maximum allowed chosen>rejected ratio in (0.0, 1.0] (default: 0.85).",
+    )
+    p_dsa.add_argument(
+        "--strict-contamination",
+        action="store_true",
+        help="Treat DSA004 eval benchmark contamination as hard error.",
+    )
+    p_dsa.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_dsa.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_dsa.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_dsa.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_dsa.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8032,6 +8062,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "dataset-audit":
+            from rhinotape.dataset_audit import run_dataset_audit_cli
+
+            return run_dataset_audit_cli(
+                args.target,
+                eval_target=args.eval_target,
+                max_length_bias_ratio=args.max_length_bias,
+                strict_contamination=args.strict_contamination,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "pagination-audit":
             from rhinotape.pagination_audit import run_pagination_audit_cli
 
