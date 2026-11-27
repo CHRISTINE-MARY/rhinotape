@@ -4489,6 +4489,22 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Agent memory audit failures: {details}")
 
+    def assert_valid_a2a(
+        self,
+        *,
+        max_hops: int = 5,
+    ) -> None:
+        """Assert A2A Agent Card discovery, task lifecycle, hop depth, and artifacts are valid."""
+        from rhinotape.a2a_audit import audit_a2a_protocol
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_a2a_protocol(snapshot, max_hops=max_hops)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"A2A protocol audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
