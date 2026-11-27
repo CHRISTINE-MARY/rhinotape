@@ -218,6 +218,15 @@ from rhinotape.telemetry import (
     parse_w3c_traceparent,
 )
 from rhinotape.transport import AsyncTapeTransport, TapeTransport
+from rhinotape.websocket_tape import (
+    RecordingWebSocket,
+    ReplayWebSocket,
+    WSCassette,
+    WSFrame,
+    WSRealtimeSummary,
+    summarize_ws_realtime,
+    ws_tape,
+)
 
 __all__ = [
     "AUTO_PROVIDER_ROUTES",
@@ -270,7 +279,9 @@ __all__ = [
     "Pseudonymizer",
     "RecordedRequest",
     "RecordedResponse",
+    "RecordingWebSocket",
     "ReplayHook",
+    "ReplayWebSocket",
     "RequestMatcher",
     "S3CassetteStore",
     "SARIF_SCHEMA_URL",
@@ -296,6 +307,9 @@ __all__ = [
     "UnmatchedRequestError",
     "Usage",
     "VALID_MATCH_ON",
+    "WSCassette",
+    "WSFrame",
+    "WSRealtimeSummary",
     "__version__",
     "activate_from_env",
     "activate_tape",
@@ -396,6 +410,7 @@ __all__ = [
     "sign_s3_request",
     "sse_chunks_to_eventstream_bytes",
     "summarize_json_diff",
+    "summarize_ws_realtime",
     "tape",
     "tape_from_env",
     "truncate_stream",
@@ -403,4 +418,5 @@ __all__ = [
     "validate_json_schema",
     "wrap_botocore_client",
     "write_lockfile",
+    "ws_tape",
 ]
