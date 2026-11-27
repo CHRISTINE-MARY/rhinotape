@@ -497,6 +497,13 @@ from rhinotape.tool_contracts import (
     render_contracts_text,
     validate_tool_contracts,
 )
+from rhinotape.tool_profiler import (
+    ToolProfileReport,
+    ToolStatsEntry,
+    profile_tool_usage,
+    render_tool_profile_markdown,
+    render_tool_profile_text,
+)
 from rhinotape.trajectory import (
     TrajectoryAnomaly,
     TrajectoryReport,
@@ -679,6 +686,8 @@ __all__ = [
     "ToolCall",
     "ToolContractIssue",
     "ToolContractReport",
+    "ToolProfileReport",
+    "ToolStatsEntry",
     "TrajectoryAnomaly",
     "TrajectoryReport",
     "TrajectoryStep",
@@ -805,6 +814,7 @@ __all__ = [
     "parse_w3c_traceparent",
     "percentile",
     "profile_streams",
+    "profile_tool_usage",
     "pull_cassettes",
     "push_cassettes",
     "redact_body",
@@ -889,6 +899,8 @@ __all__ = [
     "render_stream_profile_text",
     "render_token_budget_markdown",
     "render_token_budget_text",
+    "render_tool_profile_markdown",
+    "render_tool_profile_text",
     "render_trajectory_markdown",
     "render_trajectory_text",
     "render_verify_sarif",
