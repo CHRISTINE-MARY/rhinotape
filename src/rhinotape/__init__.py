@@ -249,6 +249,13 @@ from rhinotape.semantic_diff import (
 from rhinotape.server import AUTO_PROVIDER_ROUTES, TapeReplayServer
 from rhinotape.server_ui import render_live_console_html
 from rhinotape.session import TapeSession, replace_response, tape, use_tape
+from rhinotape.shadow import (
+    ShadowReplayReport,
+    ShadowTurnResult,
+    render_shadow_markdown,
+    render_shadow_text,
+    run_shadow_replay,
+)
 from rhinotape.sqlite_store import (
     CassetteSearchHit,
     SQLiteCassetteStore,
@@ -356,6 +363,8 @@ __all__ = [
     "SUPPORTED_DATASET_FORMATS",
     "SUPPORTED_ENCRYPTION_ALGS",
     "SchemaValidationIssue",
+    "ShadowReplayReport",
+    "ShadowTurnResult",
     "TapeASGIMiddleware",
     "TapeAssertionError",
     "TapeConfig",
@@ -484,6 +493,8 @@ __all__ = [
     "render_quota_text",
     "render_semantic_diff_markdown",
     "render_semantic_diff_text",
+    "render_shadow_markdown",
+    "render_shadow_text",
     "render_trajectory_markdown",
     "render_trajectory_text",
     "render_verify_sarif",
@@ -494,6 +505,7 @@ __all__ = [
     "resolve_signing_key",
     "rewrite_mcp_interaction_id",
     "run_eval_suite",
+    "run_shadow_replay",
     "search_cassettes",
     "sign_s3_request",
     "simulate_quota",

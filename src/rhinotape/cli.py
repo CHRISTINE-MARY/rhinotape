@@ -5457,6 +5457,52 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_shadow = sub.add_parser(
+        "shadow",
+        help="Replay recorded cassette traffic against a shadow/canary endpoint.",
+    )
+    p_shadow.add_argument("cassette", type=Path, help="Baseline cassette file.")
+    p_shadow.add_argument("--target-url", required=True, help="Target canary base URL.")
+    p_shadow.add_argument(
+        "--header",
+        action="append",
+        default=[],
+        dest="headers",
+        help="Extra HTTP header 'Key: Value' or 'Key=Value' (repeatable).",
+    )
+    p_shadow.add_argument("--auth-env", default=None, help="Env var holding Bearer token.")
+    p_shadow.add_argument("--model-override", default=None, help="Override request JSON model.")
+    p_shadow.add_argument(
+        "--min-similarity",
+        type=float,
+        default=0.0,
+        help="Minimum normalized response similarity ratio in [0.0, 1.0].",
+    )
+    p_shadow.add_argument(
+        "--require-tool-parity",
+        action="store_true",
+        help="Fail if shadow tool calls differ from baseline.",
+    )
+    p_shadow.add_argument(
+        "--no-validate-schema",
+        action="store_true",
+        help="Skip validating shadow output against request-declared JSON schema.",
+    )
+    p_shadow.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout in seconds.")
+    p_shadow.add_argument(
+        "--save-candidate",
+        type=Path,
+        default=None,
+        help="Save recorded shadow responses to a candidate cassette file.",
+    )
+    p_shadow.add_argument("--markdown", action="store_true", dest="as_markdown", help="Markdown.")
+    p_shadow.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_shadow.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5471,6 +5517,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "shadow":
+            from rhinotape.shadow import run_shadow_cli
+
+            return run_shadow_cli(
+                args.cassette,
+                target_url=args.target_url,
+                raw_headers=args.headers,
+                auth_env=args.auth_env,
+                model_override=args.model_override,
+                min_similarity=args.min_similarity,
+                require_tool_parity=args.require_tool_parity,
+                no_validate_schema=args.no_validate_schema,
+                timeout_s=args.timeout,
+                save_candidate=args.save_candidate,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "semantic-diff":
             from rhinotape.semantic_diff import run_semantic_diff_cli
 
