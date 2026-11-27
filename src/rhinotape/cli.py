@@ -7302,6 +7302,54 @@ def build_parser() -> argparse.ArgumentParser:
         "--encryption-key", default=None, help="Cassette decryption passphrase."
     )
 
+    p_temp = sub.add_parser(
+        "temporal",
+        help="Verify LTL temporal ordering and precondition contracts across agent traces.",
+    )
+    p_temp.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_temp.add_argument(
+        "--requires",
+        action="append",
+        default=None,
+        help="Require precondition: ACTION=PRECONDITION (repeatable).",
+    )
+    p_temp.add_argument(
+        "--eventually",
+        action="append",
+        default=None,
+        help="Require event occurs at least once (repeatable).",
+    )
+    p_temp.add_argument(
+        "--followed-by",
+        action="append",
+        default=None,
+        help="Require obligation after trigger: TRIGGER=OBLIGATION (repeatable).",
+    )
+    p_temp.add_argument(
+        "--never-after",
+        action="append",
+        default=None,
+        help="Forbid event after boundary: BOUNDARY=FORBIDDEN (repeatable).",
+    )
+    p_temp.add_argument(
+        "--at-most-once",
+        action="append",
+        default=None,
+        help="Ensure event runs at most once per cassette (repeatable).",
+    )
+    p_temp.add_argument(
+        "--rules-file", type=Path, default=None, help="JSON file containing temporal rules."
+    )
+    p_temp.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when violations exist."
+    )
+    p_temp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_temp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_temp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_temp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7316,6 +7364,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "temporal":
+            from rhinotape.temporal_contracts import run_temporal_cli
+
+            return run_temporal_cli(
+                args.target,
+                requires=args.requires,
+                eventually=args.eventually,
+                followed_by=args.followed_by,
+                never_after=args.never_after,
+                at_most_once=args.at_most_once,
+                rules_file=args.rules_file,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "optimize-prefix":
             from rhinotape.prefix_optimizer import run_optimize_prefix_cli
 
