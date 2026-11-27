@@ -5593,6 +5593,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_media = sub.add_parser(
+        "media",
+        help="Inspect or compact inline base64 image/audio payloads inside a cassette.",
+    )
+    p_media.add_argument("target", type=Path, help="Input cassette file.")
+    p_media.add_argument(
+        "--compact",
+        action="store_true",
+        help="Replace large inline media blobs with 1x1 PNG stubs.",
+    )
+    p_media.add_argument(
+        "-o", "--output", type=Path, default=None, help="Output path when --compact is set."
+    )
+    p_media.add_argument(
+        "--min-bytes",
+        type=int,
+        default=1024,
+        help="Minimum decoded attachment size in bytes to compact (default: 1024).",
+    )
+    p_media.add_argument(
+        "--no-rehash",
+        action="store_true",
+        help="Keep original request fingerprints after compaction.",
+    )
+    p_media.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_media.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5607,6 +5638,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "media":
+            from rhinotape.multimodal import run_media_cli
+
+            return run_media_cli(
+                args.target,
+                compact=args.compact,
+                output=args.output,
+                min_bytes=args.min_bytes,
+                no_rehash=args.no_rehash,
+                as_json=args.as_json,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "metrics":
             from rhinotape.metrics import run_metrics_cli
 
