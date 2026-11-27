@@ -3999,6 +3999,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Prompt template hygiene failures: {details}")
 
+    def assert_audio_slo(
+        self,
+        *,
+        max_rtf: float = 1.0,
+        max_tts_latency_ms: float = 5000.0,
+    ) -> None:
+        """Assert STT/TTS/chat-audio turns meet transcript and Real-Time Factor SLOs."""
+        from rhinotape.audio_audit import audit_audio_interactions
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_audio_interactions(
+            snapshot,
+            max_rtf=max_rtf,
+            max_tts_latency_ms=max_tts_latency_ms,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Audio SLO failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
