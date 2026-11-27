@@ -6588,6 +6588,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_tax = sub.add_parser(
+        "taxonomy",
+        help="Classify turns by workload intent and estimate light-tier model rightsizing savings.",
+    )
+    p_tax.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_tax.add_argument(
+        "--light-model",
+        default=None,
+        help="Override target light model for rightsizing recommendations.",
+    )
+    p_tax.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_tax.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_tax.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_tax.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6602,6 +6623,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "taxonomy":
+            from rhinotape.taxonomy import run_taxonomy_cli
+
+            return run_taxonomy_cli(
+                args.target,
+                light_model=args.light_model,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "canary-gate":
             from rhinotape.canary import run_canary_gate_cli
 
