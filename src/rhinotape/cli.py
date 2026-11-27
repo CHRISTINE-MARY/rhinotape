@@ -6988,6 +6988,48 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_pre = sub.add_parser(
+        "pre-commit",
+        help="Validate staged cassettes for size/schema/secrets/PII or install git hooks.",
+    )
+    p_pre.add_argument("files", nargs="*", type=Path, help="Staged cassette file paths.")
+    p_pre.add_argument(
+        "--max-bytes",
+        type=int,
+        default=5_000_000,
+        help="Max allowed staged file byte size (default: 5000000).",
+    )
+    p_pre.add_argument(
+        "--allow-pii",
+        action="store_true",
+        help="Do not fail staged cassettes on PII pattern hits.",
+    )
+    p_pre.add_argument(
+        "--install-hook",
+        type=Path,
+        default=None,
+        help="Repository root where .git/hooks/pre-commit should be installed.",
+    )
+    p_pre.add_argument(
+        "--force", action="store_true", help="Overwrite an existing unmanaged pre-commit hook."
+    )
+    p_pre.add_argument(
+        "--print-pre-commit-yaml",
+        action="store_true",
+        help="Print .pre-commit-config.yaml snippet.",
+    )
+    p_pre.add_argument(
+        "--print-gitattributes",
+        action="store_true",
+        help="Print .gitattributes diff=rhinotape snippet.",
+    )
+    p_pre.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_pre.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -7002,6 +7044,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "pre-commit":
+            from rhinotape.git_hooks import run_pre_commit_cli
+
+            return run_pre_commit_cli(
+                args.files,
+                max_bytes=args.max_bytes,
+                forbid_pii=not args.allow_pii,
+                install_hook=args.install_hook,
+                force=args.force,
+                print_pre_commit_yaml=args.print_pre_commit_yaml,
+                print_gitattributes=args.print_gitattributes,
+                as_json=args.as_json,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "rerank-audit":
             from rhinotape.rerank_audit import run_rerank_audit_cli
 
