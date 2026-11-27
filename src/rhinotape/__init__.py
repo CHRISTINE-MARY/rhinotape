@@ -908,6 +908,13 @@ from rhinotape.tool_profiler import (
     render_tool_profile_markdown,
     render_tool_profile_text,
 )
+from rhinotape.trace_continuity import (
+    TraceContinuityIssue,
+    TraceContinuityReport,
+    audit_trace_continuity,
+    render_trace_markdown,
+    render_trace_text,
+)
 from rhinotape.trajectory import (
     TrajectoryAnomaly,
     TrajectoryReport,
@@ -1226,6 +1233,8 @@ __all__ = [
     "ToolOutputBloatFinding",
     "ToolProfileReport",
     "ToolStatsEntry",
+    "TraceContinuityIssue",
+    "TraceContinuityReport",
     "TrajectoryAnomaly",
     "TrajectoryReport",
     "TrajectoryStep",
@@ -1297,6 +1306,7 @@ __all__ = [
     "audit_template_hygiene",
     "audit_temporal_grounding",
     "audit_tool_catalog",
+    "audit_trace_continuity",
     "audit_transport_security",
     "audit_unicode_integrity",
     "audit_zdr_compliance",
@@ -1619,6 +1629,8 @@ __all__ = [
     "render_tool_diet_text",
     "render_tool_profile_markdown",
     "render_tool_profile_text",
+    "render_trace_markdown",
+    "render_trace_text",
     "render_trajectory_markdown",
     "render_trajectory_text",
     "render_transport_security_markdown",
