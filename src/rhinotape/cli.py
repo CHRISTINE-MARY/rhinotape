@@ -46,6 +46,7 @@ from rhinotape.eval_runner import (
     render_eval_text,
     run_eval_suite,
 )
+from rhinotape.fuzz import FUZZ_POSITIONS, INJECTION_PAYLOADS, fuzz_cassette
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
 from rhinotape.models import (
     CorruptCassetteError,
@@ -104,7 +105,10 @@ _BUILTIN_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("groq_key", re.compile(r"(?<![A-Za-z0-9_-])gsk_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])")),
     ("perplexity_key", re.compile(r"(?<![A-Za-z0-9_-])pplx-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
     ("xai_key", re.compile(r"(?<![A-Za-z0-9_-])xai-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
-    ("pem_private_key", re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")),
+    (
+        "pem_private_key",
+        re.compile(r"-----BEGIN (?:[A-Z0-9]{1,32}(?: [A-Z0-9]{1,32}){0,5} )?PRIVATE KEY-----"),
+    ),
     (
         "bearer_token",
         re.compile(r"(?i)\bBearer\s+(?!\[REDACTED\]|REDACTED|<REDACTED>)[A-Za-z0-9._~+/=-]{16,}"),
@@ -3142,6 +3146,83 @@ def _cmd_eval(
     return 0 if report.failed_cases == 0 else 1
 
 
+def _cmd_fuzz(
+    source: Path,
+    *,
+    output_dir: Path,
+    payloads: list[str] | None = None,
+    position: str = "append",
+    force: bool = False,
+) -> int:
+    """Generate prompt-injection / red-team fuzzed cassette variants from a source cassette."""
+    if not source.is_file():
+        print(f"Error: cassette file not found: {source}", file=sys.stderr)
+        return 1
+    if position not in FUZZ_POSITIONS:
+        valid_pos = ", ".join(FUZZ_POSITIONS)
+        print(
+            f"Error: invalid --position {position!r}; expected one of: {valid_pos}.",
+            file=sys.stderr,
+        )
+        return 1
+    if output_dir.exists() and not output_dir.is_dir():
+        print(
+            f"Error: output path exists and is not a directory: {output_dir}",
+            file=sys.stderr,
+        )
+        return 1
+
+    selected: list[str] | None = None
+    if payloads is not None:
+        raw_items = _parse_csv_flags(payloads)
+        if not raw_items:
+            print(
+                "Error: --payloads must specify at least one non-empty payload.",
+                file=sys.stderr,
+            )
+            return 1
+        expanded: list[str] = []
+        seen: set[str] = set()
+        for item in raw_items:
+            if item.lower() == "all":
+                for preset_name in INJECTION_PAYLOADS:
+                    if preset_name not in seen:
+                        seen.add(preset_name)
+                        expanded.append(preset_name)
+            elif item not in seen:
+                seen.add(item)
+                expanded.append(item)
+        selected = expanded
+
+    cassette = Cassette.load(source)
+    try:
+        variants = fuzz_cassette(
+            cassette,
+            payloads=selected,
+            position=position,
+            output_dir=output_dir,
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if not force:
+        for variant in variants:
+            if variant.path.exists() or variant.path.is_symlink():
+                print(
+                    f"Error: destination file already exists: {variant.path} "
+                    "(pass --force to overwrite).",
+                    file=sys.stderr,
+                )
+                return 1
+
+    for variant in variants:
+        variant.save()
+
+    print(f"Generated {len(variants)} fuzzed cassette(s) in {output_dir}.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -3899,6 +3980,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="Overwrite destination file if it already exists.",
     )
 
+    p_fuzz = sub.add_parser(
+        "fuzz",
+        help="Generate indirect prompt-injection & red-team fuzzed cassette variants.",
+    )
+    p_fuzz.add_argument("source", type=Path, help="Source .tape.json(.gz) cassette file.")
+    p_fuzz.add_argument(
+        "-o",
+        "--output-dir",
+        dest="output_dir",
+        type=Path,
+        required=True,
+        help="Output directory for generated fuzzed cassettes.",
+    )
+    p_fuzz.add_argument(
+        "--payloads",
+        action="append",
+        default=None,
+        help="Comma-separated payload preset names (or 'all'). Defaults to all presets.",
+    )
+    p_fuzz.add_argument(
+        "--position",
+        default="append",
+        help="Injection position: append, prepend, or replace (default: append).",
+    )
+    p_fuzz.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite destination cassette files if they already exist.",
+    )
+
     return parser
 
 
@@ -4101,6 +4212,14 @@ def main(argv: list[str] | None = None) -> int:
                 fmt=args.fmt,
                 output=args.output,
                 min_pass_rate=args.min_pass_rate,
+            )
+        if args.command == "fuzz":
+            return _cmd_fuzz(
+                args.source,
+                output_dir=args.output_dir,
+                payloads=args.payloads,
+                position=args.position,
+                force=args.force,
             )
     except (TapeError, re.error) as exc:
         print(f"Error: {exc}", file=sys.stderr)

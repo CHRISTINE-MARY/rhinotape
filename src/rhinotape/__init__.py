@@ -29,6 +29,12 @@ from rhinotape.eval_runner import (
     render_eval_text,
     run_eval_suite,
 )
+from rhinotape.fuzz import (
+    INJECTION_PAYLOADS,
+    fuzz_cassette,
+    fuzz_tool_arguments,
+    inject_prompt_injection,
+)
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
 from rhinotape.html_report import render_html_report
 from rhinotape.integrations import (
@@ -125,6 +131,7 @@ __all__ = [
     "GenericHTTPRequest",
     "GenericHTTPResponse",
     "GlobalTapeHandle",
+    "INJECTION_PAYLOADS",
     "Interaction",
     "LLMCallSummary",
     "MATCH_PATH_AND_BODY",
@@ -171,11 +178,14 @@ __all__ = [
     "evaluate_compare_gates",
     "fail_first",
     "fail_nth",
+    "fuzz_cassette",
+    "fuzz_tool_arguments",
     "generate_pytest_code",
     "get_deprecation_notice",
     "handle_generic_request",
     "handle_generic_request_async",
     "inject_latency",
+    "inject_prompt_injection",
     "load_eval_suite",
     "load_pricing_file",
     "make_async_httpx_client",
