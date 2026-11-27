@@ -3826,6 +3826,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Unicode integrity issues detected: {details}")
 
+    def assert_moderation_clean(
+        self,
+        *,
+        require_moderation: bool = False,
+        score_threshold: float = 0.50,
+    ) -> None:
+        """Assert moderation gates are not bypassed and outputs/scores stay safe."""
+        from rhinotape.moderation import audit_moderation
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_moderation(
+            snapshot,
+            require_moderation=require_moderation,
+            score_threshold=score_threshold,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Moderation audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
