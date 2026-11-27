@@ -6327,6 +6327,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_comp = sub.add_parser(
+        "compliance",
+        help="Generate SOC2, NIST AI RMF, and EU AI Act audit dossier and Model BOM.",
+    )
+    p_comp.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_comp.add_argument(
+        "--require-signed",
+        action="store_true",
+        help="Require valid HMAC-SHA256 signature on every audited cassette.",
+    )
+    p_comp.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit 1 when any compliance control fails.",
+    )
+    p_comp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown dossier."
+    )
+    p_comp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_comp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_comp.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6341,6 +6367,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "compliance":
+            from rhinotape.compliance import run_compliance_cli
+
+            return run_compliance_cli(
+                args.target,
+                require_signed=args.require_signed,
+                strict=args.strict,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "bench":
             from rhinotape.loadtest import run_bench_cli
 
