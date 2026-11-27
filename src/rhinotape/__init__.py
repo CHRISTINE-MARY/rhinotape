@@ -417,6 +417,13 @@ from rhinotape.rubric import (
     render_rubric_markdown,
     render_rubric_text,
 )
+from rhinotape.sampling import (
+    SamplingHygieneReport,
+    SamplingIssue,
+    audit_sampling_hygiene,
+    render_sampling_markdown,
+    render_sampling_text,
+)
 from rhinotape.sarif import (
     SARIF_SCHEMA_URL,
     SARIF_VERSION,
@@ -701,6 +708,8 @@ __all__ = [
     "SUPPORTED_DATASET_FORMATS",
     "SUPPORTED_ENCRYPTION_ALGS",
     "SUPPORTED_TRANSPILE_TARGETS",
+    "SamplingHygieneReport",
+    "SamplingIssue",
     "SchemaValidationIssue",
     "SemanticCacheReport",
     "ShadowReplayReport",
@@ -760,6 +769,7 @@ __all__ = [
     "audit_mcp_security",
     "audit_media",
     "audit_rag_context",
+    "audit_sampling_hygiene",
     "build_lockfile",
     "build_suite_dashboard_summary",
     "build_verify_sarif",
@@ -941,6 +951,8 @@ __all__ = [
     "render_refcheck_text",
     "render_rubric_markdown",
     "render_rubric_text",
+    "render_sampling_markdown",
+    "render_sampling_text",
     "render_semantic_diff_markdown",
     "render_semantic_diff_text",
     "render_semcache_markdown",
