@@ -103,6 +103,13 @@ from rhinotape.grounding import (
     render_grounding_text,
     verify_grounding,
 )
+from rhinotape.guardrails import (
+    GuardrailFinding,
+    GuardrailReport,
+    render_guardrails_markdown,
+    render_guardrails_text,
+    scan_guardrails,
+)
 from rhinotape.heal import find_heal_candidate, rehash_cassette
 from rhinotape.html_report import render_html_report
 from rhinotape.importers import (
@@ -325,6 +332,8 @@ __all__ = [
     "GlobalTapeHandle",
     "GroundingIssue",
     "GroundingReport",
+    "GuardrailFinding",
+    "GuardrailReport",
     "HTTPCassetteStore",
     "INJECTION_PAYLOADS",
     "InstrumentedClientHandle",
@@ -494,6 +503,8 @@ __all__ = [
     "render_finops_text",
     "render_grounding_markdown",
     "render_grounding_text",
+    "render_guardrails_markdown",
+    "render_guardrails_text",
     "render_html_report",
     "render_live_console_html",
     "render_mermaid_graph",
@@ -517,6 +528,7 @@ __all__ = [
     "rewrite_mcp_interaction_id",
     "run_eval_suite",
     "run_shadow_replay",
+    "scan_guardrails",
     "search_cassettes",
     "sign_s3_request",
     "simulate_quota",

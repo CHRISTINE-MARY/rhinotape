@@ -3427,6 +3427,27 @@ class TapeSession:
             errs = [iss.message for iss in report.issues if iss.severity == "error"]
             raise TapeAssertionError(f"Tool contract validation failed: {'; '.join(errs[:5])}")
 
+    def assert_guardrails(
+        self,
+        *,
+        canary_tokens: Sequence[str] = (),
+        allowed_domains: Sequence[str] = (),
+        check_system_prompt_leak: bool = True,
+    ) -> None:
+        """Assert assistant outputs and tool args contain no SSRF/CMDi/XSS/exfil/leaks."""
+        from rhinotape.guardrails import scan_guardrails
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = scan_guardrails(
+            snapshot,
+            canary_tokens=canary_tokens,
+            allowed_domains=allowed_domains,
+            check_system_prompt_leak=check_system_prompt_leak,
+        )
+        if not report.passed:
+            summary = "; ".join(f"{f.category}: {f.detail}" for f in report.findings[:5])
+            raise TapeAssertionError(f"Security guardrail scan failed: {summary}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
