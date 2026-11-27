@@ -84,6 +84,7 @@ from rhinotape.scrubbing import (
     scrub_url,
     validate_match_on,
 )
+from rhinotape.sdk_adapters import InstrumentedClientHandle, instrument_sdk_client
 from rhinotape.stores import CassetteStore
 from rhinotape.urllib_adapter import acquire_urllib_patch, release_urllib_patch
 
@@ -1221,6 +1222,7 @@ class TapeSession:
         self._aiohttp_patch_acquired = False
         self._urllib_patch_acquired = False
         self._botocore_patch_acquired = False
+        self._instrumented_handles: list[Any] = []
 
     # --- Lifecycle ---------------------------------------------------------
 
@@ -1454,7 +1456,14 @@ class TapeSession:
 
     def _finalize(self, *, exc_occurred: bool = False) -> None:
         try:
-            self._uninstall_httpx_patch()
+            try:
+                self._uninstall_httpx_patch()
+            finally:
+                with self._lock:
+                    handles = list(self._instrumented_handles)
+                    self._instrumented_handles.clear()
+                for handle in reversed(handles):
+                    handle.restore()
         finally:
             with self._lock:
                 self._active = False
@@ -3389,6 +3398,13 @@ class TapeSession:
         if not report.passed:
             summary = "; ".join(iss.detail for iss in report.issues[:5])
             raise TapeAssertionError(f"Grounding verification failed: {summary}")
+
+    def instrument(self, client: Any) -> InstrumentedClientHandle:
+        """Instrument a specific httpx or duck-typed LLM SDK client for this session."""
+        handle = instrument_sdk_client(client, self)
+        with self._lock:
+            self._instrumented_handles.append(handle)
+        return handle
 
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:

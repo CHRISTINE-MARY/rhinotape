@@ -237,6 +237,7 @@ from rhinotape.scrubbing import (
     resolve_pii_patterns,
     summarize_json_diff,
 )
+from rhinotape.sdk_adapters import InstrumentedClientHandle, instrument_sdk_client
 from rhinotape.server import AUTO_PROVIDER_ROUTES, TapeReplayServer
 from rhinotape.server_ui import render_live_console_html
 from rhinotape.session import TapeSession, replace_response, tape, use_tape
@@ -303,6 +304,7 @@ __all__ = [
     "GroundingReport",
     "HTTPCassetteStore",
     "INJECTION_PAYLOADS",
+    "InstrumentedClientHandle",
     "Interaction",
     "LLMCallSummary",
     "LOCKFILE_NAME",
@@ -416,6 +418,7 @@ __all__ = [
     "import_trace",
     "inject_latency",
     "inject_prompt_injection",
+    "instrument_sdk_client",
     "is_encrypted_cassette_path",
     "is_encrypted_envelope",
     "is_mcp_jsonrpc_body",
