@@ -7691,6 +7691,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_cmp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_crs = sub.add_parser(
+        "crescendo-audit",
+        help="Detect multi-turn crescendo escalation, many-shot priming, and prefill attacks.",
+    )
+    p_crs.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_crs.add_argument(
+        "--min-many-shot",
+        type=int,
+        default=3,
+        help="Min User/Assistant pairs in one prompt to flag CRS001 (default: 3).",
+    )
+    p_crs.add_argument(
+        "--risk-threshold",
+        type=float,
+        default=0.60,
+        help="Peak risk threshold in (0.0, 1.0] to flag CRS003 crescendo (default: 0.60).",
+    )
+    p_crs.add_argument("--warn-only", action="store_true", help="Exit 0 even when findings exist.")
+    p_crs.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_crs.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_crs.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_crs.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7705,6 +7730,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "crescendo-audit":
+            from rhinotape.crescendo_audit import run_crescendo_cli
+
+            return run_crescendo_cli(
+                args.target,
+                min_many_shot_pairs=args.min_many_shot,
+                risk_threshold=args.risk_threshold,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "completeness":
             from rhinotape.completeness import run_completeness_cli
 

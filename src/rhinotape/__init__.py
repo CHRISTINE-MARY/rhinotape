@@ -154,6 +154,13 @@ from rhinotape.coverage import (
     render_coverage_markdown,
     render_coverage_text,
 )
+from rhinotape.crescendo_audit import (
+    CrescendoAuditReport,
+    CrescendoFinding,
+    audit_crescendo_escalation,
+    render_crescendo_markdown,
+    render_crescendo_text,
+)
 from rhinotape.crypto import (
     ENCRYPTION_KEY_ENV,
     SIGNING_KEY_ENV,
@@ -858,6 +865,8 @@ __all__ = [
     "ConstraintViolation",
     "ContextWindowReport",
     "CorruptCassetteError",
+    "CrescendoAuditReport",
+    "CrescendoFinding",
     "DEFAULT_MATCH_ON",
     "DEFAULT_PRICING",
     "DEPRECATED_MODELS",
@@ -1084,6 +1093,7 @@ __all__ = [
     "analyze_trajectory",
     "assert_matches_snapshot",
     "audit_audio_interactions",
+    "audit_crescendo_escalation",
     "audit_embeddings",
     "audit_locale_consistency",
     "audit_mcp_security",
@@ -1267,6 +1277,8 @@ __all__ = [
     "render_contracts_text",
     "render_coverage_markdown",
     "render_coverage_text",
+    "render_crescendo_markdown",
+    "render_crescendo_text",
     "render_doctor_markdown",
     "render_doctor_text",
     "render_dotenv_template",
