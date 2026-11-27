@@ -3624,6 +3624,16 @@ class TapeSession:
         if not report.passed:
             raise TapeAssertionError("; ".join(report.warnings))
 
+    def assert_no_prompt_injection(self, *, scan_tool_results: bool = True) -> None:
+        """Assert untrusted inbound user/RAG/tool inputs pass prompt-injection shield."""
+        from rhinotape.prompt_shield import scan_prompt_shield
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = scan_prompt_shield(snapshot, scan_tool_results=scan_tool_results)
+        if not report.passed:
+            details = "; ".join(f"{f.rule_id}: {f.detail}" for f in report.findings)
+            raise TapeAssertionError(f"Prompt injection detected: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

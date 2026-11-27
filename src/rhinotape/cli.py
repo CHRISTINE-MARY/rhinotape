@@ -6269,6 +6269,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_shield = sub.add_parser(
+        "shield",
+        help="Scan inbound user prompts, RAG docs, and tool results for prompt injection.",
+    )
+    p_shield.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_shield.add_argument(
+        "--no-tool-results",
+        action="store_true",
+        help="Skip scanning tool result payloads inside conversation history.",
+    )
+    p_shield.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when findings occur."
+    )
+    p_shield.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_shield.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_shield.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_shield.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6283,6 +6307,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "shield":
+            from rhinotape.prompt_shield import run_shield_cli
+
+            return run_shield_cli(
+                args.target,
+                scan_tool_results=not args.no_tool_results,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "cache-sim":
             from rhinotape.semcache import run_cache_sim_cli
 
