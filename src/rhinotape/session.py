@@ -3467,6 +3467,18 @@ class TapeSession:
             include_thinking=include_thinking,
         )
 
+    def assert_failover_recovered(self) -> None:
+        """Assert any HTTP >=400 turn in this session was followed by a recovering 2xx/3xx turn."""
+        from rhinotape.router_sim import analyze_failover_resilience
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_failover_resilience(snapshot)
+        if not report.passed:
+            raise TapeAssertionError(
+                f"Failover check failed: {report.unrecovered_failures} "
+                "unrecovered HTTP error turn(s)."
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
