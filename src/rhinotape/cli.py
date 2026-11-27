@@ -5961,6 +5961,51 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_cov = sub.add_parser(
+        "coverage",
+        help="Analyze suite provider/model/tool coverage, exact duplicates, empty, and orphans.",
+    )
+    p_cov.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_cov.add_argument(
+        "--tests-dir",
+        type=Path,
+        default=None,
+        help="Optional test directory scanned to detect unreferenced orphan cassettes.",
+    )
+    p_cov.add_argument(
+        "--require-tool",
+        dest="required_tools",
+        action="append",
+        default=[],
+        help="Required tool name expected in suite coverage (repeatable).",
+    )
+    p_cov.add_argument(
+        "--require-stream", action="store_true", help="Fail if no cassette exercises SSE streaming."
+    )
+    p_cov.add_argument(
+        "--fail-on-empty", action="store_true", help="Fail if any empty cassettes exist."
+    )
+    p_cov.add_argument(
+        "--fail-on-duplicates",
+        action="store_true",
+        help="Fail if duplicate identical-hash cassettes exist.",
+    )
+    p_cov.add_argument(
+        "--fail-on-orphans",
+        action="store_true",
+        help="Fail if any cassette is unreferenced under --tests-dir.",
+    )
+    p_cov.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cov.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_cov.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cov.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5975,6 +6020,22 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "coverage":
+            from rhinotape.coverage import run_coverage_cli
+
+            return run_coverage_cli(
+                args.target,
+                tests_dir=args.tests_dir,
+                required_tools=args.required_tools,
+                require_stream=args.require_stream,
+                fail_on_empty=args.fail_on_empty,
+                fail_on_duplicates=args.fail_on_duplicates,
+                fail_on_orphans=args.fail_on_orphans,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "mcp-audit":
             from rhinotape.mcp_audit import run_mcp_audit_cli
 

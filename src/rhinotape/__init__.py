@@ -69,6 +69,13 @@ from rhinotape.context_window import (
     render_context_text,
     resolve_context_window,
 )
+from rhinotape.coverage import (
+    CassetteCoverageEntry,
+    SuiteCoverageReport,
+    analyze_suite_coverage,
+    render_coverage_markdown,
+    render_coverage_text,
+)
 from rhinotape.crypto import (
     ENCRYPTION_KEY_ENV,
     SIGNING_KEY_ENV,
@@ -411,6 +418,7 @@ __all__ = [
     "CacheOpportunity",
     "Cassette",
     "CassetteBuilder",
+    "CassetteCoverageEntry",
     "CassettePairComparison",
     "CassetteSearchHit",
     "CassetteSemanticDiff",
@@ -507,6 +515,7 @@ __all__ = [
     "SnapshotMismatchError",
     "StreamProfileReport",
     "StreamTurnProfile",
+    "SuiteCoverageReport",
     "TapeASGIMiddleware",
     "TapeAssertionError",
     "TapeConfig",
@@ -539,6 +548,7 @@ __all__ = [
     "activate_tape",
     "analyze_failover_resilience",
     "analyze_finops",
+    "analyze_suite_coverage",
     "analyze_trajectory",
     "assert_matches_snapshot",
     "audit_mcp_security",
@@ -644,6 +654,8 @@ __all__ = [
     "render_context_text",
     "render_contracts_markdown",
     "render_contracts_text",
+    "render_coverage_markdown",
+    "render_coverage_text",
     "render_eval_junit",
     "render_eval_markdown",
     "render_eval_text",
