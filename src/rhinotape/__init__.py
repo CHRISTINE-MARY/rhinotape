@@ -88,6 +88,13 @@ from rhinotape.fuzz import (
     inject_prompt_injection,
 )
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
+from rhinotape.grounding import (
+    GroundingIssue,
+    GroundingReport,
+    render_grounding_markdown,
+    render_grounding_text,
+    verify_grounding,
+)
 from rhinotape.heal import find_heal_candidate, rehash_cassette
 from rhinotape.html_report import render_html_report
 from rhinotape.importers import (
@@ -271,6 +278,8 @@ __all__ = [
     "GenericHTTPRequest",
     "GenericHTTPResponse",
     "GlobalTapeHandle",
+    "GroundingIssue",
+    "GroundingReport",
     "HTTPCassetteStore",
     "INJECTION_PAYLOADS",
     "Interaction",
@@ -420,6 +429,8 @@ __all__ = [
     "render_eval_text",
     "render_finops_markdown",
     "render_finops_text",
+    "render_grounding_markdown",
+    "render_grounding_text",
     "render_html_report",
     "render_live_console_html",
     "render_mermaid_graph",
@@ -446,6 +457,7 @@ __all__ = [
     "truncate_stream",
     "use_tape",
     "validate_json_schema",
+    "verify_grounding",
     "wrap_botocore_client",
     "write_lockfile",
     "ws_tape",
