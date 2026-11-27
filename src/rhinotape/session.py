@@ -4528,6 +4528,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Sandbox execution audit failures: {details}")
 
+    def assert_valid_responses_chain(
+        self,
+        *,
+        allow_external_root: bool = True,
+        max_chained_role_messages: int = 3,
+        strict_incomplete: bool = False,
+    ) -> None:
+        """Assert /v1/responses chains, tool call outputs, and completion statuses are valid."""
+        from rhinotape.responses_audit import audit_responses_chain
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_responses_chain(
+            snapshot,
+            allow_external_root=allow_external_root,
+            max_chained_role_messages=max_chained_role_messages,
+            strict_incomplete=strict_incomplete,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Responses chain audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

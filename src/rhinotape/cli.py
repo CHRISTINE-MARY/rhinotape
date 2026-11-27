@@ -8444,6 +8444,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_sbx.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_sbx.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_rsp = sub.add_parser(
+        "responses-audit",
+        help="Audit stateful /v1/responses chains, tool call_id pairing, and completion status.",
+    )
+    p_rsp.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_rsp.add_argument(
+        "--disallow-external-root",
+        action="store_false",
+        dest="allow_external_root",
+        help="Reject initial previous_response_id or call_id not emitted earlier in cassette.",
+    )
+    p_rsp.add_argument(
+        "--max-chained-role-messages",
+        type=int,
+        default=3,
+        help="Maximum role messages permitted alongside previous_response_id (default: 3).",
+    )
+    p_rsp.add_argument(
+        "--strict-incomplete",
+        action="store_true",
+        help="Treat RSP004 incomplete response statuses as hard errors.",
+    )
+    p_rsp.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_rsp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_rsp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_rsp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_rsp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8458,6 +8488,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "responses-audit":
+            from rhinotape.responses_audit import run_responses_audit_cli
+
+            return run_responses_audit_cli(
+                args.target,
+                allow_external_root=args.allow_external_root,
+                max_chained_role_messages=args.max_chained_role_messages,
+                strict_incomplete=args.strict_incomplete,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "sandbox-audit":
             from rhinotape.sandbox_audit import run_sandbox_audit_cli
 
