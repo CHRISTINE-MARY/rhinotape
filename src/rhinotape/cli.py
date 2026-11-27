@@ -7742,6 +7742,47 @@ def build_parser() -> argparse.ArgumentParser:
     p_img.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_img.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_quar = sub.add_parser(
+        "quarantine",
+        help="Analyze multi-run eval flakiness and enforce expiring quarantine manifests.",
+    )
+    p_quar.add_argument(
+        "--run",
+        action="append",
+        dest="runs",
+        type=Path,
+        required=True,
+        help="Path to a JUnit XML or JSON eval run file (repeatable).",
+    )
+    p_quar.add_argument(
+        "--manifest", type=Path, default=None, help="Existing quarantine manifest JSON."
+    )
+    p_quar.add_argument(
+        "--write-manifest",
+        type=Path,
+        default=None,
+        help="Write expiring quarantine manifest JSON for detected flaky cases.",
+    )
+    p_quar.add_argument(
+        "--ttl-days", type=int, default=14, help="Quarantine entry expiry TTL days (default: 14)."
+    )
+    p_quar.add_argument(
+        "--reference-date",
+        default=None,
+        help="ISO date YYYY-MM-DD used to evaluate quarantine expirations.",
+    )
+    p_quar.add_argument(
+        "--allow-flaky",
+        action="store_true",
+        help="Do not fail CI on unquarantined flaky cases (consistent fails still fail).",
+    )
+    p_quar.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_quar.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_quar.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_quar.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+
     return parser
 
 
@@ -7756,6 +7797,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "quarantine":
+            from rhinotape.quarantine import run_quarantine_cli
+
+            return run_quarantine_cli(
+                args.runs,
+                manifest=args.manifest,
+                write_manifest=args.write_manifest,
+                ttl_days=args.ttl_days,
+                reference_date=args.reference_date,
+                allow_flaky=args.allow_flaky,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+            )
         if args.command == "image-audit":
             from rhinotape.image_audit import run_image_audit_cli
 
