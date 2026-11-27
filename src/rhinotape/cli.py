@@ -6236,6 +6236,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_cache = sub.add_parser(
+        "cache-sim",
+        help="Simulate exact + fuzzy semantic response cache hit rate and savings.",
+    )
+    p_cache.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_cache.add_argument(
+        "--threshold",
+        type=float,
+        default=0.85,
+        help="Semantic Jaccard similarity threshold in (0, 1] (default: 0.85).",
+    )
+    p_cache.add_argument(
+        "--max-entries",
+        type=int,
+        default=1000,
+        help="Maximum LRU cache capacity (default: 1000).",
+    )
+    p_cache.add_argument(
+        "--exact-only",
+        action="store_true",
+        help="Disable fuzzy semantic matching and simulate exact normalized hits only.",
+    )
+    p_cache.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cache.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_cache.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cache.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6250,6 +6283,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "cache-sim":
+            from rhinotape.semcache import run_cache_sim_cli
+
+            return run_cache_sim_cli(
+                args.target,
+                similarity_threshold=args.threshold,
+                max_entries=args.max_entries,
+                exact_only=args.exact_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "doctor":
             from rhinotape.doctor import run_doctor_cli
 
