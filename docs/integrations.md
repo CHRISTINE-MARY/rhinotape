@@ -405,3 +405,78 @@ services:
 ```
 
 `rhinotape serve` handles `SIGTERM` cleanly so Docker Compose and CI jobs shut down gracefully.
+
+---
+
+## 10. AWS Bedrock (`botocore`), MCP, ASGI Sampling & Remote CAS Stores
+
+### AWS Bedrock (`botocore` + Binary EventStream)
+
+Record and replay `boto3.client("bedrock-runtime")` calls (`converse`, `converse_stream`, `invoke_model_with_response_stream`) with full SigV4 volatile header stripping (`Authorization`, `X-Amz-Date`, `X-Amz-Security-Token`, `amz-sdk-invocation-id`):
+
+```python
+import boto3
+from rhinotape import wrap_botocore_client, tape
+
+# Option A: Context-isolated global botocore patch
+with tape("tapes/bedrock.tape.json", mode="once", patch_botocore=True) as session:
+    br = boto3.client("bedrock-runtime", region_name="us-east-1")
+    resp = br.converse_stream(modelId="us.anthropic.claude-3-5-sonnet-20241022-v2:0", messages=[...])
+
+# Option B: Wrap a specific botocore client without global patching
+br = wrap_botocore_client(boto3.client("bedrock-runtime", region_name="us-east-1"), session)
+```
+
+### Model Context Protocol (MCP HTTP/SSE & Stdio)
+
+```bash
+# Record/replay line-delimited JSON-RPC 2.0 MCP stdio servers cleanly:
+rhinotape mcp-proxy --tape tapes/mcp_tools.tape.json --mode once --redact-pii -- python my_mcp_server.py
+```
+
+```python
+from rhinotape import MCPStdioProxy, match_mcp_jsonrpc, fail_mcp_tool, tape
+
+with tape(
+    "tapes/mcp_http.tape.json",
+    mode="replay",
+    custom_matcher=match_mcp_jsonrpc(),
+    on_replay=fail_mcp_tool("delete_row", code=-32001, message="Permission denied"),
+) as session:
+    ...
+    session.assert_mcp_tool_called("search_docs", arguments_subset={"env": "prod"})
+    session.assert_mcp_no_errors()
+
+with MCPStdioProxy("tapes/mcp_tools.tape.json", mode="replay") as proxy:
+    reply_line = proxy.handle_line('{"jsonrpc":"2.0","id":42,"method":"tools/list"}')
+```
+
+### Production ASGI Traffic Sampling & Error-Only Capture
+
+```python
+from rhinotape import TapeASGIMiddleware, TapeConfig, TapeMode
+
+app.add_middleware(
+    TapeASGIMiddleware,
+    config=TapeConfig(tape_dir="tapes/prod", mode=TapeMode.RECORD, redact_pii=True),
+    sample_rate=0.05,          # record 5% of incoming HTTP requests
+    record_only_on_error=True, # discard HTTP < 500 sessions; persist 5xx & unhandled exceptions
+)
+```
+
+### Multi-Upstream Proxy, Live Web UI & Remote CAS Stores
+
+```bash
+# Multi-provider proxy (/openai, /anthropic, /gemini, /cohere, /ollama) + live Web UI + auth
+rhinotape serve tapes/ --auto-routes --mode once --ui --admin-token "$RHINOTAPE_ADMIN_TOKEN"
+```
+
+```python
+from rhinotape import FileCassetteStore, S3CassetteStore, TieredCassetteStore
+
+store = TieredCassetteStore(
+    local=FileCassetteStore("tapes/cache"),
+    remote=S3CassetteStore("ci-cassettes", prefix="llm", encryption_key="team-secret"),
+    write_through=True,
+)
+```

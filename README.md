@@ -57,9 +57,10 @@ flowchart LR
 
 ```bash
 pip install rhinotape
-# Optional HTTP adapters (zero extra core bloat):
+# Optional HTTP / crypto extras (zero extra core bloat):
 pip install "rhinotape[requests]"
 pip install "rhinotape[aiohttp]"
+pip install "rhinotape[crypto]"
 # Or with uv:
 uv add --dev rhinotape
 ```
@@ -189,7 +190,8 @@ async def chat():
 | **Google Gemini / Vertex AI** | `:generateContent`, `:streamGenerateContent` | Yes | Yes | Yes | Yes | Yes |
 | **Cohere** | `/v2/chat`, `/v1/chat` | Yes | Yes | Yes | — | — |
 | **Ollama** | `/api/chat`, `/api/generate` | Yes | Yes | Yes | Yes | — |
-| **AWS Bedrock** | Converse API | Yes | — | Yes | — | Yes |
+| **AWS Bedrock** | Converse, ConverseStream, InvokeWithResponseStream | Yes | Yes (EventStream) | Yes | Yes | Yes |
+| **MCP (JSON-RPC 2.0)** | Streamable HTTP/SSE & stdio (`MCPStdioProxy`) | Yes | Yes | Yes | — | — |
 
 Custom & private model pricing is supported via `custom_pricing={...}` or `RHINOTAPE_PRICING_FILE=pricing.json`.
 
@@ -202,6 +204,7 @@ Custom & private model pricing is supported via `custom_pricing={...}` or `RHINO
 - **Composable Matchers & Semantic Diffs:** Presets (`MATCH_STRICT`, `MATCH_RELAXED`, `MATCH_PATH_AND_BODY`), `ignore_fields`, `ignore_query_params`, `ignore_json_array_order`, `match_headers`, combinators (`match_all`, `match_any`, `match_json_subset`, `match_json_regex`, `match_header_equals`, `match_fuzzy_text`), and semantic JSON key-path diffs on mismatch.
 - **27+ Built-in Assertions:** `assert_cost_under`, `assert_max_cost_per_call`, `assert_tokens_under`, `assert_max_tokens_per_call`, `assert_reasoning_tokens_under`, `assert_cached_tokens_at_least`, `assert_cache_hit_rate_at_least`, `assert_json_output`, `assert_text_contains`, `assert_text_matches`, `assert_thinking_present`, `assert_streamed`, `assert_not_streamed`, `assert_status_codes`, `assert_model`, `assert_provider`, `assert_tool_called`, `assert_no_tool_called`, `assert_tool_call_count`, `assert_tool_args`, `assert_tool_sequence`, `assert_no_tool_loop`, `assert_tool_recovery`, `assert_call_count`, `assert_no_errors`, `assert_no_unused_interactions`, `assert_max_latency_ms`.
 - **Chaos, Circuit Breakers & Model Lifecycle:** `fail_nth`, `fail_first`, `inject_latency`, `corrupt_json_body`, `truncate_stream`, `chain_replay_hooks`, `replace_response`, concurrency-safe `max_interactions` / `max_cost_usd` guardrails, `compare_cassettes()` A/B migration reports, and `DEPRECATED_MODELS` / `get_deprecation_notice()` lifecycle checks.
+- **Enterprise Production Suite (v1.0.0):** Authenticated cassette encryption (`.tape.json.enc` with zero-dependency `stdlib-etm-sha256` or optional `aes-256-gcm` + HMAC-SHA256 signing), AWS Bedrock binary `EventStream` + `botocore` adapter, MCP JSON-RPC 2.0 HTTP & stdio proxy (`MCPStdioProxy`), semantic prompt-drift matchers & auto-healing (`heal=True`), streaming TTFT & tok/s SLA assertions (`assert_ttft_under`, `assert_tps_at_least`, `assert_p95_latency_under`), time-travel session branching (`fork_at`), red-team prompt-injection fuzzing (`fuzz_cassette`), declarative `.toml`/`.json` eval suites (`run_eval_suite`), multi-upstream proxy + live Web UI + SSRF/Bearer auth (`--auto-routes --ui --admin-token`), OASIS SARIF v2.1.0 security verification, HTTP/S3 CAS stores (`HTTPCassetteStore`, `S3CassetteStore`, `TieredCassetteStore`, `tapes.lock.json`), and HAR/OTel/JSONL importers (`import_trace`).
 
 ---
 
@@ -237,12 +240,23 @@ rhinotape split combined.tape.json -o split_dir/
 rhinotape convert tests/tapes --to gzip --delete-source
 rhinotape prune tests/tapes --tests-dir tests/ --older-than-days 30
 
-# Export reports (Markdown, CSV, HAR 1.2, HTML, JUnit XML, OTLP JSON, Batch JSONL), serve & run
+# Security, encryption, prompt healing, fuzzing & declarative eval gates
+rhinotape verify tests/tapes --check-secrets --check-pii --verify-signatures --format sarif -o rhinotape.sarif
+rhinotape encrypt tests/tapes --key-env RHINOTAPE_ENCRYPTION_KEY --delete-source
+rhinotape heal tests/tapes --ignore-fields metadata.trace_id
+rhinotape eval eval_suite.toml --format markdown --min-pass-rate 100
+rhinotape fuzz tests/tapes/agent.tape.json -o tests/fuzz_tapes/
+rhinotape fork tests/tapes/agent.tape.json --at 2 -o tests/tapes/branch.tape.json
+
+# Export / import reports (HAR 1.2, OTLP JSON, Batch JSONL, HTML, JUnit), MCP, CAS sync & proxy UI
 rhinotape export tests/tapes --format html -o trace.html
 rhinotape export tests/tapes --format otel -o traces.otel.json
 rhinotape export tests/tapes --format jsonl -o evals.jsonl
-rhinotape export tests/tapes --format junit -o junit.xml
-rhinotape serve tests/tapes/agent.tape.json --mode once --upstream https://api.openai.com --cors --redact-pii
+rhinotape import capture.har -o tests/tapes/imported.tape.json --llm-only --gen-test tests/test_imported.py
+rhinotape mcp-proxy --tape tests/tapes/mcp.tape.json --mode once -- python mcp_server.py
+rhinotape push tests/tapes --remote s3://my-bucket/rhinotape-cas
+rhinotape pull tests/tapes --remote s3://my-bucket/rhinotape-cas
+rhinotape serve tests/tapes/ --auto-routes --mode once --ui --admin-token secret-token
 rhinotape run tests/tapes/agent.tape.json --mode replay --max-cost 0.05 -- npm test
 ```
 
@@ -253,7 +267,7 @@ Block accidental API key or PII leaks in committed cassettes automatically:
 ```yaml
 repos:
   - repo: https://github.com/Hoaiduc195/rhinotape
-    rev: v0.5.0
+    rev: v1.0.0
     hooks:
       - id: rhinotape-verify-pii
 ```

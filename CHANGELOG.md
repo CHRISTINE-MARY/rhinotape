@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.0 - 2026-11-27
+
+### Added
+- **Declarative Eval Suite Runner (`rhinotape eval` / `run_eval_suite()`):** Evaluate `.toml` and `.json` suites across recorded cassettes with `text`, `markdown`, `json`, and `junit` outputs plus `--min-pass-rate` CI gating.
+- **SSE Streaming Profiler (`ttft_ms`, `tokens_per_second`, `chunk_delays_ms`):** Per-chunk delta timing capture, faithful paced replay, and SLA assertions (`assert_ttft_under`, `assert_tps_at_least`, `assert_p95_latency_under`).
+- **Time-Travel Session Forking (`fork_at` / `fork_output` / `rhinotape fork`):** Replay recorded prefix calls offline and branch live recording from call `N` into a dedicated or in-place cassette.
+- **Live Proxy Debug Web UI & Control Plane (`rhinotape serve --ui`):** Zero-CDN console (`/__tape__/ui`), live SSE event stream (`/__tape__/events`), chaos toggles (`/__tape__/chaos`), interactive response patching, multi-upstream routing (`--route`, `--auto-routes`), SSRF host allowlists (`allow_header_upstream`), per-request `X-Tape-Name` switching, and `--admin-token` authentication.
+- **Red-Team Prompt-Injection Fuzzing (`rhinotape fuzz` / `fuzz_cassette()`):** Built-in injection payloads (`inject_prompt_injection`, `fuzz_tool_arguments`) and security assertions (`assert_no_tool_matching`, `assert_no_secret_in_output`, `assert_no_markdown_exfil`).
+- **Cassette Encryption at Rest & HMAC Signing (`.tape.json.enc` / `.tape.json.gz.enc`):** Authenticated encryption (`stdlib-etm-sha256` zero-dep + optional `aes-256-gcm` via `rhinotape[crypto]`), `Cassette.sign()` / `verify_signature()`, `--tape-encrypt`, and `rhinotape encrypt|decrypt|rekey`.
+- **Cross-Process Locking, `pytest-xdist` Determinism & SARIF v2.1.0 CI:** Reentrant OS advisory locking (`_filelock.py`), deterministic `(nodeid, cassette)` xdist sorting, `--tape-markdown-report`, `rhinotape verify --format sarif`, and official GitHub `action.yml`.
+- **Semantic Prompt Matchers & Auto-Heal (`heal=True` / `rhinotape heal`):** `match_user_messages`, `match_without_system_prompt`, `match_normalized_prompt`, `match_token_jaccard`, runtime cassette self-healing, and offline re-hashing.
+- **AWS Bedrock Binary `EventStream` & Optional `botocore` Adapter:** Pure-Python `application/vnd.amazon.eventstream` codec (`eventstream.py`), `ConverseStream` & `invoke-with-response-stream` parsers, Nova/regional pricing normalization, and `wrap_botocore_client()` / `patch_botocore=True`.
+- **Model Context Protocol (MCP) Support (`rhinotape.mcp` / `rhinotape mcp-proxy`):** JSON-RPC 2.0 request matching with dynamic `id` rewriting, HTTP/SSE/stdio `tools/call` extraction, `assert_mcp_tool_called`, `assert_mcp_no_errors`, `fail_mcp_tool`, and `MCPStdioProxy`.
+- **Remote HTTP/S3 CAS Stores & Lockfile Sync (`cas_store.py`):** `HTTPCassetteStore`, `S3CassetteStore` (pure-stdlib SigV4 + XXE-safe XML pagination), `TieredCassetteStore`, and `rhinotape lock|push|pull` with SHA-256 verification before atomic write.
+- **Trace Importers & ASGI Production Sampling (`importers.py` / `TapeASGIMiddleware`):** `rhinotape import` for HAR 1.2 (`--llm-only`, `--gen-test`), OpenTelemetry OTLP JSON, and JSONL (including OpenAI Batch API), plus `TapeASGIMiddleware(..., sample_rate=..., record_only_on_error=True)`.
+- **Enterprise Production Showcase (`examples/enterprise_production_suite.py`):** End-to-end offline runnable demonstration of all v1.0.0 capabilities.
+
+### Changed
+- Graduated package development status to `5 - Production/Stable` (`v1.0.0`) with `httpx>=0.27.0` preserved as the sole hard runtime dependency.
+
 ## 0.5.0 - 2026-11-26
 
 ### Added

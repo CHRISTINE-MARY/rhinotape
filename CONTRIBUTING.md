@@ -20,12 +20,24 @@ Looking for a place to start? Check out our open [**good first issues**](https:/
 | `src/rhinotape/*_adapter.py` | Optional `requests`, `aiohttp`, and stdlib `urllib.request` adapters |
 | `src/rhinotape/integrations.py` | Zero-dependency ASGI/WSGI middleware, `TapeConfig`, `unittest` mixin, SDK factories, generic HTTP bridge |
 | `src/rhinotape/server.py` | Local reverse-proxy record/replay server & `/__tape__/*` polyglot HTTP control plane |
-| `src/rhinotape/matchers.py` | Composable request matchers (`match_all`, `match_json_subset`, etc.) |
+| `src/rhinotape/matchers.py` | Composable request matchers (`match_all`, `match_json_subset`, semantic prompt matchers, etc.) |
+| `src/rhinotape/heal.py` | Runtime prompt-drift matching, candidate resolution, and `rhinotape heal` re-hashing |
 | `src/rhinotape/chaos.py` | Composable fault-injection `on_replay` hooks (`fail_nth`, `truncate_stream`, etc.) |
-| `src/rhinotape/stores.py` | `CassetteStore` protocol, `MemoryCassetteStore`, `FileCassetteStore` |
+| `src/rhinotape/fuzz.py` | Indirect prompt-injection & tool-argument red-team fuzzing hooks and variant generator |
+| `src/rhinotape/eval_runner.py` | Declarative `.toml`/`.json` LLM evaluation runner (`text`, `markdown`, `json`, `junit`) |
+| `src/rhinotape/crypto.py` | Zero-dep `stdlib-etm-sha256` & optional `aes-256-gcm` encryption + HMAC-SHA256 signing |
+| `src/rhinotape/eventstream.py` | Pure-Python AWS EventStream (`application/vnd.amazon.eventstream`) binary codec |
+| `src/rhinotape/bedrock_adapter.py` | Optional `botocore` Bedrock interception (`wrap_botocore_client`, SigV4 scrubbing) |
+| `src/rhinotape/mcp.py` | MCP JSON-RPC 2.0 matcher, assertions, chaos hooks, and `MCPStdioProxy` |
+| `src/rhinotape/stores.py` | `CassetteStore` protocol, `MemoryCassetteStore`, `FileCassetteStore`, remote store re-exports |
+| `src/rhinotape/cas_store.py` | `HTTPCassetteStore`, `S3CassetteStore` (pure-stdlib SigV4 + XXE guard), `TieredCassetteStore`, CAS lockfile sync |
+| `src/rhinotape/importers.py` | HAR 1.2, OpenTelemetry OTLP JSON, and OpenAI/Batch JSONL trace importers |
+| `src/rhinotape/sarif.py` | OASIS SARIF v2.1.0 security & quality findings report builder |
+| `src/rhinotape/server_ui.py` | Zero-CDN live debug Web UI & SSE event console (`/__tape__/ui`) |
 | `src/rhinotape/html_report.py` | Self-contained, XSS-safe, zero-CDN HTML trace viewer |
+| `src/rhinotape/_filelock.py` | Cross-process reentrant advisory OS file locks (`fcntl` / `msvcrt`) for pytest-xdist |
 | `src/rhinotape/pytest_plugin.py` | Auto-discovered `pytest11` plugin, fixtures, budgets, and xdist aggregation |
-| `src/rhinotape/cli.py` | `rhinotape` CLI subcommands (`inspect`, `verify`, `diff`, `serve`, `run`, `export`, etc.) |
+| `src/rhinotape/cli.py` | `rhinotape` CLI subcommands (`inspect`, `verify`, `diff`, `serve`, `run`, `eval`, `fuzz`, `lock`, `push`, `pull`, `import`, `mcp-proxy`, etc.) |
 
 ---
 
