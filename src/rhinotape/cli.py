@@ -6038,6 +6038,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_rag = sub.add_parser(
+        "rag-audit",
+        help="Audit RAG retrieved chunk redundancy, utilization, and lost-in-the-middle bias.",
+    )
+    p_rag.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_rag.add_argument(
+        "--max-duplicate-ratio",
+        type=float,
+        default=0.30,
+        help="Maximum allowed duplicate chunk ratio in [0, 1] (default: 0.30).",
+    )
+    p_rag.add_argument(
+        "--min-utilization",
+        type=float,
+        default=0.20,
+        help="Minimum required chunk utilization ratio in [0, 1] (default: 0.20).",
+    )
+    p_rag.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit 1 if RAG quality thresholds fail.",
+    )
+    p_rag.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_rag.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_rag.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_rag.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6052,6 +6085,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "rag-audit":
+            from rhinotape.rag_audit import run_rag_audit_cli
+
+            return run_rag_audit_cli(
+                args.target,
+                max_duplicate_ratio=args.max_duplicate_ratio,
+                min_utilization_ratio=args.min_utilization,
+                strict=args.strict,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "agents":
             from rhinotape.multi_agent import run_agents_cli
 

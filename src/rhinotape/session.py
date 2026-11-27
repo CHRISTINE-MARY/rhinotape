@@ -3586,6 +3586,26 @@ class TapeSession:
         if not report.passed:
             raise TapeAssertionError("; ".join(report.anomalies))
 
+    def assert_rag_health(
+        self,
+        *,
+        max_duplicate_ratio: float = 0.30,
+        min_utilization_ratio: float = 0.20,
+        fail_on_lost_in_middle: bool = False,
+    ) -> None:
+        """Assert retrieved RAG chunks meet redundancy and utilization thresholds."""
+        from rhinotape.rag_audit import audit_rag_context
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_rag_context(
+            snapshot,
+            max_duplicate_ratio=max_duplicate_ratio,
+            min_utilization_ratio=min_utilization_ratio,
+            fail_on_lost_in_middle=fail_on_lost_in_middle,
+        )
+        if not report.passed:
+            raise TapeAssertionError("; ".join(report.warnings))
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
