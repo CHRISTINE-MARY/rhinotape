@@ -584,6 +584,13 @@ from rhinotape.ratelimit import (
     render_quota_text,
     simulate_quota,
 )
+from rhinotape.realtime_audit import (
+    RealtimeAuditIssue,
+    RealtimeAuditReport,
+    audit_realtime_session,
+    render_realtime_markdown,
+    render_realtime_text,
+)
 from rhinotape.reasoning import (
     ReasoningReport,
     ReasoningTurnStats,
@@ -1076,6 +1083,8 @@ __all__ = [
     "QuotaThrottleEvent",
     "QuotaTier",
     "RAGAuditReport",
+    "RealtimeAuditIssue",
+    "RealtimeAuditReport",
     "ReasoningReport",
     "ReasoningTurnStats",
     "RecordedRequest",
@@ -1225,6 +1234,7 @@ __all__ = [
     "audit_numeric_consistency",
     "audit_pagination",
     "audit_rag_context",
+    "audit_realtime_session",
     "audit_rerank_calls",
     "audit_response_completeness",
     "audit_retry_behavior",
@@ -1488,6 +1498,8 @@ __all__ = [
     "render_quota_text",
     "render_rag_audit_markdown",
     "render_rag_audit_text",
+    "render_realtime_markdown",
+    "render_realtime_text",
     "render_reasoning_markdown",
     "render_reasoning_text",
     "render_refcheck_markdown",

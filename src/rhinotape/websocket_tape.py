@@ -542,11 +542,52 @@ class WSCassette:
             text = raw.decode("utf-8")
         return cls.from_json(text, path=p)
 
+    def assert_healthy_realtime(
+        self,
+        *,
+        max_turnaround_ms: float = 1500.0,
+        max_post_barge_in_deltas: int = 2,
+        strict_latency: bool = False,
+    ) -> None:
+        """Assert WebSocket session has clean barge-in handling, closures, and latency."""
+        from rhinotape.realtime_audit import audit_realtime_session
+
+        report = audit_realtime_session(
+            self,
+            max_turnaround_ms=max_turnaround_ms,
+            max_post_barge_in_deltas=max_post_barge_in_deltas,
+            strict_latency=strict_latency,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"frame {i.frame_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Realtime WebSocket audit failures: {details}")
+
 
 class _WSAssertionsMixin:
     @property
     def summary(self) -> WSRealtimeSummary:
         raise NotImplementedError
+
+    @property
+    def frames(self) -> list[WSFrame]:
+        raise NotImplementedError
+
+    def assert_healthy_realtime(
+        self,
+        *,
+        max_turnaround_ms: float = 1500.0,
+        max_post_barge_in_deltas: int = 2,
+        strict_latency: bool = False,
+    ) -> None:
+        """Assert replayed/recorded WebSocket frames pass realtime barge-in & closure checks."""
+        cas = WSCassette(path=Path("memory.ws.tape.json"), frames=self.frames)
+        cas.assert_healthy_realtime(
+            max_turnaround_ms=max_turnaround_ms,
+            max_post_barge_in_deltas=max_post_barge_in_deltas,
+            strict_latency=strict_latency,
+        )
 
     def assert_transcript_contains(self, substring: str, *, case_sensitive: bool = True) -> None:
         text = self.summary.transcript_text
