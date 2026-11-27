@@ -4441,6 +4441,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Human escalation audit failures: {details}")
 
+    def assert_safe_delegation(
+        self,
+        *,
+        max_ttl_seconds: int = 86400,
+        reference_unix_ts: float | None = None,
+        allow_subject_switch: bool = False,
+    ) -> None:
+        """Assert OAuth2 / OBO JWT tokens obey least privilege, TTL, audience, and tenant bounds."""
+        from rhinotape.oauth_delegation import audit_oauth_delegation
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_oauth_delegation(
+            snapshot,
+            max_ttl_seconds=max_ttl_seconds,
+            reference_unix_ts=reference_unix_ts,
+            allow_subject_switch=allow_subject_switch,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"OAuth delegation audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

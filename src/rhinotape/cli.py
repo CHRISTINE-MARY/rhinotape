@@ -8328,6 +8328,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_esc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_esc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_oauth = sub.add_parser(
+        "oauth-audit",
+        help="Audit OAuth2 / OBO JWT scopes, TTL expiry, audience, and cross-tenant isolation.",
+    )
+    p_oauth.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_oauth.add_argument(
+        "--max-ttl-seconds",
+        type=int,
+        default=86400,
+        help="Maximum allowed JWT lifetime exp - iat in seconds (default: 86400).",
+    )
+    p_oauth.add_argument(
+        "--reference-ts",
+        type=float,
+        default=None,
+        help="Optional Unix timestamp cutoff for checking JWT expiration (`exp`).",
+    )
+    p_oauth.add_argument(
+        "--allow-subject-switch",
+        action="store_true",
+        help="Allow JWT `sub` or `tid` switches in one cassette without triggering OBO004.",
+    )
+    p_oauth.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_oauth.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_oauth.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_oauth.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_oauth.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8342,6 +8372,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "oauth-audit":
+            from rhinotape.oauth_delegation import run_oauth_audit_cli
+
+            return run_oauth_audit_cli(
+                args.target,
+                max_ttl_seconds=args.max_ttl_seconds,
+                reference_unix_ts=args.reference_ts,
+                allow_subject_switch=args.allow_subject_switch,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "escalation-audit":
             from rhinotape.escalation_audit import run_escalation_audit_cli
 
