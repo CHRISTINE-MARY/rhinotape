@@ -6891,6 +6891,45 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_emb = sub.add_parser(
+        "embeddings",
+        help="Audit embedding vector dimensions/norms/collapse and compact float arrays.",
+    )
+    p_emb.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_emb.add_argument(
+        "--check-unit-norm",
+        action="store_true",
+        help="Require embedding vectors to have L2 norm near 1.0.",
+    )
+    p_emb.add_argument(
+        "--compact-output",
+        type=Path,
+        default=None,
+        help="Write a compacted cassette copy to this path.",
+    )
+    p_emb.add_argument(
+        "--decimals",
+        type=int,
+        default=5,
+        help="Decimal places when compacting float vectors (default: 5).",
+    )
+    p_emb.add_argument(
+        "--base64-f32",
+        action="store_true",
+        help="Compact embedding vectors into IEEE-754 float32 base64 strings.",
+    )
+    p_emb.add_argument("--warn-only", action="store_true", help="Exit 0 even when checks fail.")
+    p_emb.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_emb.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_emb.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_emb.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6905,6 +6944,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "embeddings":
+            from rhinotape.embeddings import run_embeddings_cli
+
+            return run_embeddings_cli(
+                args.target,
+                check_unit_norm=args.check_unit_norm,
+                compact_output=args.compact_output,
+                decimals=args.decimals,
+                to_base64_f32=args.base64_f32,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "refusal":
             from rhinotape.refusal import run_refusal_cli
 
