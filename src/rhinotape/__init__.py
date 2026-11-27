@@ -687,6 +687,13 @@ from rhinotape.telemetry import (
     format_w3c_traceparent,
     parse_w3c_traceparent,
 )
+from rhinotape.template_hygiene import (
+    TemplateHygieneIssue,
+    TemplateHygieneReport,
+    audit_template_hygiene,
+    render_template_hygiene_markdown,
+    render_template_hygiene_text,
+)
 from rhinotape.temporal_contracts import (
     TemporalContractReport,
     TemporalRule,
@@ -986,6 +993,8 @@ __all__ = [
     "TapeTransport",
     "TapeWSGIMiddleware",
     "TelemetryCollector",
+    "TemplateHygieneIssue",
+    "TemplateHygieneReport",
     "TemporalContractReport",
     "TemporalRule",
     "TemporalViolation",
@@ -1051,6 +1060,7 @@ __all__ = [
     "audit_retry_behavior",
     "audit_sampling_hygiene",
     "audit_structured_outputs",
+    "audit_template_hygiene",
     "audit_transport_security",
     "audit_unicode_integrity",
     "audit_zdr_compliance",
@@ -1313,6 +1323,8 @@ __all__ = [
     "render_taint_text",
     "render_taxonomy_markdown",
     "render_taxonomy_text",
+    "render_template_hygiene_markdown",
+    "render_template_hygiene_text",
     "render_temporal_markdown",
     "render_temporal_text",
     "render_token_budget_markdown",

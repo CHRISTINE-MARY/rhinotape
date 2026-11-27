@@ -3987,6 +3987,18 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Transport security failures: {details}")
 
+    def assert_clean_templates(self, *, check_single_brace: bool = True) -> None:
+        """Assert prompts contain no unrendered template variables, empty slots, or Jinja leaks."""
+        from rhinotape.template_hygiene import audit_template_hygiene
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_template_hygiene(snapshot, check_single_brace=check_single_brace)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Prompt template hygiene failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
