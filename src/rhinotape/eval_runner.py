@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from rhinotape.cassette import CASSETTE_EXTENSIONS, Cassette
+from rhinotape.grounding import verify_grounding
 from rhinotape.jsonschema_validator import load_json_schema, validate_json_schema
 from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeNotFoundError
 from rhinotape.pricing import get_deprecation_notice
@@ -68,6 +69,8 @@ _ALLOWED_RULE_KEYS = frozenset(
         "max_consecutive_tools",
         "streamed",
         "no_deprecated_models",
+        "no_phantom_citations",
+        "min_grounding_score",
     }
 )
 _ALLOWED_CASE_KEYS = _ALLOWED_RULE_KEYS | {"name", "cassette"}
@@ -789,8 +792,19 @@ def _validate_case_rules(rules: dict[str, Any]) -> dict[str, Any]:
             validated[key] = _req_non_neg_int(key, val, min_val=1)
         elif key in {"max_cost_usd", "max_latency_ms"}:
             validated[key] = _req_non_neg_float(key, val)
-        elif key in {"no_errors", "json_output", "streamed", "no_deprecated_models"}:
+        elif key in {
+            "no_errors",
+            "json_output",
+            "streamed",
+            "no_deprecated_models",
+            "no_phantom_citations",
+        }:
             validated[key] = _req_bool(key, val)
+        elif key == "min_grounding_score":
+            gscore = _req_non_neg_float(key, val)
+            if gscore > 1.0:
+                raise ValueError(f"Rule 'min_grounding_score' must be in [0.0, 1.0], got {val!r}.")
+            validated[key] = gscore
         elif key in {"provider", "model"}:
             validated[key] = _req_non_empty_str(key, val)
         elif key in {"text_contains", "text_not_contains"}:
@@ -1121,6 +1135,22 @@ def _evaluate_cassette_case(
             not dep_hits,
             f"no_deprecated_models: deprecated model(s) used: {'; '.join(dep_hits)}",
         )
+    want_no_phantom = rules.get("no_phantom_citations") is True
+    has_min_grounding = "min_grounding_score" in rules
+    if want_no_phantom or has_min_grounding:
+        min_gs = float(rules.get("min_grounding_score", 0.0))
+        g_report = verify_grounding(
+            Cassette(path=Path(cassette_label), interactions=interactions),
+            min_lexical_score=min_gs,
+        )
+        if want_no_phantom:
+            phantom = [iss.detail for iss in g_report.issues if iss.kind == "phantom_citation"]
+            _record_check(not phantom, f"no_phantom_citations: {'; '.join(phantom[:3])}")
+        if has_min_grounding:
+            _record_check(
+                g_report.lexical_grounding_score >= min_gs,
+                f"min_grounding_score: {g_report.lexical_grounding_score:.3f} < {min_gs:.3f}",
+            )
 
     return EvalCaseResult(
         name=case_name,

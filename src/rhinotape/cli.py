@@ -5329,6 +5329,47 @@ def build_parser() -> argparse.ArgumentParser:
     p_traj.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_traj.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_ground = sub.add_parser(
+        "grounding",
+        help="Verify RAG citations, URLs, and numeric/lexical fidelity against prompt context.",
+    )
+    p_ground.add_argument("target", type=Path, help="Input cassette file.")
+    p_ground.add_argument(
+        "--context-file",
+        action="append",
+        type=Path,
+        default=[],
+        dest="context_files",
+        help="Optional extra grounding context text file (repeatable).",
+    )
+    p_ground.add_argument(
+        "--min-lexical-score",
+        type=float,
+        default=0.0,
+        help="Minimum content-word lexical overlap ratio in [0.0, 1.0] (default: 0.0).",
+    )
+    p_ground.add_argument(
+        "--strict-numbers",
+        action="store_true",
+        help="Fail if decimals or >=3-digit numbers lack context support.",
+    )
+    p_ground.add_argument(
+        "--no-check-urls",
+        action="store_true",
+        help="Disable URL provenance check against context.",
+    )
+    p_ground.add_argument(
+        "--require-fact",
+        action="append",
+        default=[],
+        dest="required_facts",
+        help="Required substring fact expected in assistant responses (repeatable).",
+    )
+    p_ground.add_argument("--markdown", action="store_true", dest="as_markdown", help="Markdown.")
+    p_ground.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_ground.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_ground.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -5343,6 +5384,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "grounding":
+            from rhinotape.grounding import run_grounding_cli
+
+            return run_grounding_cli(
+                args.target,
+                context_files=args.context_files,
+                min_lexical_score=args.min_lexical_score,
+                strict_numbers=args.strict_numbers,
+                no_check_urls=args.no_check_urls,
+                required_facts=args.required_facts,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "trajectory":
             from rhinotape.trajectory import run_trajectory_cli
 

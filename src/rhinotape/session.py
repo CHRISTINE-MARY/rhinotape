@@ -3365,6 +3365,31 @@ class TapeSession:
         if undeclared:
             raise TapeAssertionError("; ".join(undeclared))
 
+    def assert_grounded(
+        self,
+        *,
+        extra_context: Sequence[str] = (),
+        min_lexical_score: float = 0.0,
+        strict_numbers: bool = False,
+        check_urls: bool = True,
+        required_facts: Sequence[str] = (),
+    ) -> None:
+        """Assert assistant outputs have no phantom citations or ungrounded numeric claims."""
+        from rhinotape.grounding import verify_grounding
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = verify_grounding(
+            snapshot,
+            extra_context=extra_context,
+            min_lexical_score=min_lexical_score,
+            strict_numbers=strict_numbers,
+            check_urls=check_urls,
+            required_facts=required_facts,
+        )
+        if not report.passed:
+            summary = "; ".join(iss.detail for iss in report.issues[:5])
+            raise TapeAssertionError(f"Grounding verification failed: {summary}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
