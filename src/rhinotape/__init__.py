@@ -612,6 +612,13 @@ from rhinotape.refusal import (
     render_refusal_markdown,
     render_refusal_text,
 )
+from rhinotape.render_safety import (
+    FormatSafetyIssue,
+    FormatSafetyReport,
+    audit_format_safety,
+    render_format_safety_markdown,
+    render_format_safety_text,
+)
 from rhinotape.rerank_audit import (
     RerankAuditReport,
     RerankIssue,
@@ -994,6 +1001,8 @@ __all__ = [
     "FileCassetteStore",
     "FinOpsReport",
     "FlakeCaseStats",
+    "FormatSafetyIssue",
+    "FormatSafetyReport",
     "GRID_CARBON_INTENSITY_G_PER_KWH",
     "GenAISpan",
     "GenericHTTPRequest",
@@ -1224,6 +1233,7 @@ __all__ = [
     "audit_crescendo_escalation",
     "audit_dataset_hygiene",
     "audit_embeddings",
+    "audit_format_safety",
     "audit_generated_code",
     "audit_image_generations",
     "audit_instruction_hierarchy",
@@ -1441,6 +1451,8 @@ __all__ = [
     "render_failover_text",
     "render_finops_markdown",
     "render_finops_text",
+    "render_format_safety_markdown",
+    "render_format_safety_text",
     "render_gitattributes_snippet",
     "render_github_annotations",
     "render_github_shard_matrix",
