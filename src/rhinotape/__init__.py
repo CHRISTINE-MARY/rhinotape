@@ -77,6 +77,14 @@ from rhinotape.ci_reporters import (
     render_github_step_summary,
     render_gitlab_codequality,
 )
+from rhinotape.circuit_breaker import (
+    CircuitBreakerPolicy,
+    CircuitBreakerReport,
+    CircuitBreakerTrip,
+    render_circuit_breaker_markdown,
+    render_circuit_breaker_text,
+    simulate_circuit_breaker,
+)
 from rhinotape.citations import (
     CitationAuditReport,
     CitationIssue,
@@ -769,6 +777,9 @@ __all__ = [
     "CassetteSemanticDiff",
     "CassetteStore",
     "ChargebackReport",
+    "CircuitBreakerPolicy",
+    "CircuitBreakerReport",
+    "CircuitBreakerTrip",
     "CitationAuditReport",
     "CitationIssue",
     "ComplianceControlResult",
@@ -1138,6 +1149,8 @@ __all__ = [
     "render_chargeback_markdown",
     "render_chargeback_text",
     "render_ci_junit_xml",
+    "render_circuit_breaker_markdown",
+    "render_circuit_breaker_text",
     "render_citations_markdown",
     "render_citations_text",
     "render_compaction_markdown",
@@ -1286,6 +1299,7 @@ __all__ = [
     "search_cassettes",
     "select_shard_files",
     "sign_s3_request",
+    "simulate_circuit_breaker",
     "simulate_provider_outage",
     "simulate_quota",
     "simulate_semantic_cache",

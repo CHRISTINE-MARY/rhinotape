@@ -3911,6 +3911,36 @@ class TapeSession:
             details = "; ".join(f"[{v.rule_id}] {v.detail}" for v in report.violations)
             raise TapeAssertionError(f"Temporal workflow contract violations: {details}")
 
+    def assert_circuit_breaker(
+        self,
+        policy: Any = None,
+        *,
+        max_cumulative_cost_usd: float | None = 1.0,
+        max_total_turns: int | None = 25,
+        max_consecutive_http_errors: int = 3,
+        max_identical_tool_streak: int = 3,
+    ) -> None:
+        """Assert agent trajectory does not trip runaway circuit-breaker limits."""
+        from rhinotape.circuit_breaker import CircuitBreakerPolicy, simulate_circuit_breaker
+
+        cfg = (
+            policy
+            if policy is not None
+            else CircuitBreakerPolicy(
+                max_cumulative_cost_usd=max_cumulative_cost_usd,
+                max_total_turns=max_total_turns,
+                max_consecutive_http_errors=max_consecutive_http_errors,
+                max_identical_tool_streak=max_identical_tool_streak,
+            )
+        )
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = simulate_circuit_breaker(snapshot, policy=cfg)
+        if not report.passed and report.trip is not None:
+            raise TapeAssertionError(
+                f"Circuit breaker OPEN [{report.trip.reason_code}] at turn "
+                f"{report.trip.turn_index}: {report.trip.detail}"
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

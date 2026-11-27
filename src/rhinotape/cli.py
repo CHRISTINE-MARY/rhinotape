@@ -7390,6 +7390,57 @@ def build_parser() -> argparse.ArgumentParser:
     p_shard.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_shard.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_cb = sub.add_parser(
+        "circuit-breaker",
+        help="Simulate agent runaway circuit breakers (cost, loop, error streaks).",
+    )
+    p_cb.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_cb.add_argument(
+        "--max-cost",
+        type=float,
+        default=1.0,
+        help="Max cumulative USD cost before tripping (default: 1.0).",
+    )
+    p_cb.add_argument(
+        "--max-turns",
+        type=int,
+        default=25,
+        help="Max total turns before breaker opens (default: 25).",
+    )
+    p_cb.add_argument(
+        "--max-http-errors",
+        type=int,
+        default=3,
+        help="Max consecutive HTTP >=400 responses (default: 3).",
+    )
+    p_cb.add_argument(
+        "--max-tool-errors",
+        type=int,
+        default=3,
+        help="Max consecutive tool error turns (default: 3).",
+    )
+    p_cb.add_argument(
+        "--max-tool-streak",
+        type=int,
+        default=3,
+        help="Max consecutive identical tool-call turns (default: 3).",
+    )
+    p_cb.add_argument(
+        "--max-turn-tokens",
+        type=int,
+        default=None,
+        help="Optional max total tokens for any single turn.",
+    )
+    p_cb.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even if breaker transitions OPEN."
+    )
+    p_cb.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cb.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_cb.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cb.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7404,6 +7455,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "circuit-breaker":
+            from rhinotape.circuit_breaker import run_circuit_breaker_cli
+
+            return run_circuit_breaker_cli(
+                args.target,
+                max_cost=args.max_cost,
+                max_turns=args.max_turns,
+                max_http_errors=args.max_http_errors,
+                max_tool_errors=args.max_tool_errors,
+                max_tool_streak=args.max_tool_streak,
+                max_turn_tokens=args.max_turn_tokens,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "shard":
             from rhinotape.sharding import run_shard_cli
 
