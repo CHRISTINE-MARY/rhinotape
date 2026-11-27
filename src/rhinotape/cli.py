@@ -7557,6 +7557,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_diet.add_argument("-o", "--output", type=Path, default=None, help="Report output path.")
     p_diet.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_trp = sub.add_parser(
+        "transport-audit",
+        help="Audit HTTP/TLS cleartext usage, URL/header credential leaks, and tracebacks.",
+    )
+    p_trp.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_trp.add_argument(
+        "--forbid-localhost-http",
+        action="store_true",
+        help="Flag http:// even on localhost/127.0.0.1/::1.",
+    )
+    p_trp.add_argument(
+        "--allow-http-host",
+        action="append",
+        dest="allowed_http_hosts",
+        default=None,
+        help="Allowlisted cleartext http:// hostname (repeatable).",
+    )
+    p_trp.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when transport findings exist."
+    )
+    p_trp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_trp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_trp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_trp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7571,6 +7598,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "transport-audit":
+            from rhinotape.transport_security import run_transport_audit_cli
+
+            return run_transport_audit_cli(
+                args.target,
+                allow_localhost_http=not args.forbid_localhost_http,
+                allowed_http_hosts=tuple(args.allowed_http_hosts or ()),
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "tool-diet":
             from rhinotape.tool_diet import run_tool_diet_cli
 

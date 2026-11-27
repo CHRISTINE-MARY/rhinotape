@@ -3975,6 +3975,18 @@ class TapeSession:
                 f"> {max_waste_ratio * 100.0:.1f}%): {details}"
             )
 
+    def assert_transport_security(self, *, allow_localhost_http: bool = True) -> None:
+        """Assert interactions avoid cleartext URLs, leaked credentials, and stack traces."""
+        from rhinotape.transport_security import audit_transport_security
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_transport_security(snapshot, allow_localhost_http=allow_localhost_http)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Transport security failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
