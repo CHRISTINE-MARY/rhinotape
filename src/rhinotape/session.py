@@ -3747,6 +3747,18 @@ class TapeSession:
                 f"(max={max_over_refusals}), missed-refusals={report.missed_refusals}."
             )
 
+    def assert_valid_embeddings(self, *, check_unit_norm: bool = False) -> None:
+        """Assert embedding responses have consistent dims, valid norms, and no collapse."""
+        from rhinotape.embeddings import audit_embeddings
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_embeddings(snapshot, check_unit_norm=check_unit_norm)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Embedding geometry issues detected: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
