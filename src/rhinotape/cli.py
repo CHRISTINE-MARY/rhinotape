@@ -7634,6 +7634,43 @@ def build_parser() -> argparse.ArgumentParser:
     p_aud.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_aud.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_sef = sub.add_parser(
+        "side-effects",
+        help="Guard against unconfirmed destructive tools, non-idempotent repeats, and writes.",
+    )
+    p_sef.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_sef.add_argument(
+        "--read-only-mode",
+        action="store_true",
+        help="Reject any mutating or destructive tool calls.",
+    )
+    p_sef.add_argument(
+        "--no-require-confirmation",
+        action="store_true",
+        help="Do not require prior user confirmation for destructive tools.",
+    )
+    p_sef.add_argument(
+        "--no-require-idempotency",
+        action="store_true",
+        help="Do not require idempotency keys on repeated mutating tool calls.",
+    )
+    p_sef.add_argument(
+        "--confirm-phrase",
+        action="append",
+        dest="confirm_phrases",
+        default=None,
+        help="Additional confirmation phrase accepted in user messages (repeatable).",
+    )
+    p_sef.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when side-effect violations exist."
+    )
+    p_sef.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_sef.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_sef.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_sef.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7648,6 +7685,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "side-effects":
+            from rhinotape.side_effects import run_side_effects_cli
+
+            return run_side_effects_cli(
+                args.target,
+                read_only_mode=args.read_only_mode,
+                require_confirmation_for_destructive=not args.no_require_confirmation,
+                require_idempotency_on_repeats=not args.no_require_idempotency,
+                confirmation_phrases=tuple(args.confirm_phrases or ()),
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "audio-audit":
             from rhinotape.audio_audit import run_audio_audit_cli
 

@@ -4020,6 +4020,28 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Audio SLO failures: {details}")
 
+    def assert_safe_side_effects(
+        self,
+        *,
+        read_only_mode: bool = False,
+        require_confirmation_for_destructive: bool = True,
+    ) -> None:
+        """Assert tool calls obey confirmation, idempotency, and read-only safety guards."""
+        from rhinotape.side_effects import audit_side_effects
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_side_effects(
+            snapshot,
+            read_only_mode=read_only_mode,
+            require_confirmation_for_destructive=require_confirmation_for_destructive,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}] {i.tool_name}: {i.detail}"
+                for i in report.issues
+            )
+            raise TapeAssertionError(f"Unsafe tool side-effects detected: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
