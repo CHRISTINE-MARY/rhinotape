@@ -5425,6 +5425,38 @@ def build_parser() -> argparse.ArgumentParser:
     pb_extract.add_argument("--signing-key", default=None, help="Optional HMAC signing key.")
     pb_extract.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
 
+    p_sdiff = sub.add_parser(
+        "semantic-diff",
+        help="Structural turn-by-turn semantic diff of prompts, responses, and tools.",
+    )
+    p_sdiff.add_argument("left", type=Path, help="Baseline cassette file.")
+    p_sdiff.add_argument("right", type=Path, help="Candidate cassette file.")
+    p_sdiff.add_argument("--context", type=int, default=3, help="Unified diff context lines.")
+    p_sdiff.add_argument("--markdown", action="store_true", dest="as_markdown", help="Markdown.")
+    p_sdiff.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_sdiff.add_argument(
+        "--exit-code",
+        action="store_true",
+        help="Exit 1 when semantic differences are present.",
+    )
+    p_sdiff.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
+    p_textconv = sub.add_parser(
+        "textconv",
+        help="Render deterministic transcript for Git diff textconv drivers.",
+    )
+    p_textconv.add_argument("cassette", type=Path, help="Input cassette file.")
+    p_textconv.add_argument(
+        "--include-timestamps",
+        action="store_true",
+        help="Include recorded_at timestamp in textconv header.",
+    )
+    p_textconv.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5439,6 +5471,26 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "semantic-diff":
+            from rhinotape.semantic_diff import run_semantic_diff_cli
+
+            return run_semantic_diff_cli(
+                args.left,
+                args.right,
+                context_lines=args.context,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                exit_code=args.exit_code,
+                encryption_key=args.encryption_key,
+            )
+        if args.command == "textconv":
+            from rhinotape.semantic_diff import run_textconv_cli
+
+            return run_textconv_cli(
+                args.cassette,
+                include_timestamps=args.include_timestamps,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "bundle":
             from rhinotape.bundle import run_bundle_cli
 

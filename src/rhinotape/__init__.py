@@ -238,6 +238,14 @@ from rhinotape.scrubbing import (
     summarize_json_diff,
 )
 from rhinotape.sdk_adapters import InstrumentedClientHandle, instrument_sdk_client
+from rhinotape.semantic_diff import (
+    CassetteSemanticDiff,
+    TurnDiff,
+    diff_cassettes,
+    render_cassette_textconv,
+    render_semantic_diff_markdown,
+    render_semantic_diff_text,
+)
 from rhinotape.server import AUTO_PROVIDER_ROUTES, TapeReplayServer
 from rhinotape.server_ui import render_live_console_html
 from rhinotape.session import TapeSession, replace_response, tape, use_tape
@@ -284,6 +292,7 @@ __all__ = [
     "CassetteBuilder",
     "CassettePairComparison",
     "CassetteSearchHit",
+    "CassetteSemanticDiff",
     "CassetteStore",
     "CorruptCassetteError",
     "DEFAULT_MATCH_ON",
@@ -364,6 +373,7 @@ __all__ = [
     "TrajectoryAnomaly",
     "TrajectoryReport",
     "TrajectoryStep",
+    "TurnDiff",
     "UnmatchedRequestError",
     "Usage",
     "VALID_MATCH_ON",
@@ -385,6 +395,7 @@ __all__ = [
     "current_session",
     "decode_eventstream_messages",
     "decrypt_bytes",
+    "diff_cassettes",
     "encode_eventstream_message",
     "encode_eventstream_stream",
     "encrypt_bytes",
@@ -453,6 +464,7 @@ __all__ = [
     "redact_text",
     "rehash_cassette",
     "render_ascii_graph",
+    "render_cassette_textconv",
     "render_compare_markdown",
     "render_compare_text",
     "render_eval_junit",
@@ -470,6 +482,8 @@ __all__ = [
     "render_policy_text",
     "render_quota_markdown",
     "render_quota_text",
+    "render_semantic_diff_markdown",
+    "render_semantic_diff_text",
     "render_trajectory_markdown",
     "render_trajectory_text",
     "render_verify_sarif",
