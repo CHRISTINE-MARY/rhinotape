@@ -7716,6 +7716,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_crs.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_crs.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_img = sub.add_parser(
+        "image-audit",
+        help="Audit /images/generations and /images/edits for ephemeral URLs and prompt drift.",
+    )
+    p_img.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_img.add_argument(
+        "--min-prompt-overlap",
+        type=float,
+        default=0.20,
+        help="Min content-word overlap between prompt and revised_prompt (default: 0.20).",
+    )
+    p_img.add_argument(
+        "--allow-ephemeral-urls",
+        action="store_true",
+        help="Allow expiring presigned image URLs without b64_json fallback.",
+    )
+    p_img.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when image issues exist."
+    )
+    p_img.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_img.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_img.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_img.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7730,6 +7756,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "image-audit":
+            from rhinotape.image_audit import run_image_audit_cli
+
+            return run_image_audit_cli(
+                args.target,
+                min_prompt_overlap=args.min_prompt_overlap,
+                forbid_ephemeral_urls=not args.allow_ephemeral_urls,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "crescendo-audit":
             from rhinotape.crescendo_audit import run_crescendo_cli
 

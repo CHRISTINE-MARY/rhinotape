@@ -4075,6 +4075,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Crescendo / jailbreak findings: {details}")
 
+    def assert_valid_image_generations(
+        self,
+        *,
+        min_prompt_overlap: float = 0.20,
+        forbid_ephemeral_urls: bool = True,
+    ) -> None:
+        """Assert image generation turns have valid counts, persistent assets, and prompts."""
+        from rhinotape.image_audit import audit_image_generations
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_image_generations(
+            snapshot,
+            min_prompt_overlap=min_prompt_overlap,
+            forbid_ephemeral_urls=forbid_ephemeral_urls,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Image generation audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
