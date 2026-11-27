@@ -7486,6 +7486,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_mv.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_mv.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_loc = sub.add_parser(
+        "locale-audit",
+        help="Audit replies for unexpected language switching and CJK script bleed.",
+    )
+    p_loc.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_loc.add_argument(
+        "--expected-language",
+        default=None,
+        help="Expected ISO-639-1 language code (e.g. en, vi, ja, fr).",
+    )
+    p_loc.add_argument(
+        "--no-script-bleed",
+        action="store_true",
+        help="Disable non-Latin script-bleed detection.",
+    )
+    p_loc.add_argument(
+        "--min-foreign-chars",
+        type=int,
+        default=2,
+        help="Minimum foreign-script chars to trigger LOC001 (default: 2).",
+    )
+    p_loc.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when locale issues exist."
+    )
+    p_loc.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_loc.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_loc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_loc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7500,6 +7531,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "locale-audit":
+            from rhinotape.locale_audit import run_locale_audit_cli
+
+            return run_locale_audit_cli(
+                args.target,
+                expected_language=args.expected_language,
+                check_script_bleed=not args.no_script_bleed,
+                min_foreign_script_chars=args.min_foreign_chars,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "metamorphic":
             from rhinotape.metamorphic import run_metamorphic_cli
 
