@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
-from rhinotape.models import Interaction, TapeMode
+from rhinotape.models import Interaction, TapeMode, is_meaningful_stream_chunk
 from rhinotape.parsers import split_sse_chunks
 from rhinotape.scrubbing import encode_body_with_encoding
 
@@ -59,9 +59,20 @@ def _extract_body_bytes(prepared_request: Any) -> bytes:
 class _ReplayRequestsRaw:
     """Minimal urllib3-compatible raw stream for lazily replaying recorded bytes/SSE chunks."""
 
-    def __init__(self, chunks: tuple[str | bytes, ...], *, chunk_delay_s: float = 0.0) -> None:
+    def __init__(
+        self,
+        chunks: tuple[str | bytes, ...],
+        *,
+        chunk_delay_s: float = 0.0,
+        chunk_delays_s: tuple[float, ...] | None = None,
+    ) -> None:
         self._chunks = chunks
         self._chunk_delay_s = max(0.0, chunk_delay_s)
+        self._chunk_delays_s = (
+            chunk_delays_s
+            if (chunk_delays_s is not None and len(chunk_delays_s) == len(chunks))
+            else None
+        )
         self._idx = 0
         self._buf = b""
         self.closed = False
@@ -70,13 +81,19 @@ class _ReplayRequestsRaw:
     def _to_bytes(chunk: str | bytes) -> bytes:
         return chunk.encode("utf-8") if isinstance(chunk, str) else chunk
 
+    def _sleep_for(self, idx: int) -> None:
+        delay = (
+            self._chunk_delays_s[idx] if self._chunk_delays_s is not None else self._chunk_delay_s
+        )
+        if delay > 0.0:
+            time.sleep(delay)
+
     def stream(self, amt: int | None = 65536, decode_content: bool = True) -> Iterator[bytes]:
         del decode_content
-        for raw_chunk in self._chunks:
+        for idx, raw_chunk in enumerate(self._chunks):
             if self.closed:
                 break
-            if self._chunk_delay_s > 0.0:
-                time.sleep(self._chunk_delay_s)
+            self._sleep_for(idx)
             chunk = self._to_bytes(raw_chunk)
             if amt is None or amt <= 0 or len(chunk) <= amt:
                 if chunk:
@@ -94,15 +111,13 @@ class _ReplayRequestsRaw:
             parts = [self._buf] if self._buf else []
             self._buf = b""
             while self._idx < len(self._chunks):
-                if self._chunk_delay_s > 0.0:
-                    time.sleep(self._chunk_delay_s)
+                self._sleep_for(self._idx)
                 parts.append(self._to_bytes(self._chunks[self._idx]))
                 self._idx += 1
             self.closed = True
             return b"".join(parts)
         while len(self._buf) < amt and self._idx < len(self._chunks):
-            if self._chunk_delay_s > 0.0:
-                time.sleep(self._chunk_delay_s)
+            self._sleep_for(self._idx)
             self._buf += self._to_bytes(self._chunks[self._idx])
             self._idx += 1
         out = self._buf[:amt]
@@ -129,25 +144,41 @@ class _RecordingRequestsRaw:
         on_complete_sse: Callable[[list[str]], None] | None = None,
         on_complete_bytes: Callable[[bytes], None] | None = None,
         on_abort: Callable[[], None] | None = None,
+        on_timing: Callable[[list[float], float | None], None] | None = None,
+        start_time: float | None = None,
     ) -> None:
         self._upstream = upstream_raw
         self._is_sse = is_sse
         self._on_complete_sse = on_complete_sse
         self._on_complete_bytes = on_complete_bytes
         self._on_abort = on_abort
+        self._on_timing = on_timing
         self._utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._start_time = time.perf_counter() if start_time is None else start_time
+        self._last_ts = self._start_time
         self._text_chunks: list[str] = []
+        self._chunk_delays_ms: list[float] = []
+        self._ttft_ms: float | None = None
         self._byte_chunks: list[bytes] = []
         self._reached_eof = False
         self._settled = False
+
+    def _record_sse_piece(self, text: str, now: float) -> None:
+        delay_ms = max(0.0, (now - self._last_ts) * 1000.0)
+        self._last_ts = now
+        self._text_chunks.append(text)
+        self._chunk_delays_ms.append(round(delay_ms, 2))
+        if self._ttft_ms is None and is_meaningful_stream_chunk(text):
+            self._ttft_ms = round(max(0.0, (now - self._start_time) * 1000.0), 2)
 
     def _record_bytes(self, data: bytes) -> None:
         if not data:
             return
         if self._is_sse:
+            now = time.perf_counter()
             text = self._utf8_decoder.decode(data, final=False)
             if text:
-                self._text_chunks.append(text)
+                self._record_sse_piece(text, now)
         else:
             self._byte_chunks.append(data)
 
@@ -156,7 +187,7 @@ class _RecordingRequestsRaw:
             if self._is_sse:
                 tail = self._utf8_decoder.decode(b"", final=True)
                 if tail:
-                    self._text_chunks.append(tail)
+                    self._record_sse_piece(tail, time.perf_counter())
             self._reached_eof = True
         self._commit()
 
@@ -164,6 +195,8 @@ class _RecordingRequestsRaw:
         if not self._settled:
             self._settled = True
             if self._is_sse and self._on_complete_sse is not None:
+                if self._on_timing is not None:
+                    self._on_timing(self._chunk_delays_ms, self._ttft_ms)
                 self._on_complete_sse(self._text_chunks)
             elif not self._is_sse and self._on_complete_bytes is not None:
                 self._on_complete_bytes(b"".join(self._byte_chunks))
@@ -238,6 +271,7 @@ def _build_replay_requests_response(
     *,
     stream: bool,
     chunk_delay_s: float,
+    chunk_delays_s: tuple[float, ...] | None = None,
 ) -> Any:
     resp = requests_mod.Response()
     resp.status_code = interaction.response.status_code
@@ -256,7 +290,9 @@ def _build_replay_requests_response(
     if interaction.response.stream_chunks is not None:
         if stream:
             resp.raw = _ReplayRequestsRaw(
-                interaction.response.stream_chunks, chunk_delay_s=chunk_delay_s
+                interaction.response.stream_chunks,
+                chunk_delay_s=chunk_delay_s,
+                chunk_delays_s=chunk_delays_s,
             )
             resp._content = False
             resp._content_consumed = False
@@ -319,23 +355,37 @@ def _dispatched_requests_send(req_session: Any, prepared_request: Any, **kwargs:
     matched, slot_owned = session._match_or_acquire_slot(recorded_req)
     if matched is not None:
         interaction = matched
-        delay_s = (
-            (interaction.latency_ms * session.replay_latency_scale) / 1000.0
-            if session.replay_latency_scale > 0.0 and interaction.latency_ms > 0.0
-            else 0.0
-        )
+        scale = session.replay_latency_scale
+        chunks = interaction.response.stream_chunks
+        delays_ms = interaction.response.chunk_delays_ms
+        chunk_delays_s: tuple[float, ...] | None = None
         chunk_delay_s = 0.0
-        if delay_s > 0.0:
-            if stream and interaction.response.stream_chunks:
-                chunk_delay_s = delay_s / len(interaction.response.stream_chunks)
-            else:
-                time.sleep(delay_s)
+        if (
+            scale > 0.0
+            and stream
+            and chunks
+            and delays_ms is not None
+            and len(delays_ms) == len(chunks)
+        ):
+            chunk_delays_s = tuple(max(0.0, (d * scale) / 1000.0) for d in delays_ms)
+        else:
+            delay_s = (
+                (interaction.latency_ms * scale) / 1000.0
+                if scale > 0.0 and interaction.latency_ms > 0.0
+                else 0.0
+            )
+            if delay_s > 0.0:
+                if stream and chunks:
+                    chunk_delay_s = delay_s / len(chunks)
+                else:
+                    time.sleep(delay_s)
         return _build_replay_requests_response(
             requests_mod,
             prepared_request,
             interaction,
             stream=stream,
             chunk_delay_s=chunk_delay_s,
+            chunk_delays_s=chunk_delays_s,
         )
 
     slot_for_call = slot_owned
@@ -359,6 +409,11 @@ def _dispatched_requests_send(req_session: Any, prepared_request: Any, **kwargs:
         ):
             resp_headers_items = list(response.headers.items())
             resp_status = int(response.status_code)
+            recorded_timing: dict[str, Any] = {"delays": None, "ttft": None}
+
+            def on_timing(delays_ms: list[float], ttft_val: float | None) -> None:
+                recorded_timing["delays"] = delays_ms
+                recorded_timing["ttft"] = ttft_val
 
             def on_complete_sse(chunks: list[str]) -> None:
                 latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
@@ -369,6 +424,8 @@ def _dispatched_requests_send(req_session: Any, prepared_request: Any, **kwargs:
                     response_bytes=None,
                     latency_ms=latency_ms,
                     stream_chunks=chunks,
+                    chunk_delays_ms=recorded_timing["delays"],
+                    ttft_ms=recorded_timing["ttft"],
                     release_slot=slot_for_call,
                 )
 
@@ -389,6 +446,8 @@ def _dispatched_requests_send(req_session: Any, prepared_request: Any, **kwargs:
                 on_complete_sse=on_complete_sse,
                 on_complete_bytes=on_complete_bytes,
                 on_abort=session._release_recording_slot if slot_for_call else None,
+                on_timing=on_timing,
+                start_time=start,
             )
             slot_owned = False
             return response
