@@ -8565,6 +8565,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_grt.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_grt.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_vec = sub.add_parser(
+        "vector-audit",
+        help="Audit vector DB searches, upserts, and deletes for tenant scope, dims, and bloat.",
+    )
+    p_vec.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_vec.add_argument(
+        "--no-require-tenant-scope",
+        action="store_false",
+        dest="require_tenant_scope",
+        help="Allow vector queries without explicit tenant namespace or metadata filter.",
+    )
+    p_vec.add_argument(
+        "--max-top-k",
+        type=int,
+        default=50,
+        help="Maximum allowed vector search top_k before VEC004 triggers (default: 50).",
+    )
+    p_vec.add_argument(
+        "--strict-topk",
+        action="store_true",
+        help="Treat VEC004 top_k / includeValues warnings as hard errors.",
+    )
+    p_vec.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_vec.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_vec.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_vec.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_vec.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8579,6 +8609,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "vector-audit":
+            from rhinotape.vector_store_audit import run_vector_audit_cli
+
+            return run_vector_audit_cli(
+                args.target,
+                require_tenant_scope=args.require_tenant_scope,
+                max_top_k=args.max_top_k,
+                strict_topk=args.strict_topk,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "guardrail-tax":
             from rhinotape.guardrail_tax import run_guardrail_tax_cli
 

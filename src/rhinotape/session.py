@@ -4619,6 +4619,29 @@ class TapeSession:
                 f"Guardrail overhead budget exceeded: {'; '.join(report.breaches)}"
             )
 
+    def assert_safe_vector_ops(
+        self,
+        *,
+        require_tenant_scope: bool = True,
+        max_top_k: int = 50,
+        strict_topk: bool = False,
+    ) -> None:
+        """Assert vector DB operations obey tenant filtering, uniform dims, and top-k bounds."""
+        from rhinotape.vector_store_audit import audit_vector_store
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_vector_store(
+            snapshot,
+            require_tenant_scope=require_tenant_scope,
+            max_top_k=max_top_k,
+            strict_topk=strict_topk,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Vector store audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
