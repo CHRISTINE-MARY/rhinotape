@@ -3531,6 +3531,24 @@ class TapeSession:
                 f"{max_ratio:.1%}."
             )
 
+    def assert_no_stream_stalls(
+        self,
+        *,
+        max_gap_ms: float = 500.0,
+        max_ttft_ms: float | None = None,
+    ) -> None:
+        """Assert streaming responses exhibit no inter-chunk stalls or framing errors."""
+        from rhinotape.stream_profile import profile_streams
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = profile_streams(
+            snapshot,
+            stall_threshold_ms=max_gap_ms,
+            max_ttft_ms=max_ttft_ms,
+        )
+        if not report.passed:
+            raise TapeAssertionError("; ".join(report.issues))
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

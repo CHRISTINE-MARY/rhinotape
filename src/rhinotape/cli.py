@@ -5897,6 +5897,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_sprof = sub.add_parser(
+        "stream-profile",
+        help="Profile SSE streaming TTFT, inter-chunk jitter, stalls, and framing fidelity.",
+    )
+    p_sprof.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_sprof.add_argument(
+        "--stall-ms",
+        type=float,
+        default=500.0,
+        help="Inter-chunk gap threshold in ms classified as a stall (default: 500).",
+    )
+    p_sprof.add_argument(
+        "--max-ttft-ms",
+        type=float,
+        default=None,
+        help="Maximum allowed TTFT in milliseconds.",
+    )
+    p_sprof.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit 1 if any stalls, malformed frames, or missing terminators are found.",
+    )
+    p_sprof.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_sprof.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_sprof.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_sprof.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5911,6 +5944,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "stream-profile":
+            from rhinotape.stream_profile import run_stream_profile_cli
+
+            return run_stream_profile_cli(
+                args.target,
+                stall_threshold_ms=args.stall_ms,
+                max_ttft_ms=args.max_ttft_ms,
+                strict=args.strict,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "lineage":
             from rhinotape.lineage import run_lineage_cli
 
