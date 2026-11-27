@@ -351,6 +351,13 @@ from rhinotape.git_hooks import (
     validate_staged_cassettes,
 )
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
+from rhinotape.graphql_audit import (
+    GraphQLAuditIssue,
+    GraphQLAuditReport,
+    audit_graphql_queries,
+    render_graphql_markdown,
+    render_graphql_text,
+)
 from rhinotape.grounding import (
     GroundingIssue,
     GroundingReport,
@@ -1118,6 +1125,8 @@ __all__ = [
     "GenericHTTPRequest",
     "GenericHTTPResponse",
     "GlobalTapeHandle",
+    "GraphQLAuditIssue",
+    "GraphQLAuditReport",
     "GroundingIssue",
     "GroundingReport",
     "GuardrailFinding",
@@ -1364,6 +1373,7 @@ __all__ = [
     "audit_escalation",
     "audit_format_safety",
     "audit_generated_code",
+    "audit_graphql_queries",
     "audit_image_generations",
     "audit_instruction_hierarchy",
     "audit_locale_consistency",
@@ -1610,6 +1620,8 @@ __all__ = [
     "render_github_workflow_yaml",
     "render_gitlab_codequality",
     "render_golden_snapshot",
+    "render_graphql_markdown",
+    "render_graphql_text",
     "render_grounding_markdown",
     "render_grounding_text",
     "render_guardrails_markdown",

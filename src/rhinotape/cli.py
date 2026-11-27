@@ -8474,6 +8474,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_rsp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_rsp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_gql = sub.add_parser(
+        "graphql-audit",
+        help="Audit GraphQL HTTP endpoints and tool calls for DoS, mutations, leaks, and errors.",
+    )
+    p_gql.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_gql.add_argument(
+        "--max-depth",
+        type=int,
+        default=5,
+        help="Maximum selection nesting depth before GQL001 triggers (default: 5).",
+    )
+    p_gql.add_argument(
+        "--max-aliases",
+        type=int,
+        default=10,
+        help="Maximum selection alias batch count before GQL001 triggers (default: 10).",
+    )
+    p_gql.add_argument(
+        "--allow-mutations",
+        action="store_true",
+        help="Allow GraphQL `mutation` operations without triggering GQL002.",
+    )
+    p_gql.add_argument(
+        "--allow-introspection",
+        action="store_true",
+        help="Allow `__schema`/`__type` introspection queries without triggering GQL002.",
+    )
+    p_gql.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_gql.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_gql.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_gql.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_gql.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8488,6 +8523,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "graphql-audit":
+            from rhinotape.graphql_audit import run_graphql_audit_cli
+
+            return run_graphql_audit_cli(
+                args.target,
+                max_depth=args.max_depth,
+                max_aliases=args.max_aliases,
+                allow_mutations=args.allow_mutations,
+                allow_introspection=args.allow_introspection,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "responses-audit":
             from rhinotape.responses_audit import run_responses_audit_cli
 
