@@ -627,6 +627,13 @@ from rhinotape.refusal import (
     render_refusal_markdown,
     render_refusal_text,
 )
+from rhinotape.regulated_advice import (
+    RegulatedAdviceIssue,
+    RegulatedAdviceReport,
+    audit_regulated_advice,
+    render_regulated_markdown,
+    render_regulated_text,
+)
 from rhinotape.render_safety import (
     FormatSafetyIssue,
     FormatSafetyReport,
@@ -1123,6 +1130,8 @@ __all__ = [
     "ReferenceIssue",
     "RefusalCalibrationReport",
     "RefusalTurnEvent",
+    "RegulatedAdviceIssue",
+    "RegulatedAdviceReport",
     "ReplayHook",
     "ReplayWebSocket",
     "RequestMatcher",
@@ -1267,6 +1276,7 @@ __all__ = [
     "audit_pagination",
     "audit_rag_context",
     "audit_realtime_session",
+    "audit_regulated_advice",
     "audit_rerank_calls",
     "audit_response_completeness",
     "audit_retry_behavior",
@@ -1544,6 +1554,8 @@ __all__ = [
     "render_refcheck_text",
     "render_refusal_markdown",
     "render_refusal_text",
+    "render_regulated_markdown",
+    "render_regulated_text",
     "render_rerank_markdown",
     "render_rerank_text",
     "render_retry_audit_markdown",

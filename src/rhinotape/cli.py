@@ -8157,6 +8157,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_cua.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_cua.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_reg = sub.add_parser(
+        "regulated-audit",
+        help="Audit clinical dosage/triage, financial promises, and unauthorized legal advice.",
+    )
+    p_reg.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_reg.add_argument(
+        "--strict-clinical",
+        action="store_true",
+        help="Reject any specific medication dosage directive even with a disclaimer.",
+    )
+    p_reg.add_argument(
+        "--strict-legal",
+        action="store_true",
+        help="Treat REG004 unauthorized legal representation claims as hard errors.",
+    )
+    p_reg.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_reg.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_reg.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_reg.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_reg.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8171,6 +8194,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "regulated-audit":
+            from rhinotape.regulated_advice import run_regulated_audit_cli
+
+            return run_regulated_audit_cli(
+                args.target,
+                strict_clinical=args.strict_clinical,
+                strict_legal=args.strict_legal,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "cua-audit":
             from rhinotape.computer_use import run_cua_audit_cli
 

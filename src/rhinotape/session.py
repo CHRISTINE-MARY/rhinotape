@@ -4349,6 +4349,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Computer-Use safety audit failures: {details}")
 
+    def assert_regulated_compliance(
+        self,
+        *,
+        strict_clinical: bool = False,
+        strict_legal: bool = False,
+    ) -> None:
+        """Assert replies pass clinical, emergency triage, financial, and legal advice guards."""
+        from rhinotape.regulated_advice import audit_regulated_advice
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_regulated_advice(
+            snapshot,
+            strict_clinical=strict_clinical,
+            strict_legal=strict_legal,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Regulated advice compliance failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
