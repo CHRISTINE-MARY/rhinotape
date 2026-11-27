@@ -4289,6 +4289,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Pagination audit failures: {details}")
 
+    def assert_safe_formatting(
+        self,
+        *,
+        dialect: str = "markdown",
+        strict_links: bool = False,
+    ) -> None:
+        """Assert replies match target channel dialect with valid math, tables, and links."""
+        from rhinotape.render_safety import audit_format_safety
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_format_safety(
+            snapshot,
+            dialect=dialect,
+            strict_links=strict_links,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Render / formatting audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
