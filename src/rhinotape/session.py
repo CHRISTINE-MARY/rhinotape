@@ -3664,6 +3664,18 @@ class TapeSession:
             details = "; ".join(f"{i.rule_id}: {i.reference}" for i in report.issues)
             raise TapeAssertionError(f"Phantom references detected: {details}")
 
+    def assert_memory_consistent(self) -> None:
+        """Assert assistant responses across turns honor all user and system constraints."""
+        from rhinotape.memory_check import verify_conversation_memory
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = verify_conversation_memory(snapshot)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {v.turn_index} [{v.rule_id}]: {v.detail}" for v in report.violations
+            )
+            raise TapeAssertionError(f"Conversation memory constraint violations: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
