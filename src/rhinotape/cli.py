@@ -5637,6 +5637,23 @@ def build_parser() -> argparse.ArgumentParser:
         ps.add_argument("--no-thinking", action="store_true", help="Omit thinking section.")
         ps.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_slo = sub.add_parser(
+        "slo",
+        help="Evaluate tail latency (P50/P95/P99), TTFT/TPS, cost, and error-budget SLOs.",
+    )
+    p_slo.add_argument("target", type=Path, help="Cassette file, directory, or SQLite DB.")
+    p_slo.add_argument("--max-p50-ms", type=float, default=None, help="Max P50 latency ms.")
+    p_slo.add_argument("--max-p95-ms", type=float, default=None, help="Max P95 latency ms.")
+    p_slo.add_argument("--max-p99-ms", type=float, default=None, help="Max P99 latency ms.")
+    p_slo.add_argument("--max-p95-ttft-ms", type=float, default=None, help="Max P95 TTFT ms.")
+    p_slo.add_argument("--min-p10-tps", type=float, default=None, help="Min P10 tokens/sec.")
+    p_slo.add_argument("--max-error-rate", type=float, default=None, help="Max error rate 0..1.")
+    p_slo.add_argument("--max-p95-cost", type=float, default=None, help="Max P95 call cost USD.")
+    p_slo.add_argument("--markdown", action="store_true", dest="as_markdown", help="Markdown.")
+    p_slo.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_slo.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_slo.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -5651,6 +5668,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "slo":
+            from rhinotape.slo import run_slo_cli
+
+            return run_slo_cli(
+                args.target,
+                max_p50_ms=args.max_p50_ms,
+                max_p95_ms=args.max_p95_ms,
+                max_p99_ms=args.max_p99_ms,
+                max_p95_ttft_ms=args.max_p95_ttft_ms,
+                min_p10_tps=args.min_p10_tps,
+                max_error_rate=args.max_error_rate,
+                max_p95_cost=args.max_p95_cost,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "snapshot":
             from rhinotape.snapshot import run_snapshot_cli
 
