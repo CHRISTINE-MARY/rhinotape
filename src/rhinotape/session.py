@@ -3690,6 +3690,18 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Sampling hygiene errors: {details}")
 
+    def assert_valid_citations(self, *, require_citations: bool = False) -> None:
+        """Assert inline citations are well-formed, in bounds, and quote-grounded."""
+        from rhinotape.citations import verify_citations
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = verify_citations(snapshot, require_citations=require_citations)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}] {i.citation}: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Citation verification failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

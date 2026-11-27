@@ -6701,6 +6701,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_cite = sub.add_parser(
+        "citations",
+        help="Verify inline source citation bounds, presence, and verbatim quote grounding.",
+    )
+    p_cite.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_cite.add_argument(
+        "--require-citations",
+        action="store_true",
+        help="Require inline citations whenever sources are present.",
+    )
+    p_cite.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when citation issues fail."
+    )
+    p_cite.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cite.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_cite.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cite.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6715,6 +6739,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "citations":
+            from rhinotape.citations import run_citations_cli
+
+            return run_citations_cli(
+                args.target,
+                require_citations=args.require_citations,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "sampling":
             from rhinotape.sampling import run_sampling_cli
 

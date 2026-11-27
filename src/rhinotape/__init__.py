@@ -58,6 +58,13 @@ from rhinotape.ci_reporters import (
     render_github_step_summary,
     render_gitlab_codequality,
 )
+from rhinotape.citations import (
+    CitationAuditReport,
+    CitationIssue,
+    render_citations_markdown,
+    render_citations_text,
+    verify_citations,
+)
 from rhinotape.codegen import generate_pytest_code
 from rhinotape.compactor import (
     HistoryCompactionReport,
@@ -596,6 +603,8 @@ __all__ = [
     "CassetteSearchHit",
     "CassetteSemanticDiff",
     "CassetteStore",
+    "CitationAuditReport",
+    "CitationIssue",
     "ComplianceControlResult",
     "ComplianceDossier",
     "ConsistencyReport",
@@ -889,6 +898,8 @@ __all__ = [
     "render_carbon_text",
     "render_cassette_textconv",
     "render_ci_junit_xml",
+    "render_citations_markdown",
+    "render_citations_text",
     "render_compaction_markdown",
     "render_compaction_text",
     "render_compare_markdown",
@@ -1009,6 +1020,7 @@ __all__ = [
     "validate_tool_contracts",
     "verify_bundle",
     "verify_cassette_lineage",
+    "verify_citations",
     "verify_conversation_memory",
     "verify_grounding",
     "wrap_botocore_client",
