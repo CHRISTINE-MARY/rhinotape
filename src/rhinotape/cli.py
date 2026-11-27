@@ -7604,6 +7604,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_tpl.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_tpl.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_aud = sub.add_parser(
+        "audio-audit",
+        help="Profile voice/audio STT, TTS, and chat-audio WAV duration and RTF latency.",
+    )
+    p_aud.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_aud.add_argument(
+        "--max-rtf",
+        type=float,
+        default=1.0,
+        help="Max Real-Time Factor (latency_s / duration_s) (default: 1.0).",
+    )
+    p_aud.add_argument(
+        "--max-tts-latency-ms",
+        type=float,
+        default=5000.0,
+        help="Max allowed TTS latency in ms (default: 5000.0).",
+    )
+    p_aud.add_argument(
+        "--no-require-transcript",
+        action="store_true",
+        help="Allow chat audio responses without transcript text.",
+    )
+    p_aud.add_argument("--warn-only", action="store_true", help="Exit 0 even when audio SLOs fail.")
+    p_aud.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_aud.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_aud.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_aud.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7618,6 +7648,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "audio-audit":
+            from rhinotape.audio_audit import run_audio_audit_cli
+
+            return run_audio_audit_cli(
+                args.target,
+                max_rtf=args.max_rtf,
+                max_tts_latency_ms=args.max_tts_latency_ms,
+                require_chat_transcript=not args.no_require_transcript,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "template-audit":
             from rhinotape.template_hygiene import run_template_audit_cli
 
