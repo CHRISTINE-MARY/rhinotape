@@ -365,6 +365,13 @@ from rhinotape.reasoning import (
     render_reasoning_markdown,
     render_reasoning_text,
 )
+from rhinotape.refcheck import (
+    ReferenceCheckReport,
+    ReferenceIssue,
+    check_output_references,
+    render_refcheck_markdown,
+    render_refcheck_text,
+)
 from rhinotape.router_sim import (
     FailoverEvent,
     FailoverReport,
@@ -624,6 +631,8 @@ __all__ = [
     "RecordedRequest",
     "RecordedResponse",
     "RecordingWebSocket",
+    "ReferenceCheckReport",
+    "ReferenceIssue",
     "ReplayHook",
     "ReplayWebSocket",
     "RequestMatcher",
@@ -700,6 +709,7 @@ __all__ = [
     "build_verify_sarif",
     "catalog_prompts",
     "chain_replay_hooks",
+    "check_output_references",
     "collect_ci_report",
     "compact_cassette_history",
     "compact_inline_media",
@@ -861,6 +871,8 @@ __all__ = [
     "render_rag_audit_text",
     "render_reasoning_markdown",
     "render_reasoning_text",
+    "render_refcheck_markdown",
+    "render_refcheck_text",
     "render_rubric_markdown",
     "render_rubric_text",
     "render_semantic_diff_markdown",
