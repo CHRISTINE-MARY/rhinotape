@@ -145,6 +145,11 @@ from rhinotape.mcp import (
     match_mcp_jsonrpc,
     rewrite_mcp_interaction_id,
 )
+from rhinotape.minimize import (
+    MinimizeResult,
+    compact_stream_chunks,
+    minimize_cassette,
+)
 from rhinotape.mock import CassetteBuilder
 from rhinotape.models import (
     CorruptCassetteError,
@@ -264,6 +269,7 @@ __all__ = [
     "MCPToolCall",
     "MemoryCassetteStore",
     "MigrationReport",
+    "MinimizeResult",
     "ModelCostProjection",
     "ModelPrice",
     "PII_CREDIT_CARD",
@@ -317,6 +323,7 @@ __all__ = [
     "build_lockfile",
     "build_verify_sarif",
     "chain_replay_hooks",
+    "compact_stream_chunks",
     "compare_cassettes",
     "corrupt_json_body",
     "current_session",
@@ -377,6 +384,7 @@ __all__ = [
     "match_token_jaccard",
     "match_user_messages",
     "match_without_system_prompt",
+    "minimize_cassette",
     "normalize_dynamic_prompt",
     "normalize_json_array_order",
     "parse_w3c_traceparent",

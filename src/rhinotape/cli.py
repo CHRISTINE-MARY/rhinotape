@@ -76,6 +76,7 @@ from rhinotape.graph import render_ascii_graph, render_mermaid_graph
 from rhinotape.heal import rehash_cassette
 from rhinotape.importers import import_trace
 from rhinotape.mcp import MCPStdioProxy
+from rhinotape.minimize import compact_stream_chunks, minimize_cassette
 from rhinotape.models import (
     CorruptCassetteError,
     Interaction,
@@ -3904,6 +3905,90 @@ def _cmd_pseudonymize(
     return 0
 
 
+def _cmd_minimize(
+    source: Path,
+    *,
+    output: Path,
+    cmd: list[str] | None = None,
+    compact_streams: bool = False,
+    in_place_candidate: Path | None = None,
+    max_steps: int = 200,
+    as_json: bool = False,
+) -> int:
+    """Delta-debug minimize a failing cassette (`-- <cmd...>`) or compact its SSE streams."""
+    cassette = Cassette.load(source)
+    if not cmd:
+        if not compact_streams:
+            print(
+                "Error: pass `-- <cmd...>` to delta-minimize or `--compact-streams`.",
+                file=sys.stderr,
+            )
+            return 1
+        compacted, saved = compact_stream_chunks(cassette)
+        compacted.path = output
+        compacted.save()
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "path": str(output),
+                        "original_interactions": len(cassette.interactions),
+                        "minimized_interactions": len(compacted.interactions),
+                        "chunks_compacted": saved,
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            print(f"Compacted {saved} stream chunk(s) -> {output}")
+        return 0
+
+    cand_path = in_place_candidate or (
+        output.parent / f".rhinotape_min_cand_{os.getpid()}.tape.json"
+    )
+    backup_bytes = cand_path.read_bytes() if (in_place_candidate and cand_path.exists()) else None
+    try:
+
+        def _pred(candidate: Cassette) -> bool:
+            candidate_copy = Cassette(
+                path=cand_path,
+                interactions=list(candidate.interactions),
+                recorded_at=candidate.recorded_at,
+                metadata=dict(candidate.metadata),
+            )
+            candidate_copy.save()
+            eff_cmd = [str(cand_path) if part == "{cassette}" else part for part in cmd]
+            env = dict(os.environ)
+            env["RHINOTAPE_CANDIDATE_CASSETTE"] = str(cand_path)
+            proc = subprocess.run(eff_cmd, env=env, check=False)
+            return proc.returncode != 0
+
+        res = minimize_cassette(
+            cassette,
+            _pred,
+            compact_streams=compact_streams,
+            max_steps=max_steps,
+        )
+        res.cassette.path = output
+        res.cassette.save()
+    finally:
+        if in_place_candidate is None:
+            if cand_path.exists():
+                cand_path.unlink()
+        elif backup_bytes is not None:
+            cand_path.write_bytes(backup_bytes)
+
+    if as_json:
+        print(json.dumps(res.to_dict(), indent=2))
+    else:
+        print(
+            f"Minimized {res.original_interactions} -> {res.minimized_interactions} "
+            f"interaction(s) (-{res.reduction_pct:.1f}%, {res.chunks_compacted} chunk(s) "
+            f"compacted) -> {output}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -5066,13 +5151,39 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_pseudo.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
 
+    p_minimize = sub.add_parser(
+        "minimize",
+        help="Delta-debug a failing cassette to its minimal reproducing interaction subset.",
+    )
+    p_minimize.add_argument("source", type=Path, help="Input cassette file.")
+    p_minimize.add_argument(
+        "-o", "--output", type=Path, required=True, help="Output minimized cassette path."
+    )
+    p_minimize.add_argument(
+        "--compact-streams",
+        action="store_true",
+        help="Coalesce SSE/WebSocket streaming chunks in retained interactions.",
+    )
+    p_minimize.add_argument(
+        "--in-place-candidate",
+        type=Path,
+        help="Optional candidate path overwritten during delta debugging before each test run.",
+    )
+    p_minimize.add_argument(
+        "--max-steps",
+        type=int,
+        default=200,
+        help="Maximum predicate evaluations (default: 200).",
+    )
+    p_minimize.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     run_passthrough: list[str] | None = None
-    if raw_argv and raw_argv[0] in {"run", "mcp-proxy"} and "--" in raw_argv:
+    if raw_argv and raw_argv[0] in {"run", "mcp-proxy", "minimize"} and "--" in raw_argv:
         sep_idx = raw_argv.index("--")
         run_passthrough = raw_argv[sep_idx + 1 :]
         raw_argv = raw_argv[:sep_idx]
@@ -5406,6 +5517,16 @@ def main(argv: list[str] | None = None) -> int:
                 categories=args.categories,
                 rehash=not args.no_rehash,
                 dry_run=args.dry_run,
+                as_json=args.as_json,
+            )
+        if args.command == "minimize":
+            return _cmd_minimize(
+                args.source,
+                output=args.output,
+                cmd=run_passthrough,
+                compact_streams=args.compact_streams,
+                in_place_candidate=args.in_place_candidate,
+                max_steps=args.max_steps,
                 as_json=args.as_json,
             )
     except (TapeError, re.error) as exc:
