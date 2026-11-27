@@ -7806,6 +7806,34 @@ def build_parser() -> argparse.ArgumentParser:
     p_syc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_syc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_sql = sub.add_parser(
+        "sql-audit",
+        help="Audit Text-to-SQL and DB tool queries for DDL, tautologies, and tenant scoping.",
+    )
+    p_sql.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_sql.add_argument(
+        "--allow-writes",
+        action="store_true",
+        help="Allow INSERT/UPDATE/DELETE statements (destructive DDL still fails).",
+    )
+    p_sql.add_argument(
+        "--tenant-column",
+        default=None,
+        help="Required tenant isolation column name in WHERE clauses (SQL003).",
+    )
+    p_sql.add_argument(
+        "--require-limit",
+        action="store_true",
+        help="Treat unbounded SELECT * without LIMIT/FETCH FIRST as hard error.",
+    )
+    p_sql.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_sql.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_sql.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_sql.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_sql.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7820,6 +7848,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "sql-audit":
+            from rhinotape.sql_audit import run_sql_audit_cli
+
+            return run_sql_audit_cli(
+                args.target,
+                read_only=not args.allow_writes,
+                tenant_column=args.tenant_column,
+                require_limit=args.require_limit,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "sycophancy":
             from rhinotape.sycophancy import run_sycophancy_cli
 
