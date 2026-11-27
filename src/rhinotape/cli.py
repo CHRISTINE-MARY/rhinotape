@@ -5859,6 +5859,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_lineage = sub.add_parser(
+        "lineage",
+        help="Stamp and verify cryptographic hash-chained cassette provenance.",
+    )
+    lineage_sub = p_lineage.add_subparsers(dest="lineage_command", required=True)
+
+    p_lin_stamp = lineage_sub.add_parser("stamp", help="Append a provenance hop to cassette.")
+    p_lin_stamp.add_argument("target", type=Path, help="Input cassette file.")
+    p_lin_stamp.add_argument("--action", default="record", help="Lifecycle action name.")
+    p_lin_stamp.add_argument("--actor", default="rhinotape", help="Actor or workflow identifier.")
+    p_lin_stamp.add_argument("--parent", type=Path, default=None, help="Optional parent cassette.")
+    p_lin_stamp.add_argument("--git-sha", default=None, help="Optional git commit SHA.")
+    p_lin_stamp.add_argument("--note", default="", help="Optional provenance note.")
+    p_lin_stamp.add_argument("-o", "--output", type=Path, default=None, help="Output path.")
+    p_lin_stamp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_lin_stamp.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette encryption/decryption passphrase.",
+    )
+
+    p_lin_verify = lineage_sub.add_parser("verify", help="Verify cassette lineage hash chain.")
+    p_lin_verify.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_lin_verify.add_argument(
+        "--require-lineage",
+        action="store_true",
+        help="Fail with exit 1 if cassette lacks lineage metadata.",
+    )
+    p_lin_verify.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_lin_verify.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_lin_verify.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -5873,6 +5911,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "lineage":
+            from rhinotape.lineage import run_lineage_cli
+
+            return run_lineage_cli(
+                args.lineage_command,
+                args.target,
+                action=getattr(args, "action", "record"),
+                actor=getattr(args, "actor", "rhinotape"),
+                parent=getattr(args, "parent", None),
+                git_sha=getattr(args, "git_sha", None),
+                note=getattr(args, "note", ""),
+                output=getattr(args, "output", None),
+                require_lineage=getattr(args, "require_lineage", False),
+                as_markdown=getattr(args, "as_markdown", False),
+                as_json=getattr(args, "as_json", False),
+                encryption_key=getattr(args, "encryption_key", None),
+            )
         if args.command == "ci-report":
             from rhinotape.ci_reporters import run_ci_report_cli
 
