@@ -409,6 +409,12 @@ from rhinotape.trajectory import (
     render_trajectory_markdown,
     render_trajectory_text,
 )
+from rhinotape.transpile import (
+    SUPPORTED_TRANSPILE_TARGETS,
+    TranspileSummary,
+    transpile_cassette,
+    transpile_interaction,
+)
 from rhinotape.transport import AsyncTapeTransport, TapeTransport
 from rhinotape.websocket_tape import (
     RecordingWebSocket,
@@ -529,6 +535,7 @@ __all__ = [
     "SQLiteCassetteStore",
     "SUPPORTED_DATASET_FORMATS",
     "SUPPORTED_ENCRYPTION_ALGS",
+    "SUPPORTED_TRANSPILE_TARGETS",
     "SchemaValidationIssue",
     "ShadowReplayReport",
     "ShadowTurnResult",
@@ -555,6 +562,7 @@ __all__ = [
     "TrajectoryAnomaly",
     "TrajectoryReport",
     "TrajectoryStep",
+    "TranspileSummary",
     "TurnContextBreakdown",
     "TurnDiff",
     "UnmatchedRequestError",
@@ -746,6 +754,8 @@ __all__ = [
     "synthesize_json_value",
     "tape",
     "tape_from_env",
+    "transpile_cassette",
+    "transpile_interaction",
     "truncate_stream",
     "use_tape",
     "validate_json_schema",
