@@ -74,6 +74,13 @@ from rhinotape.compliance import (
     render_compliance_markdown,
     render_compliance_text,
 )
+from rhinotape.consistency import (
+    ConsistencyReport,
+    PromptConsistencyGroup,
+    analyze_consistency,
+    render_consistency_markdown,
+    render_consistency_text,
+)
 from rhinotape.context_window import (
     MODEL_CONTEXT_WINDOWS,
     ContextWindowReport,
@@ -517,6 +524,7 @@ __all__ = [
     "CassetteStore",
     "ComplianceControlResult",
     "ComplianceDossier",
+    "ConsistencyReport",
     "ContextWindowReport",
     "CorruptCassetteError",
     "DEFAULT_MATCH_ON",
@@ -587,6 +595,7 @@ __all__ = [
     "PolicyReport",
     "PolicyViolation",
     "PromptCatalogReport",
+    "PromptConsistencyGroup",
     "PromptTemplateEntry",
     "Pseudonymizer",
     "QuotaSimulationReport",
@@ -658,6 +667,7 @@ __all__ = [
     "__version__",
     "activate_from_env",
     "activate_tape",
+    "analyze_consistency",
     "analyze_failover_resilience",
     "analyze_finops",
     "analyze_multi_agent",
@@ -781,6 +791,8 @@ __all__ = [
     "render_compare_text",
     "render_compliance_markdown",
     "render_compliance_text",
+    "render_consistency_markdown",
+    "render_consistency_text",
     "render_context_markdown",
     "render_context_text",
     "render_contracts_markdown",
