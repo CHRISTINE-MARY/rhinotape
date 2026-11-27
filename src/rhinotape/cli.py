@@ -8509,6 +8509,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_gql.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_gql.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_fil = sub.add_parser(
+        "file-ingest-audit",
+        help="Audit file tool paths & multimodal attachments for traversal, spoofing, and macros.",
+    )
+    p_fil.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_fil.add_argument(
+        "--max-file-bytes",
+        type=int,
+        default=20 * 1024 * 1024,
+        help="Maximum decoded file size in bytes before FIL003 triggers (default: 20971520).",
+    )
+    p_fil.add_argument(
+        "--strict-filenames",
+        action="store_true",
+        help="Treat FIL004 suspicious filenames as hard errors.",
+    )
+    p_fil.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_fil.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_fil.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_fil.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_fil.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8523,6 +8547,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "file-ingest-audit":
+            from rhinotape.file_ingest_audit import run_file_ingest_cli
+
+            return run_file_ingest_cli(
+                args.target,
+                max_file_bytes=args.max_file_bytes,
+                strict_filenames=args.strict_filenames,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "graphql-audit":
             from rhinotape.graphql_audit import run_graphql_audit_cli
 

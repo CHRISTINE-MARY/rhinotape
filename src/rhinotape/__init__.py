@@ -328,6 +328,13 @@ from rhinotape.export_repro import (
     export_to_har,
     export_to_httpx_script,
 )
+from rhinotape.file_ingest_audit import (
+    FileIngestIssue,
+    FileIngestReport,
+    audit_file_ingest,
+    render_file_ingest_markdown,
+    render_file_ingest_text,
+)
 from rhinotape.finops import (
     CacheOpportunity,
     FinOpsReport,
@@ -1116,6 +1123,8 @@ __all__ = [
     "FailoverEvent",
     "FailoverReport",
     "FileCassetteStore",
+    "FileIngestIssue",
+    "FileIngestReport",
     "FinOpsReport",
     "FlakeCaseStats",
     "FormatSafetyIssue",
@@ -1371,6 +1380,7 @@ __all__ = [
     "audit_degeneration",
     "audit_embeddings",
     "audit_escalation",
+    "audit_file_ingest",
     "audit_format_safety",
     "audit_generated_code",
     "audit_graphql_queries",
@@ -1609,6 +1619,8 @@ __all__ = [
     "render_experiment_text",
     "render_failover_markdown",
     "render_failover_text",
+    "render_file_ingest_markdown",
+    "render_file_ingest_text",
     "render_finops_markdown",
     "render_finops_text",
     "render_format_safety_markdown",
