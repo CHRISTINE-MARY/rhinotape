@@ -1,0 +1,145 @@
+name: "rhinotape CI Gate"
+description: "Verify LLM cassettes for secrets, PII, staleness, deprecated models, eval suites, and cost regressions."
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  mode:
+    description: "Action mode: verify, eval, compare, or diff"
+    required: false
+    default: "verify"
+  target:
+    description: "Cassette file or directory for verify mode"
+    required: false
+    default: "."
+  baseline:
+    description: "Baseline cassette file or directory for compare/diff mode"
+    required: false
+    default: ""
+  candidate:
+    description: "Candidate cassette file or directory for compare/diff mode"
+    required: false
+    default: ""
+  suite:
+    description: "Path to .toml or .json eval suite for eval mode"
+    required: false
+    default: ""
+  check-secrets:
+    description: "Scan cassettes for unredacted API keys and secrets"
+    required: false
+    default: "true"
+  check-pii:
+    description: "Scan cassettes for unredacted PII"
+    required: false
+    default: "true"
+  verify-signatures:
+    description: "Verify HMAC-SHA256 cassette signatures"
+    required: false
+    default: "false"
+  max-age:
+    description: "Optional max cassette age (e.g. 30d)"
+    required: false
+    default: ""
+  sarif-file:
+    description: "Optional output path for SARIF v2.1.0 findings (verify mode)"
+    required: false
+    default: ""
+  markdown-summary:
+    description: "Append Markdown report to GITHUB_STEP_SUMMARY when supported"
+    required: false
+    default: "true"
+  python-version:
+    description: "Python version to install via setup-python"
+    required: false
+    default: "3.12"
+  rhinotape-version:
+    description: "Version specifier or local path for rhinotape (default: rhinotape)"
+    required: false
+    default: "rhinotape"
+
+outputs:
+  sarif-file:
+    description: "Path to generated SARIF v2.1.0 report, if requested"
+    value: ${{ steps.run_rhinotape.outputs.sarif_file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install rhinotape
+      shell: bash
+      run: python -m pip install --upgrade "${{ inputs.rhinotape-version }}"
+
+    - name: Execute rhinotape
+      id: run_rhinotape
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        TARGET: ${{ inputs.target }}
+        BASELINE: ${{ inputs.baseline }}
+        CANDIDATE: ${{ inputs.candidate }}
+        SUITE: ${{ inputs.suite }}
+        CHECK_SECRETS: ${{ inputs.check-secrets }}
+        CHECK_PII: ${{ inputs.check-pii }}
+        VERIFY_SIGNATURES: ${{ inputs.verify-signatures }}
+        MAX_AGE: ${{ inputs.max-age }}
+        SARIF_FILE: ${{ inputs.sarif-file }}
+        MD_SUMMARY: ${{ inputs.markdown-summary }}
+      run: |
+        set -euo pipefail
+        case "$MODE" in
+          verify)
+            args=(verify "$TARGET")
+            if [ "$CHECK_SECRETS" = "true" ]; then args+=(--check-secrets); fi
+            if [ "$CHECK_PII" = "true" ]; then args+=(--check-pii); fi
+            if [ "$VERIFY_SIGNATURES" = "true" ]; then args+=(--verify-signatures); fi
+            if [ -n "$MAX_AGE" ]; then args+=(--max-age "$MAX_AGE"); fi
+            if [ -n "$SARIF_FILE" ]; then
+              args+=(--format sarif -o "$SARIF_FILE")
+              echo "sarif_file=$SARIF_FILE" >> "$GITHUB_OUTPUT"
+            fi
+            rhinotape "${args[@]}"
+            ;;
+          eval)
+            if [ -z "$SUITE" ]; then
+              echo "Error: 'suite' input is required for mode=eval" >&2
+              exit 1
+            fi
+            if [ "$MD_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              rhinotape eval "$SUITE" --format markdown -o "$GITHUB_STEP_SUMMARY"
+            else
+              rhinotape eval "$SUITE"
+            fi
+            ;;
+          compare)
+            if [ -z "$BASELINE" ] || [ -z "$CANDIDATE" ]; then
+              echo "Error: 'baseline' and 'candidate' inputs are required for mode=compare" >&2
+              exit 1
+            fi
+            if [ "$MD_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              rhinotape compare "$BASELINE" "$CANDIDATE" --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              rhinotape compare "$BASELINE" "$CANDIDATE"
+            fi
+            ;;
+          diff)
+            if [ -z "$BASELINE" ] || [ -z "$CANDIDATE" ]; then
+              echo "Error: 'baseline' and 'candidate' inputs are required for mode=diff" >&2
+              exit 1
+            fi
+            if [ "$MD_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              rhinotape diff "$BASELINE" "$CANDIDATE" --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              rhinotape diff "$BASELINE" "$CANDIDATE"
+            fi
+            ;;
+          *)
+            echo "Error: unsupported mode '$MODE' (expected verify, eval, compare, or diff)" >&2
+            exit 1
+            ;;
+        esac

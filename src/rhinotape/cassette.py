@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from rhinotape._filelock import advisory_file_lock
 from rhinotape.crypto import (
     decrypt_bytes,
     encrypt_bytes,
@@ -955,23 +956,24 @@ class Cassette:
             data_bytes = self.to_bytes(compress=use_gzip)
 
         tmp_path: str | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="wb",
-                dir=self.path.parent,
-                prefix=f".{self.path.stem}.",
-                suffix=".tmp",
-                delete=False,
-            ) as tmp:
-                tmp_path = tmp.name
-                tmp.write(data_bytes)
-                tmp.flush()
-                os.fsync(tmp.fileno())
-            os.replace(tmp_path, self.path)
-            tmp_path = None
-        finally:
-            if tmp_path is not None:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+        with advisory_file_lock(self.path):
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="wb",
+                    dir=self.path.parent,
+                    prefix=f".{self.path.stem}.",
+                    suffix=".tmp",
+                    delete=False,
+                ) as tmp:
+                    tmp_path = tmp.name
+                    tmp.write(data_bytes)
+                    tmp.flush()
+                    os.fsync(tmp.fileno())
+                os.replace(tmp_path, self.path)
+                tmp_path = None
+            finally:
+                if tmp_path is not None:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass

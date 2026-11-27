@@ -70,6 +70,7 @@ from rhinotape.pricing import (
     get_deprecation_notice,
     load_pricing_file,
 )
+from rhinotape.sarif import render_verify_sarif
 from rhinotape.scrubbing import (
     DEFAULT_MATCH_ON,
     PII_PRESETS,
@@ -590,8 +591,15 @@ def _cmd_verify(
     fail_on_deprecated_models: bool = False,
     verify_signatures: bool = False,
     as_json: bool = False,
+    fmt: str | None = None,
+    output: Path | None = None,
 ) -> int:
     """Validate .tape.json(.gz/.enc) cassettes for schema, secrets, staleness, and signatures."""
+    eff_fmt = "json" if as_json else (fmt or "text")
+    is_machine = eff_fmt in {"json", "sarif"}
+    if output is not None and output.exists() and output.is_dir():
+        print(f"Error: output path is an existing directory: {output}", file=sys.stderr)
+        return 1
     if not targets:
         targets = [Path(".")]
     for target in targets:
@@ -636,12 +644,12 @@ def _cmd_verify(
             cassette = Cassette.load(file_path)
         except TapeError as exc:
             schema_errors.append({"path": str(file_path), "error": str(exc)})
-            if not as_json:
+            if not is_machine:
                 print(f"FAIL {file_path}: {exc}", file=sys.stderr)
             continue
         for issue in cassette.validate():
             schema_errors.append({"path": str(file_path), "error": issue})
-            if not as_json:
+            if not is_machine:
                 print(f"FAIL {file_path}: {issue}", file=sys.stderr)
         if verify_signatures:
             try:
@@ -653,13 +661,13 @@ def _cmd_verify(
                 err_msg = "missing or invalid HMAC-SHA256 cassette signature" if not sig_ok else ""
             if not sig_ok:
                 signature_errors.append({"path": str(file_path), "error": err_msg})
-                if not as_json:
+                if not is_machine:
                     print(f"SIGNATURE FAIL {file_path}: {err_msg}", file=sys.stderr)
         if compiled_patterns:
             for hit in _scan_cassette_secrets(cassette, compiled_patterns):
                 entry = {"path": str(file_path), **hit}
                 secret_findings.append(entry)
-                if not as_json:
+                if not is_machine:
                     print(
                         f"SECRET {file_path} [{hit['pattern']}] at {hit['location']}",
                         file=sys.stderr,
@@ -677,7 +685,7 @@ def _cmd_verify(
                         "max_age": max_age,
                     }
                 )
-                if not as_json:
+                if not is_machine:
                     print(
                         f"STALE {file_path}: recorded {age_days:.2f}d ago "
                         f"(exceeds --max-age {max_age})",
@@ -698,7 +706,7 @@ def _cmd_verify(
                     deprecated_findings.append(
                         {"path": str(file_path), "model": model, "notice": notice}
                     )
-                    if not as_json:
+                    if not is_machine:
                         level = "FAIL" if fail_on_deprecated_models else "WARN"
                         print(
                             f"{level} DEPRECATED {file_path} [{model}]: {notice}",
@@ -712,8 +720,23 @@ def _cmd_verify(
         and not signature_errors
         and (not fail_on_deprecated_models or not deprecated_findings)
     )
-    if as_json:
-        print(
+    if eff_fmt == "sarif":
+        sarif_text = render_verify_sarif(
+            schema_errors=schema_errors,
+            secret_findings=secret_findings,
+            stale_findings=stale_findings,
+            deprecated_findings=deprecated_findings,
+            signature_errors=signature_errors,
+            fail_on_deprecated_models=fail_on_deprecated_models,
+        )
+        if output is not None:
+            _write_text_atomic(output, sarif_text)
+        else:
+            sys.stdout.write(sarif_text)
+        return 0 if ok else 1
+
+    if eff_fmt == "json":
+        json_text = (
             json.dumps(
                 {
                     "ok": ok,
@@ -726,7 +749,12 @@ def _cmd_verify(
                 },
                 indent=2,
             )
+            + "\n"
         )
+        if output is not None:
+            _write_text_atomic(output, json_text)
+        else:
+            sys.stdout.write(json_text)
         return 0 if ok else 1
 
     if not ok:
@@ -3524,6 +3552,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Verify HMAC-SHA256 cassette signatures using RHINOTAPE_SIGNING_KEY.",
     )
+    p_verify.add_argument(
+        "--format",
+        choices=["text", "json", "sarif"],
+        default="text",
+        dest="fmt",
+        help="Output format: text (default), json, or sarif (OASIS SARIF v2.1.0).",
+    )
+    p_verify.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="Optional output file path for json/sarif verification report.",
+    )
     p_verify.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
 
     p_diff = sub.add_parser(
@@ -4297,6 +4339,8 @@ def main(argv: list[str] | None = None) -> int:
                 fail_on_deprecated_models=args.fail_on_deprecated_models,
                 verify_signatures=args.verify_signatures,
                 as_json=args.as_json,
+                fmt=args.fmt,
+                output=args.output,
             )
         if args.command == "diff":
             return _cmd_diff(

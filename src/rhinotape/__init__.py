@@ -101,6 +101,12 @@ from rhinotape.pricing import (
     get_deprecation_notice,
     load_pricing_file,
 )
+from rhinotape.sarif import (
+    SARIF_SCHEMA_URL,
+    SARIF_VERSION,
+    build_verify_sarif,
+    render_verify_sarif,
+)
 from rhinotape.scrubbing import (
     DEFAULT_MATCH_ON,
     MATCH_PATH_AND_BODY,
@@ -163,6 +169,8 @@ __all__ = [
     "RecordedResponse",
     "ReplayHook",
     "RequestMatcher",
+    "SARIF_SCHEMA_URL",
+    "SARIF_VERSION",
     "SIGNING_KEY_ENV",
     "SUPPORTED_ENCRYPTION_ALGS",
     "TapeASGIMiddleware",
@@ -183,6 +191,7 @@ __all__ = [
     "__version__",
     "activate_from_env",
     "activate_tape",
+    "build_verify_sarif",
     "chain_replay_hooks",
     "compare_cassettes",
     "corrupt_json_body",
@@ -228,6 +237,7 @@ __all__ = [
     "render_html_report",
     "render_live_console_html",
     "render_mermaid_graph",
+    "render_verify_sarif",
     "replace_response",
     "require_session",
     "resolve_encryption_key",

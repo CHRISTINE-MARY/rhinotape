@@ -135,6 +135,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Write a self-contained HTML trace report of executed cassettes to the given path.",
     )
     group.addoption(
+        "--tape-markdown-report",
+        action="store",
+        default=None,
+        help="Write a GitHub-Flavored Markdown summary table to the given path.",
+    )
+    group.addoption(
         "--tape-max-cost",
         action="store",
         type=float,
@@ -356,6 +362,50 @@ def _write_json_report_atomic(path: Path, payload: dict[str, Any]) -> None:
     _write_bytes_atomic(path, data)
 
 
+def _render_pytest_markdown_report(
+    entries: list[dict[str, Any]],
+    totals: dict[str, Any],
+    violations: list[str],
+) -> str:
+    lines: list[str] = [
+        "### rhinotape pytest summary",
+        "",
+        f"- **Tests:** {totals['tests']} | **Calls:** {totals['calls']} | "
+        f"**Tokens:** {totals['total_tokens']:,} "
+        f"(cached: {totals['cached_input_tokens']:,}) | "
+        f"**Est. Cost:** ${float(totals['estimated_cost_usd']):.6f}",
+    ]
+    if totals.get("cache_savings_usd"):
+        lines.append(f"- **Estimated cache savings:** ${float(totals['cache_savings_usd']):.6f}")
+    lines.append("")
+    if entries:
+        lines.extend(
+            [
+                "| Test | Mode | Calls | Tokens | Cached | Cost (USD) |",
+                "| :--- | :--- | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for row in entries:
+            safe_id = str(row["nodeid"]).replace("|", r"\|").replace("\n", " ")
+            lines.append(
+                f"| `{safe_id}` | {row['action']} | {row['calls']} | "
+                f"{row['total_tokens']:,} | {row['cached_input_tokens']:,} | "
+                f"${float(row['estimated_cost_usd']):.6f} |"
+            )
+        lines.append(
+            f"| **TOTAL ({totals['tests']})** | — | **{totals['calls']}** | "
+            f"**{totals['total_tokens']:,}** | **{totals['cached_input_tokens']:,}** | "
+            f"**${float(totals['estimated_cost_usd']):.6f}** |"
+        )
+    else:
+        lines.append("_No rhinotape sessions executed._")
+    if violations:
+        lines.extend(["", "#### Budget Violations", ""])
+        for msg in violations:
+            lines.append(f"- {msg}")
+    return "\n".join(lines) + "\n"
+
+
 @pytest.hookimpl(optionalhook=True)
 def pytest_testnodedown(node: Any, error: Any) -> None:
     """Aggregate rhinotape report entries from pytest-xdist workers on the controller."""
@@ -382,6 +432,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
             workeroutput["rhinotape_entries"] = entries
         return
 
+    entries.sort(key=lambda e: (str(e.get("nodeid", "")), str(e.get("cassette", ""))))
     totals = _compute_report_totals(entries)
 
     violations: list[str] = []
@@ -439,6 +490,11 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         html_text = render_html_report(cassettes, title="pytest rhinotape Report")
         _write_bytes_atomic(Path(str(html_report_path)), html_text.encode("utf-8"))
 
+    md_report_path = session.config.getoption("--tape-markdown-report", default=None)
+    if md_report_path:
+        md_text = _render_pytest_markdown_report(entries, totals, violations)
+        _write_bytes_atomic(Path(str(md_report_path)), md_text.encode("utf-8"))
+
 
 def pytest_terminal_summary(
     terminalreporter: Any,
@@ -447,7 +503,11 @@ def pytest_terminal_summary(
 ) -> None:
     del exitstatus
     show_report = bool(config.getoption("--tape-report", default=False))
-    entries = config.stash.get(_REPORT_KEY, [])
+    raw_entries: list[dict[str, Any]] = config.stash.get(_REPORT_KEY, [])
+    entries = sorted(
+        raw_entries,
+        key=lambda e: (str(e.get("nodeid", "")), str(e.get("cassette", ""))),
+    )
     violations = config.stash.get(_VIOLATIONS_KEY, [])
 
     if not show_report and not violations:
