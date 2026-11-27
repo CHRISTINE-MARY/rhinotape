@@ -39,6 +39,11 @@ from rhinotape.eventstream import (
     sse_chunks_to_eventstream_frames,
 )
 from rhinotape.heal import find_heal_candidate
+from rhinotape.jsonschema_validator import (
+    extract_declared_response_schema,
+    load_json_schema,
+    validate_json_schema,
+)
 from rhinotape.mcp import (
     MCPToolCall,
     _match_arguments_subset,
@@ -2942,6 +2947,67 @@ class TapeSession:
         if predicate is not None and not predicate(parsed):
             raise TapeAssertionError(f"JSON output failed predicate check: {parsed!r}")
         return parsed
+
+    def assert_json_schema(
+        self,
+        schema: dict[str, Any] | bool | str | Path | None = None,
+        *,
+        call_index: int = -1,
+        check_formats: bool = False,
+    ) -> Any:
+        """Assert that an LLM JSON response matches a JSON Schema (or declared request schema)."""
+        parsed = self.assert_json_output(call_index=call_index)
+        target = self.interactions[call_index]
+        if schema is None:
+            resolved_schema: dict[str, Any] | bool | None = extract_declared_response_schema(
+                target.request.body
+            )
+            if resolved_schema is None:
+                raise TapeAssertionError(
+                    "No schema passed to assert_json_schema() and no structured response schema "
+                    "was found on request.body (response_format / text.format / generationConfig)."
+                )
+        else:
+            resolved_schema = load_json_schema(schema)
+
+        issues = validate_json_schema(parsed, resolved_schema, check_formats=check_formats)
+        if issues:
+            preview = "; ".join(f"{iss.path}: {iss.message}" for iss in issues[:5])
+            raise TapeAssertionError(
+                f"LLM JSON output failed schema validation ({len(issues)} issue(s)): {preview}"
+            )
+        return parsed
+
+    def assert_tool_args_schema(
+        self,
+        tool_name: str,
+        schema: dict[str, Any] | bool | str | Path,
+        *,
+        check_formats: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Assert that every call to `tool_name` passes arguments matching `schema`."""
+        resolved_schema = load_json_schema(schema)
+        matching_calls = [tc for tc in self.tool_calls if tc.name == tool_name]
+        if not matching_calls:
+            raise TapeAssertionError(
+                f"Expected tool {tool_name!r} to be called for schema validation, "
+                f"but it was never called. Observed tools: {self.tool_names}"
+            )
+        results: list[dict[str, Any]] = []
+        for idx, tc in enumerate(matching_calls):
+            issues = validate_json_schema(
+                tc.arguments, resolved_schema, check_formats=check_formats
+            )
+            if issues:
+                preview = "; ".join(f"{iss.path}: {iss.message}" for iss in issues[:5])
+                raise TapeAssertionError(
+                    f"Tool {tool_name!r} call #{idx} arguments failed schema validation: {preview}"
+                )
+            if isinstance(tc.arguments, dict):
+                results.append(tc.arguments)
+            else:
+                results.append({"value": tc.arguments})
+        return results
 
     def assert_max_cost_per_call(self, max_usd: float) -> None:
         """Assert that no individual LLM call exceeded `max_usd`."""

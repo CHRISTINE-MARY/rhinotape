@@ -106,6 +106,12 @@ from rhinotape.integrations import (
     require_session,
     tape_from_env,
 )
+from rhinotape.jsonschema_validator import (
+    SchemaValidationIssue,
+    extract_declared_response_schema,
+    load_json_schema,
+    validate_json_schema,
+)
 from rhinotape.matchers import (
     RequestMatcher,
     match_all,
@@ -237,6 +243,7 @@ __all__ = [
     "SIGNING_KEY_ENV",
     "SUPPORTED_DATASET_FORMATS",
     "SUPPORTED_ENCRYPTION_ALGS",
+    "SchemaValidationIssue",
     "TapeASGIMiddleware",
     "TapeAssertionError",
     "TapeConfig",
@@ -272,6 +279,7 @@ __all__ = [
     "evaluate_compare_gates",
     "eventstream_bytes_to_sse_chunks",
     "export_dataset_jsonl",
+    "extract_declared_response_schema",
     "extract_dpo_pairs",
     "extract_mcp_tool_calls",
     "extract_sft_records",
@@ -296,6 +304,7 @@ __all__ = [
     "is_encrypted_envelope",
     "is_mcp_jsonrpc_body",
     "load_eval_suite",
+    "load_json_schema",
     "load_lockfile",
     "load_pricing_file",
     "make_async_httpx_client",
@@ -345,6 +354,7 @@ __all__ = [
     "tape_from_env",
     "truncate_stream",
     "use_tape",
+    "validate_json_schema",
     "wrap_botocore_client",
     "write_lockfile",
 ]
