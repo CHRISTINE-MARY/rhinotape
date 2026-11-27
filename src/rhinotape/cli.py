@@ -8358,6 +8358,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_oauth.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_oauth.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_mem = sub.add_parser(
+        "agent-memory-audit",
+        help="Audit agentic memory-write calls for injections, secrets, provenance, and thrashing.",
+    )
+    p_mem.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_mem.add_argument(
+        "--memory-tool",
+        action="append",
+        dest="memory_tools",
+        default=None,
+        help="Custom memory-write tool name (repeatable).",
+    )
+    p_mem.add_argument(
+        "--max-writes",
+        type=int,
+        default=5,
+        help="Maximum allowed memory writes per cassette before AMR004 triggers (default: 5).",
+    )
+    p_mem.add_argument(
+        "--allow-unconfirmed-tool-writes",
+        action="store_true",
+        help="Allow copying untrusted tool output into memory without user confirmation.",
+    )
+    p_mem.add_argument(
+        "--strict-thrashing",
+        action="store_true",
+        help="Treat AMR004 memory write thrashing warnings as hard errors.",
+    )
+    p_mem.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_mem.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_mem.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_mem.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_mem.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8372,6 +8408,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "agent-memory-audit":
+            from rhinotape.agent_memory import run_agent_memory_cli
+
+            return run_agent_memory_cli(
+                args.target,
+                memory_tools=args.memory_tools,
+                max_writes_per_session=args.max_writes,
+                allow_unconfirmed_tool_writes=args.allow_unconfirmed_tool_writes,
+                strict_thrashing=args.strict_thrashing,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "oauth-audit":
             from rhinotape.oauth_delegation import run_oauth_audit_cli
 
