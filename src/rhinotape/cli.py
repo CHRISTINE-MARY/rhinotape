@@ -8048,6 +8048,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_dsa.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_dsa.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_rtm = sub.add_parser(
+        "realtime-audit",
+        help="Audit WebSocket Realtime / Gemini Live barge-in, closures, and latency.",
+    )
+    p_rtm.add_argument("target", type=Path, help="WebSocket cassette file or directory.")
+    p_rtm.add_argument(
+        "--max-turnaround-ms",
+        type=float,
+        default=1500.0,
+        help="Maximum allowed voice turn-around latency in ms (default: 1500.0).",
+    )
+    p_rtm.add_argument(
+        "--max-barge-in-deltas",
+        type=int,
+        default=2,
+        help="Allowed server audio delta frames after barge-in before cancel (default: 2).",
+    )
+    p_rtm.add_argument(
+        "--strict-latency",
+        action="store_true",
+        help="Treat RTM004 slow voice turn-around as hard error.",
+    )
+    p_rtm.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_rtm.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_rtm.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_rtm.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_rtm.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8062,6 +8092,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "realtime-audit":
+            from rhinotape.realtime_audit import run_realtime_audit_cli
+
+            return run_realtime_audit_cli(
+                args.target,
+                max_turnaround_ms=args.max_turnaround_ms,
+                max_post_barge_in_deltas=args.max_barge_in_deltas,
+                strict_latency=args.strict_latency,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "dataset-audit":
             from rhinotape.dataset_audit import run_dataset_audit_cli
 
