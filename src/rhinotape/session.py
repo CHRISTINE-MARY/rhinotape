@@ -30,6 +30,7 @@ from rhinotape._filelock import advisory_file_lock
 from rhinotape._version import __version__
 from rhinotape.aiohttp_adapter import acquire_aiohttp_patch, release_aiohttp_patch
 from rhinotape.cassette import Cassette, _validate_fork_at, _validate_fork_output_path
+from rhinotape.heal import find_heal_candidate
 from rhinotape.models import (
     Interaction,
     LLMCallSummary,
@@ -1013,6 +1014,8 @@ class TapeSession:
         replay_latency_scale: float = 0.0,
         allow_playback_repeats: bool = False,
         save_on_error: bool = False,
+        heal: bool = False,
+        heal_matcher: Callable[[RecordedRequest, RecordedRequest], bool] | None = None,
         fork_at: int | None = None,
         fork_output: str | Path | None = None,
         encryption_key: str | bytes | None = None,
@@ -1103,6 +1106,8 @@ class TapeSession:
         self.replay_latency_scale = float(replay_latency_scale)
         self.allow_playback_repeats = allow_playback_repeats
         self.save_on_error = save_on_error
+        self.heal = bool(heal)
+        self.heal_matcher = heal_matcher
         self.encryption_key = encryption_key
         self.signing_key = signing_key
         self.patch_httpx = patch_httpx
@@ -1123,6 +1128,8 @@ class TapeSession:
         self._replay_call_seq = 0
         self._known_fingerprints: dict[str, int] = {}
         self._all_loaded_requests: list[RecordedRequest] = []
+        self._loaded_cassette_interactions: list[Interaction] = []
+        self._healed_updates: dict[int, Interaction] = {}
         self._fork_slot_seq = 0
         self._fork_prefix_slots: dict[int, Interaction] = {}
         self._is_replaying = False
@@ -1155,6 +1162,8 @@ class TapeSession:
             self._replay_call_seq = 0
             self._known_fingerprints.clear()
             self._all_loaded_requests.clear()
+            self._loaded_cassette_interactions.clear()
+            self._healed_updates.clear()
             self._fork_slot_seq = 0
             self._fork_prefix_slots.clear()
 
@@ -1182,6 +1191,7 @@ class TapeSession:
             if self.mode is TapeMode.REPLAY:
                 cassette = self._load_cassette()
                 self._load_replay_queues(cassette)
+                self._existing_metadata = dict(cassette.metadata)
                 self._is_replaying = True
                 self._is_recording = False
             elif self.mode is TapeMode.RECORD:
@@ -1191,6 +1201,7 @@ class TapeSession:
                 if self._cassette_exists():
                     cassette = self._load_cassette()
                     self._load_replay_queues(cassette)
+                    self._existing_metadata = dict(cassette.metadata)
                     self._is_replaying = True
                     self._is_recording = False
                 else:
@@ -1231,6 +1242,7 @@ class TapeSession:
     def _load_replay_queues(self, cassette: Cassette) -> None:
         with self._lock:
             self._total_loaded_count = len(cassette.interactions)
+            self._loaded_cassette_interactions = list(cassette.interactions)
             for idx, interaction in enumerate(cassette.interactions):
                 fp = fingerprint_request(
                     interaction.request.method,
@@ -1360,6 +1372,26 @@ class TapeSession:
                 self._inflight_recordings = 0
 
         if not self._is_recording:
+            if not exc_occurred:
+                with self._lock:
+                    healed_map = dict(self._healed_updates)
+                    loaded_list = list(self._loaded_cassette_interactions)
+                    meta_copy = copy.deepcopy(self._existing_metadata)
+                if healed_map and loaded_list:
+                    merged_healed = [
+                        healed_map.get(idx, inter) for idx, inter in enumerate(loaded_list)
+                    ]
+                    healed_cassette = Cassette(
+                        path=self.cassette_path,
+                        interactions=merged_healed,
+                        metadata={**meta_copy, "rhinotape_version": __version__},
+                    )
+                    if self.signing_key is not None:
+                        healed_cassette.sign(self.signing_key)
+                    if self.store is not None:
+                        self.store.save(self._store_key, healed_cassette)
+                    else:
+                        healed_cassette.save(encryption_key=self.encryption_key)
             return
         if exc_occurred and not self.save_on_error:
             return
@@ -1548,6 +1580,7 @@ class TapeSession:
         popped_from_custom = False
         target_queue: deque[tuple[int, Interaction]] | None = None
         popped_from_queue = False
+        healed_pair: tuple[int, Interaction] | None = None
         fork_slot_id: int | None = None
 
         with self._lock:
@@ -1597,44 +1630,83 @@ class TapeSession:
                 orig_idx, orig_interaction = matched_pair
             else:
                 queue = self._replay_queues.get(recorded_req.fingerprint)
-                if not queue:
-                    if recorded_req.fingerprint in self._known_fingerprints:
-                        total = self._known_fingerprints[recorded_req.fingerprint]
-                        raise UnmatchedRequestError(
-                            f"Replay queue exhausted for {recorded_req.method} {recorded_req.url}: "
-                            f"cassette {self.cassette_path} only recorded {total} matching "
-                            f"call(s), but code made call #{total + 1}. "
-                            "Pass allow_playback_repeats=True if repeated identical calls are "
-                            "expected.",
-                            incoming=recorded_req,
+                if (
+                    not queue
+                    and self.heal
+                    and recorded_req.fingerprint not in self._known_fingerprints
+                ):
+                    unconsumed: list[tuple[int, Interaction]] = []
+                    for cand_q in self._replay_queues.values():
+                        for cand_idx, cand_inter in cand_q:
+                            if cand_idx not in self._consumed_indices:
+                                unconsumed.append((cand_idx, cand_inter))
+                    unconsumed.sort(key=lambda item: item[0])
+                    healed_pair = find_heal_candidate(
+                        recorded_req,
+                        unconsumed,
+                        matcher=self.heal_matcher,
+                    )
+                    if healed_pair is not None:
+                        h_idx, h_orig = healed_pair
+                        for cand_q in self._replay_queues.values():
+                            for q_pos, (q_idx, _) in enumerate(cand_q):
+                                if q_idx == h_idx:
+                                    del cand_q[q_pos]
+                                    popped_from_queue = True
+                                    target_queue = cand_q
+                                    break
+                            if popped_from_queue:
+                                break
+                        healed_inter = Interaction(
+                            request=recorded_req,
+                            response=h_orig.response,
+                            latency_ms=h_orig.latency_ms,
+                            llm=h_orig.llm,
                         )
-                    closest = find_closest_request(
-                        recorded_req,
-                        self._all_loaded_requests,
-                        ignore_fields=self.ignore_fields,
-                        ignore_query_params=self.ignore_query_params,
-                    )
-                    diff_text = format_request_diff(
-                        recorded_req,
-                        self._all_loaded_requests,
-                        ignore_fields=self.ignore_fields,
-                        ignore_query_params=self.ignore_query_params,
-                    )
-                    raise UnmatchedRequestError(
-                        f"No recorded interaction matches {recorded_req.method} {recorded_req.url} "
-                        f"(fingerprint={recorded_req.fingerprint}) in cassette "
-                        f"{self.cassette_path}.\nClosest recorded request diff:\n{diff_text}",
-                        incoming=recorded_req,
-                        closest=closest,
-                        diff_text=diff_text,
-                    )
-
-                if repeat_allowed and len(queue) == 1:
-                    orig_idx, orig_interaction = queue[0]
+                        self._healed_updates[h_idx] = healed_inter
+                        orig_idx, orig_interaction = h_idx, healed_inter
+                if healed_pair is not None:
+                    pass
                 else:
-                    target_queue = queue
-                    popped_from_queue = True
-                    orig_idx, orig_interaction = queue.popleft()
+                    if not queue:
+                        if recorded_req.fingerprint in self._known_fingerprints:
+                            total = self._known_fingerprints[recorded_req.fingerprint]
+                            raise UnmatchedRequestError(
+                                f"Replay queue exhausted for {recorded_req.method} "
+                                f"{recorded_req.url}: cassette {self.cassette_path} only "
+                                f"recorded {total} matching call(s), but code made call "
+                                f"#{total + 1}. Pass allow_playback_repeats=True if repeated "
+                                "identical calls are expected.",
+                                incoming=recorded_req,
+                            )
+                        closest = find_closest_request(
+                            recorded_req,
+                            self._all_loaded_requests,
+                            ignore_fields=self.ignore_fields,
+                            ignore_query_params=self.ignore_query_params,
+                        )
+                        diff_text = format_request_diff(
+                            recorded_req,
+                            self._all_loaded_requests,
+                            ignore_fields=self.ignore_fields,
+                            ignore_query_params=self.ignore_query_params,
+                        )
+                        raise UnmatchedRequestError(
+                            f"No recorded interaction matches {recorded_req.method} "
+                            f"{recorded_req.url} (fingerprint={recorded_req.fingerprint}) in "
+                            f"cassette {self.cassette_path}.\nClosest recorded request "
+                            f"diff:\n{diff_text}",
+                            incoming=recorded_req,
+                            closest=closest,
+                            diff_text=diff_text,
+                        )
+
+                    if repeat_allowed and len(queue) == 1:
+                        orig_idx, orig_interaction = queue[0]
+                    else:
+                        target_queue = queue
+                        popped_from_queue = True
+                        orig_idx, orig_interaction = queue.popleft()
 
             was_already_consumed = orig_idx in self._consumed_indices
             self._consumed_indices.add(orig_idx)
@@ -1666,7 +1738,12 @@ class TapeSession:
                     insert_at = min(custom_pos, len(self._custom_replay_list))
                     self._custom_replay_list.insert(insert_at, (orig_idx, orig_interaction))
                 elif popped_from_queue and target_queue is not None:
-                    target_queue.appendleft((orig_idx, orig_interaction))
+                    restore_pair = (
+                        healed_pair if healed_pair is not None else (orig_idx, orig_interaction)
+                    )
+                    target_queue.appendleft(restore_pair)
+                    if healed_pair is not None:
+                        self._healed_updates.pop(orig_idx, None)
                 if not was_already_consumed:
                     self._consumed_indices.discard(orig_idx)
                 if fork_slot_id is not None and self.fork_at is not None:
@@ -3117,6 +3194,8 @@ def tape(
     replay_latency_scale: float = 0.0,
     allow_playback_repeats: bool = False,
     save_on_error: bool = False,
+    heal: bool = False,
+    heal_matcher: Callable[[RecordedRequest, RecordedRequest], bool] | None = None,
     fork_at: int | None = None,
     fork_output: str | Path | None = None,
     encryption_key: str | bytes | None = None,
@@ -3156,6 +3235,8 @@ def tape(
         replay_latency_scale=replay_latency_scale,
         allow_playback_repeats=allow_playback_repeats,
         save_on_error=save_on_error,
+        heal=heal,
+        heal_matcher=heal_matcher,
         fork_at=fork_at,
         fork_output=fork_output,
         encryption_key=encryption_key,

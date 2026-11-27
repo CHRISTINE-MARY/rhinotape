@@ -52,6 +52,7 @@ from rhinotape.eval_runner import (
 )
 from rhinotape.fuzz import FUZZ_POSITIONS, INJECTION_PAYLOADS, fuzz_cassette
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
+from rhinotape.heal import rehash_cassette
 from rhinotape.models import (
     CorruptCassetteError,
     Interaction,
@@ -3433,6 +3434,72 @@ def _cmd_rekey(
     return 0
 
 
+def _cmd_heal(
+    target: Path,
+    *,
+    ignore_fields: list[str] | None = None,
+    ignore_query_params: list[str] | None = None,
+    match_on: list[str] | None = None,
+    match_headers: list[str] | None = None,
+    dry_run: bool = False,
+    as_json: bool = False,
+) -> int:
+    """Recompute deterministic request fingerprints across cassette(s) offline."""
+    if not target.exists():
+        print(f"Error: path not found: {target}", file=sys.stderr)
+        return 1
+
+    eff_match_on = (
+        validate_match_on(_parse_csv_flags(match_on or [])) if match_on else DEFAULT_MATCH_ON
+    )
+    eff_fields = _parse_csv_flags(ignore_fields or [])
+    eff_qparams = _parse_csv_flags(ignore_query_params or [])
+    eff_headers = _parse_csv_flags(match_headers or [])
+
+    files = _collect_safe_cassettes(target)
+    updated_files: list[dict[str, Any]] = []
+    total_rehashed = 0
+    for file_path in files:
+        cassette = Cassette.load(file_path)
+        healed_cass, changed = rehash_cassette(
+            cassette,
+            ignore_fields=eff_fields,
+            ignore_query_params=eff_qparams,
+            match_on=eff_match_on,
+            match_headers=eff_headers,
+        )
+        if changed > 0:
+            total_rehashed += changed
+            updated_files.append({"path": str(file_path), "updated_interactions": changed})
+            if not dry_run:
+                healed_cass.save()
+                if not as_json:
+                    print(f"HEALED {file_path} ({changed} interaction(s))")
+            elif not as_json:
+                print(f"WOULD HEAL {file_path} ({changed} interaction(s))")
+
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "checked_files": len(files),
+                    "updated_files": len(updated_files),
+                    "updated_interactions": total_rehashed,
+                    "dry_run": dry_run,
+                    "files": updated_files,
+                },
+                indent=2,
+            )
+        )
+    else:
+        suffix = " (dry-run)" if dry_run else ""
+        print(
+            f"Done: updated {total_rehashed} interaction(s) across "
+            f"{len(updated_files)}/{len(files)} cassette(s){suffix}."
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -4297,6 +4364,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_rekey.add_argument("--dry-run", action="store_true")
 
+    p_heal = sub.add_parser(
+        "heal",
+        help="Offline re-fingerprint cassette(s) for updated matching rules.",
+    )
+    p_heal.add_argument("target", type=Path, nargs="?", default=Path("."))
+    p_heal.add_argument("--ignore-fields", action="append", default=[], dest="ignore_fields")
+    p_heal.add_argument(
+        "--ignore-query-params", action="append", default=[], dest="ignore_query_params"
+    )
+    p_heal.add_argument("--match-on", action="append", default=[], dest="match_on")
+    p_heal.add_argument("--match-headers", action="append", default=[], dest="match_headers")
+    p_heal.add_argument("--dry-run", action="store_true")
+    p_heal.add_argument("--json", action="store_true", dest="as_json")
+
     return parser
 
 
@@ -4536,6 +4617,16 @@ def main(argv: list[str] | None = None) -> int:
                 new_key_env=args.new_key_env,
                 alg=args.alg,
                 dry_run=args.dry_run,
+            )
+        if args.command == "heal":
+            return _cmd_heal(
+                args.target,
+                ignore_fields=args.ignore_fields,
+                ignore_query_params=args.ignore_query_params,
+                match_on=args.match_on,
+                match_headers=args.match_headers,
+                dry_run=args.dry_run,
+                as_json=args.as_json,
             )
     except (TapeError, re.error) as exc:
         print(f"Error: {exc}", file=sys.stderr)
