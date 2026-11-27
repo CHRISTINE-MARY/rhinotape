@@ -1,6 +1,13 @@
 """rhinotape: Record, replay, and assert on LLM HTTP & SSE calls in pytest."""
 
 from rhinotape._version import __version__
+from rhinotape.a2a_audit import (
+    A2AAuditIssue,
+    A2AAuditReport,
+    audit_a2a_protocol,
+    render_a2a_markdown,
+    render_a2a_text,
+)
 from rhinotape.agent_memory import (
     AgentMemoryIssue,
     AgentMemoryReport,
@@ -999,6 +1006,8 @@ from rhinotape.zdr_audit import (
 )
 
 __all__ = [
+    "A2AAuditIssue",
+    "A2AAuditReport",
     "AUTO_PROVIDER_ROUTES",
     "AgentHandoff",
     "AgentMemoryIssue",
@@ -1324,6 +1333,7 @@ __all__ = [
     "analyze_tool_output_bloat",
     "analyze_trajectory",
     "assert_matches_snapshot",
+    "audit_a2a_protocol",
     "audit_agent_memory",
     "audit_async_lifecycle",
     "audit_audio_interactions",
@@ -1495,6 +1505,8 @@ __all__ = [
     "redact_body",
     "redact_text",
     "rehash_cassette",
+    "render_a2a_markdown",
+    "render_a2a_text",
     "render_agent_memory_markdown",
     "render_agent_memory_text",
     "render_agreement_markdown",

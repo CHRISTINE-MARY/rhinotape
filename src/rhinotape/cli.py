@@ -8394,6 +8394,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_mem.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_a2a = sub.add_parser(
+        "a2a-audit",
+        help="Audit A2A Agent Card discovery, task lifecycle, hop depth, and output artifacts.",
+    )
+    p_a2a.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_a2a.add_argument(
+        "--max-hops",
+        type=int,
+        default=5,
+        help="Maximum inter-agent A2A hop count before A2A003 triggers (default: 5).",
+    )
+    p_a2a.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_a2a.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_a2a.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_a2a.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_a2a.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8408,6 +8427,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "a2a-audit":
+            from rhinotape.a2a_audit import run_a2a_audit_cli
+
+            return run_a2a_audit_cli(
+                args.target,
+                max_hops=args.max_hops,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "agent-memory-audit":
             from rhinotape.agent_memory import run_agent_memory_cli
 
