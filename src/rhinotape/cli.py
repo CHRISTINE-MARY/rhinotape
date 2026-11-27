@@ -7350,6 +7350,46 @@ def build_parser() -> argparse.ArgumentParser:
     p_temp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_temp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_shard = sub.add_parser(
+        "shard",
+        help="Plan LPT load-balanced CI cassette shards and GitHub Actions matrices.",
+    )
+    p_shard.add_argument("directory", type=Path, help="Cassette suite directory.")
+    p_shard.add_argument(
+        "--total-shards",
+        type=int,
+        default=2,
+        help="Total parallel shards (default: 2).",
+    )
+    p_shard.add_argument(
+        "--select",
+        dest="select_spec",
+        default=None,
+        help="Select files for shard K/N (1-indexed, e.g. 2/4).",
+    )
+    p_shard.add_argument(
+        "--weight-by",
+        choices=("interactions", "latency", "bytes"),
+        default="interactions",
+        help="Shard balancing weight metric (default: interactions).",
+    )
+    p_shard.add_argument(
+        "--paths-only",
+        action="store_true",
+        help="Print selected shard file paths one per line.",
+    )
+    p_shard.add_argument(
+        "--github-matrix",
+        action="store_true",
+        help="Emit GitHub Actions strategy.matrix JSON.",
+    )
+    p_shard.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_shard.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_shard.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_shard.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7364,6 +7404,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "shard":
+            from rhinotape.sharding import run_shard_cli
+
+            return run_shard_cli(
+                args.directory,
+                total_shards=args.total_shards,
+                select_spec=args.select_spec,
+                weight_by=args.weight_by,
+                paths_only=args.paths_only,
+                github_matrix=args.github_matrix,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "temporal":
             from rhinotape.temporal_contracts import run_temporal_cli
 
