@@ -7259,6 +7259,49 @@ def build_parser() -> argparse.ArgumentParser:
     p_agree.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_agree.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_opt_prefix = sub.add_parser(
+        "optimize-prefix",
+        help="Debug prompt prefix-cache busting and inject Anthropic cache_control breakpoints.",
+    )
+    p_opt_prefix.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_opt_prefix.add_argument(
+        "--min-shared-ratio",
+        type=float,
+        default=0.50,
+        help="Minimum mean shared prefix ratio in [0.0, 1.0] (default: 0.50).",
+    )
+    p_opt_prefix.add_argument(
+        "--write-optimized",
+        type=Path,
+        default=None,
+        help="Write deterministically optimized cassette to this .tape.json path.",
+    )
+    p_opt_prefix.add_argument(
+        "--min-breakpoint-chars",
+        type=int,
+        default=256,
+        help="Min chars before injecting Anthropic cache_control breakpoint (default: 256).",
+    )
+    p_opt_prefix.add_argument(
+        "--no-sort-tools", action="store_true", help="Do not sort tool definitions."
+    )
+    p_opt_prefix.add_argument(
+        "--no-anthropic-breakpoints",
+        action="store_true",
+        help="Do not inject Anthropic cache_control ephemeral breakpoints.",
+    )
+    p_opt_prefix.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when prefix busts exist."
+    )
+    p_opt_prefix.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_opt_prefix.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_opt_prefix.add_argument("-o", "--output", type=Path, default=None, help="Report output path.")
+    p_opt_prefix.add_argument(
+        "--encryption-key", default=None, help="Cassette decryption passphrase."
+    )
+
     return parser
 
 
@@ -7273,6 +7316,22 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "optimize-prefix":
+            from rhinotape.prefix_optimizer import run_optimize_prefix_cli
+
+            return run_optimize_prefix_cli(
+                args.target,
+                min_shared_ratio=args.min_shared_ratio,
+                write_optimized=args.write_optimized,
+                min_breakpoint_chars=args.min_breakpoint_chars,
+                sort_tools=not args.no_sort_tools,
+                inject_anthropic_breakpoints=not args.no_anthropic_breakpoints,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "agreement":
             from rhinotape.agreement import run_agreement_cli
 

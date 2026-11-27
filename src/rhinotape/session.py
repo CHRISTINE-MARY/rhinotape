@@ -3884,6 +3884,23 @@ class TapeSession:
             )
             raise TapeAssertionError(f"ZDR compliance failures: {details}")
 
+    def assert_stable_prompt_prefix(self, *, min_shared_prefix_ratio: float = 0.50) -> None:
+        """Assert multi-turn LLM prompts keep a stable cacheable prefix without busting."""
+        from rhinotape.prefix_optimizer import analyze_prefix_cache
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_prefix_cache(snapshot, min_shared_prefix_ratio=min_shared_prefix_ratio)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {ev.turn_index} [{ev.divergence_section}/{ev.volatile_kind}] "
+                f"@char {ev.char_offset}"
+                for ev in report.events
+            )
+            raise TapeAssertionError(
+                f"Prompt prefix cache instability (mean_shared="
+                f"{report.mean_shared_prefix_ratio:.2f}): {details or 'low shared ratio'}"
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
