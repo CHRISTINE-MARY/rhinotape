@@ -7220,6 +7220,45 @@ def build_parser() -> argparse.ArgumentParser:
     p_bi.add_argument("-o", "--output", type=Path, default=None, help="Output .tape.json path.")
     p_bi.add_argument("--json", action="store_true", dest="as_json", help="Output summary JSON.")
 
+    p_agree = sub.add_parser(
+        "agreement",
+        help="Compute Cohen/Fleiss kappa, Krippendorff alpha, and Bradley-Terry judge Elo.",
+    )
+    p_agree.add_argument(
+        "--rater",
+        action="append",
+        dest="raters",
+        default=None,
+        help="Named rater cassette NAME=PATH (repeatable).",
+    )
+    p_agree.add_argument(
+        "--jsonl",
+        type=Path,
+        default=None,
+        help="Optional JSONL annotations file with 'ratings' and optional 'pairwise' dicts.",
+    )
+    p_agree.add_argument(
+        "--level",
+        choices=("nominal", "ordinal", "interval"),
+        default="nominal",
+        help="Krippendorff alpha measurement level (default: nominal).",
+    )
+    p_agree.add_argument(
+        "--min-alpha",
+        type=float,
+        default=0.60,
+        help="Minimum Krippendorff alpha required to pass (default: 0.60).",
+    )
+    p_agree.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when alpha is below threshold."
+    )
+    p_agree.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_agree.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_agree.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_agree.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7234,6 +7273,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "agreement":
+            from rhinotape.agreement import run_agreement_cli
+
+            return run_agreement_cli(
+                rater_specs=args.raters,
+                jsonl_path=args.jsonl,
+                level=args.level,
+                min_alpha=args.min_alpha,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "eval-bridge":
             from rhinotape.eval_bridges import run_eval_bridge_cli
 
