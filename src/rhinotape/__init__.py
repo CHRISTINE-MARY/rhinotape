@@ -272,6 +272,12 @@ from rhinotape.shadow import (
     render_shadow_text,
     run_shadow_replay,
 )
+from rhinotape.snapshot import (
+    SNAPSHOT_UPDATE_ENV,
+    SnapshotMismatchError,
+    assert_matches_snapshot,
+    render_golden_snapshot,
+)
 from rhinotape.sqlite_store import (
     CassetteSearchHit,
     SQLiteCassetteStore,
@@ -388,12 +394,14 @@ __all__ = [
     "SARIF_SCHEMA_URL",
     "SARIF_VERSION",
     "SIGNING_KEY_ENV",
+    "SNAPSHOT_UPDATE_ENV",
     "SQLiteCassetteStore",
     "SUPPORTED_DATASET_FORMATS",
     "SUPPORTED_ENCRYPTION_ALGS",
     "SchemaValidationIssue",
     "ShadowReplayReport",
     "ShadowTurnResult",
+    "SnapshotMismatchError",
     "TapeASGIMiddleware",
     "TapeAssertionError",
     "TapeConfig",
@@ -425,6 +433,7 @@ __all__ = [
     "activate_tape",
     "analyze_finops",
     "analyze_trajectory",
+    "assert_matches_snapshot",
     "audit_media",
     "build_lockfile",
     "build_verify_sarif",
@@ -518,6 +527,7 @@ __all__ = [
     "render_eval_text",
     "render_finops_markdown",
     "render_finops_text",
+    "render_golden_snapshot",
     "render_grounding_markdown",
     "render_grounding_text",
     "render_guardrails_markdown",

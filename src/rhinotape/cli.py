@@ -5624,6 +5624,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_snap = sub.add_parser(
+        "snapshot",
+        help="Update or check golden human-readable Markdown snapshots of cassettes.",
+    )
+    snap_sub = p_snap.add_subparsers(dest="snapshot_action", required=True)
+    for act in ("update", "check"):
+        ps = snap_sub.add_parser(act, help=f"{act.capitalize()} golden snapshot from cassette.")
+        ps.add_argument("cassette", type=Path, help="Input cassette file.")
+        ps.add_argument("-s", "--snapshot", type=Path, required=True, help="Snapshot file path.")
+        ps.add_argument("--include-usage", action="store_true", help="Include token/cost footer.")
+        ps.add_argument("--no-thinking", action="store_true", help="Omit thinking section.")
+        ps.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -5638,6 +5651,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "snapshot":
+            from rhinotape.snapshot import run_snapshot_cli
+
+            return run_snapshot_cli(
+                args.snapshot_action,
+                args.cassette,
+                snapshot_path=args.snapshot,
+                include_usage=args.include_usage,
+                no_thinking=args.no_thinking,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "media":
             from rhinotape.multimodal import run_media_cli
 
