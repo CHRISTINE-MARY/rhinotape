@@ -19,6 +19,13 @@ from rhinotape.bundle import (
     extract_bundle,
     verify_bundle,
 )
+from rhinotape.canary import (
+    CanaryGateDecision,
+    CanaryPolicy,
+    evaluate_canary_gate,
+    render_canary_markdown,
+    render_canary_text,
+)
 from rhinotape.cas_store import (
     LOCKFILE_NAME,
     HTTPCassetteStore,
@@ -543,6 +550,8 @@ __all__ = [
     "CIReportSummary",
     "CacheEntryMatch",
     "CacheOpportunity",
+    "CanaryGateDecision",
+    "CanaryPolicy",
     "CarbonFootprintReport",
     "Cassette",
     "CassetteBuilder",
@@ -741,6 +750,7 @@ __all__ = [
     "estimate_cache_savings_usd",
     "estimate_carbon_footprint",
     "estimate_cost_usd",
+    "evaluate_canary_gate",
     "evaluate_compare_gates",
     "evaluate_policy",
     "evaluate_rubric",
@@ -823,6 +833,8 @@ __all__ = [
     "render_ascii_graph",
     "render_benchmark_markdown",
     "render_benchmark_text",
+    "render_canary_markdown",
+    "render_canary_text",
     "render_carbon_markdown",
     "render_carbon_text",
     "render_cassette_textconv",

@@ -6538,6 +6538,56 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_canary = sub.add_parser(
+        "canary-gate",
+        help="Evaluate baseline vs canary cassettes and return PROMOTE, HOLD, or ROLLBACK.",
+    )
+    p_canary.add_argument("baseline", type=Path, help="Baseline cassette file or directory.")
+    p_canary.add_argument("canary", type=Path, help="Canary cassette file or directory.")
+    p_canary.add_argument(
+        "--min-calls",
+        type=int,
+        default=10,
+        help="Minimum canary calls required to promote (default: 10).",
+    )
+    p_canary.add_argument(
+        "--max-error-delta",
+        type=float,
+        default=0.02,
+        help="Max tolerated error-rate increase over baseline (default: 0.02).",
+    )
+    p_canary.add_argument(
+        "--max-latency-increase-pct",
+        type=float,
+        default=25.0,
+        help="Max p95 latency increase percentage over baseline (default: 25.0).",
+    )
+    p_canary.add_argument(
+        "--max-cost-increase-pct",
+        type=float,
+        default=20.0,
+        help="Max average per-call cost increase percentage over baseline (default: 20.0).",
+    )
+    p_canary.add_argument(
+        "--max-js-divergence",
+        type=float,
+        default=0.35,
+        help="Max output Jensen-Shannon divergence (default: 0.35).",
+    )
+    p_canary.add_argument(
+        "--warn-only", action="store_true", help="Always exit 0 regardless of gate outcome."
+    )
+    p_canary.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_canary.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_canary.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_canary.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6552,6 +6602,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "canary-gate":
+            from rhinotape.canary import run_canary_gate_cli
+
+            return run_canary_gate_cli(
+                args.baseline,
+                args.canary,
+                min_calls=args.min_calls,
+                max_error_delta=args.max_error_delta,
+                max_latency_increase_pct=args.max_latency_increase_pct,
+                max_cost_increase_pct=args.max_cost_increase_pct,
+                max_js_divergence=args.max_js_divergence,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "tool-profile":
             from rhinotape.tool_profiler import run_tool_profile_cli
 
