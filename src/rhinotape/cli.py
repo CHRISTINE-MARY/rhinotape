@@ -7584,6 +7584,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_trp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_trp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_tpl = sub.add_parser(
+        "template-audit",
+        help="Audit prompts for unrendered template placeholders, empty RAG slots, and Jinja.",
+    )
+    p_tpl.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_tpl.add_argument(
+        "--no-single-brace",
+        action="store_true",
+        help="Ignore single-brace {identifier} tokens.",
+    )
+    p_tpl.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when template errors exist."
+    )
+    p_tpl.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_tpl.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_tpl.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_tpl.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -7598,6 +7618,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "template-audit":
+            from rhinotape.template_hygiene import run_template_audit_cli
+
+            return run_template_audit_cli(
+                args.target,
+                check_single_brace=not args.no_single_brace,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "transport-audit":
             from rhinotape.transport_security import run_transport_audit_cli
 
