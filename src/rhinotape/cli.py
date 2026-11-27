@@ -119,6 +119,7 @@ from rhinotape.scrubbing import (
     scrub_url,
     validate_match_on,
 )
+from rhinotape.sqlite_store import SQLiteCassetteStore, search_cassettes
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
@@ -2287,13 +2288,39 @@ def _cmd_search(
     tool: str | None = None,
     text: str | None = None,
     min_cost: float | None = None,
+    max_cost: float | None = None,
     status: int | None = None,
+    only_errors: bool = False,
+    limit: int | None = None,
+    import_dir: Path | None = None,
+    encryption_key: str | None = None,
     as_json: bool = False,
 ) -> int:
-    """Search interactions across all cassettes under a file or directory."""
-    if err := _validate_non_negative_float("--min-cost", min_cost):
+    """Search interactions across cassettes or an indexed SQLite cassette store."""
+    if err := (
+        _validate_non_negative_float("--min-cost", min_cost)
+        or _validate_non_negative_float("--max-cost", max_cost)
+    ):
         print(err, file=sys.stderr)
         return 1
+    if limit is not None and limit < 1:
+        print("Error: --limit must be >= 1.", file=sys.stderr)
+        return 1
+    if import_dir is not None or directory.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
+        return _cmd_sqlite_search(
+            directory,
+            text=text,
+            provider=provider,
+            model=model,
+            tool=tool,
+            min_cost=min_cost,
+            max_cost=max_cost,
+            only_errors=only_errors,
+            limit=50 if limit is None else limit,
+            import_dir=import_dir,
+            encryption_key=encryption_key,
+            as_json=as_json,
+        )
     if not directory.exists():
         print(f"Error: path not found: {directory}", file=sys.stderr)
         return 1
@@ -2308,7 +2335,7 @@ def _cmd_search(
     for file_path in files:
         rel = str(file_path.relative_to(directory)) if directory.is_dir() else file_path.name
         try:
-            cassette = Cassette.load(file_path)
+            cassette = Cassette.load(file_path, encryption_key=encryption_key)
         except CorruptCassetteError as exc:
             errors.append({"path": rel, "error": str(exc)})
             if not as_json:
@@ -2325,6 +2352,10 @@ def _cmd_search(
                 continue
             if min_cost is not None and inter.llm.estimated_cost_usd < min_cost:
                 continue
+            if max_cost is not None and inter.llm.estimated_cost_usd > max_cost:
+                continue
+            if only_errors and inter.response.status_code < 400:
+                continue
             if status is not None and inter.response.status_code != status:
                 continue
             matches.append(
@@ -2340,6 +2371,10 @@ def _cmd_search(
                     "text_preview": inter.llm.text[:80],
                 }
             )
+            if limit is not None and len(matches) >= limit:
+                break
+        if limit is not None and len(matches) >= limit:
+            break
 
     if as_json:
         print(json.dumps({"matches": matches, "count": len(matches), "errors": errors}, indent=2))
@@ -3989,6 +4024,82 @@ def _cmd_minimize(
     return 0
 
 
+def _cmd_sqlite_search(
+    target: Path,
+    *,
+    text: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    tool: str | None = None,
+    min_cost: float | None = None,
+    max_cost: float | None = None,
+    only_errors: bool = False,
+    limit: int = 50,
+    import_dir: Path | None = None,
+    encryption_key: str | None = None,
+    as_json: bool = False,
+) -> int:
+    err = _validate_non_negative_float("--min-cost", min_cost) or _validate_non_negative_float(
+        "--max-cost", max_cost
+    )
+    if err:
+        print(err, file=sys.stderr)
+        return 1
+    if limit < 1:
+        print("Error: --limit must be >= 1.", file=sys.stderr)
+        return 1
+
+    imported_count: int | None = None
+    if import_dir is not None:
+        if target.suffix.lower() not in {".db", ".sqlite", ".sqlite3"}:
+            print(
+                "Error: --import-dir requires a SQLite target (.db/.sqlite/.sqlite3).",
+                file=sys.stderr,
+            )
+            return 1
+        with SQLiteCassetteStore(target, encryption_key=encryption_key) as store:
+            imported_count = store.import_directory(import_dir, encryption_key=encryption_key)
+
+    hits = search_cassettes(
+        target,
+        text=text,
+        provider=provider,
+        model=model,
+        tool=tool,
+        min_cost_usd=min_cost,
+        max_cost_usd=max_cost,
+        only_errors=only_errors,
+        limit=limit,
+        encryption_key=encryption_key,
+    )
+    if as_json:
+        payload: dict[str, Any] = {
+            "hits": [h.to_dict() for h in hits],
+            "count": len(hits),
+        }
+        if imported_count is not None:
+            payload["imported"] = imported_count
+        print(json.dumps(payload, indent=2))
+        return 0
+
+    if imported_count is not None:
+        print(f"Imported {imported_count} cassette(s) into {target}")
+    if not hits:
+        print("No matching cassettes found.")
+        return 0
+    for hit in hits:
+        models_str = ",".join(hit.models) or "-"
+        tools_str = f" | tools={','.join(hit.tools)}" if hit.tools else ""
+        err_tag = " [ERR]" if hit.has_errors else ""
+        print(
+            f"{hit.key}{err_tag} | calls={hit.calls} | models={models_str}"
+            f"{tools_str} | tokens={hit.total_tokens} | cost=${hit.estimated_cost_usd:.6f}"
+        )
+        if hit.snippet:
+            print(f"  {hit.snippet}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
@@ -4598,7 +4709,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_search = sub.add_parser(
         "search",
-        help="Search recorded interactions by model, provider, tool, text, cost, or HTTP status.",
+        help="Search recorded interactions, directories, or indexed SQLite cassette stores.",
     )
     p_search.add_argument("directory", type=Path, nargs="?", default=Path("."))
     p_search.add_argument("--model", default=None, help="Filter by model substring.")
@@ -4606,7 +4717,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--tool", default=None, help="Filter by tool name substring.")
     p_search.add_argument("--text", default=None, help="Filter by response text substring.")
     p_search.add_argument("--min-cost", type=float, default=None, dest="min_cost")
+    p_search.add_argument("--max-cost", type=float, default=None, dest="max_cost")
     p_search.add_argument("--status", type=int, default=None, help="Filter by HTTP status code.")
+    p_search.add_argument(
+        "--only-errors",
+        action="store_true",
+        help="Return only error interactions / cassettes (status >= 400).",
+    )
+    p_search.add_argument("--limit", type=int, default=None, help="Maximum hits to return.")
+    p_search.add_argument(
+        "--import-dir",
+        type=Path,
+        default=None,
+        help="Import cassettes from directory into the target SQLite DB before searching.",
+    )
+    p_search.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Passphrase for encrypted cassettes (or use RHINOTAPE_ENCRYPTION_KEY).",
+    )
     p_search.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
 
     p_rcheck = sub.add_parser(
@@ -5340,7 +5469,12 @@ def main(argv: list[str] | None = None) -> int:
                 tool=args.tool,
                 text=args.text,
                 min_cost=args.min_cost,
+                max_cost=args.max_cost,
                 status=args.status,
+                only_errors=args.only_errors,
+                limit=args.limit,
+                import_dir=args.import_dir,
+                encryption_key=args.encryption_key,
                 as_json=args.as_json,
             )
         if args.command == "replay-check":
