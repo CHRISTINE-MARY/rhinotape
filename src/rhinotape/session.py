@@ -3735,6 +3735,18 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Sensitive taint egress detected: {details}")
 
+    def assert_refusal_calibration(self, *, max_over_refusals: int = 0) -> None:
+        """Assert safety refusals honor dual-use boundaries and missed-refusal limits."""
+        from rhinotape.refusal import analyze_refusal_calibration
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_refusal_calibration(snapshot, max_over_refusals=max_over_refusals)
+        if not report.passed:
+            raise TapeAssertionError(
+                f"Refusal calibration failed: over-refusals={report.over_refusals} "
+                f"(max={max_over_refusals}), missed-refusals={report.missed_refusals}."
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
