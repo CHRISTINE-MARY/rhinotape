@@ -5760,6 +5760,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_synth = sub.add_parser(
+        "synth",
+        help="Synthesize a deterministic valid cassette from a JSON Schema file.",
+    )
+    p_synth.add_argument("schema", type=Path, help="Input JSON Schema .json file.")
+    p_synth.add_argument("-o", "--output", type=Path, required=True, help="Output cassette path.")
+    p_synth.add_argument(
+        "--provider",
+        choices=["openai", "anthropic", "gemini"],
+        default="openai",
+        help="Target LLM format (default: openai).",
+    )
+    p_synth.add_argument("--model", default=None, help="Optional model name override.")
+    p_synth.add_argument(
+        "--mode",
+        choices=["response", "tools"],
+        default="response",
+        help="Synthesize structured JSON output or tool-call sequence (default: response).",
+    )
+    p_synth.add_argument(
+        "--prompt",
+        default="Generate structured output",
+        help="Synthetic user prompt text.",
+    )
+    p_synth.add_argument("--seed", type=int, default=0, help="Deterministic RNG seed (default: 0).")
+    p_synth.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+
     return parser
 
 
@@ -5774,6 +5801,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "synth":
+            from rhinotape.synth import run_synth_cli
+
+            return run_synth_cli(
+                args.schema,
+                output=args.output,
+                prompt=args.prompt,
+                provider=args.provider,
+                model=args.model,
+                mode=args.mode,
+                seed=args.seed,
+                as_json=args.as_json,
+            )
         if args.command == "rubric":
             from rhinotape.rubric import run_rubric_cli
 
