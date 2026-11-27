@@ -3901,6 +3901,16 @@ class TapeSession:
                 f"{report.mean_shared_prefix_ratio:.2f}): {details or 'low shared ratio'}"
             )
 
+    def assert_temporal_contracts(self, rules: Sequence[Any]) -> None:
+        """Assert recorded/replayed tool and text trajectory satisfies LTL temporal rules."""
+        from rhinotape.temporal_contracts import verify_temporal_contracts
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = verify_temporal_contracts(snapshot, rules)
+        if not report.passed:
+            details = "; ".join(f"[{v.rule_id}] {v.detail}" for v in report.violations)
+            raise TapeAssertionError(f"Temporal workflow contract violations: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
