@@ -6388,6 +6388,31 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette encryption/decryption passphrase.",
     )
 
+    p_cons = sub.add_parser(
+        "consistency",
+        help="Analyze multi-trial prompt self-consistency, Jaccard agreement, and entropy.",
+    )
+    p_cons.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_cons.add_argument(
+        "--min-agreement",
+        type=float,
+        default=0.80,
+        help="Minimum required exact/Jaccard agreement per prompt group (default: 0.80).",
+    )
+    p_cons.add_argument(
+        "--strict", action="store_true", help="Exit 1 when unstable prompt groups exist."
+    )
+    p_cons.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cons.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_cons.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cons.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6402,6 +6427,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "consistency":
+            from rhinotape.consistency import run_consistency_cli
+
+            return run_consistency_cli(
+                args.target,
+                min_agreement=args.min_agreement,
+                strict=args.strict,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "compact-history":
             from rhinotape.compactor import run_compact_history_cli
 

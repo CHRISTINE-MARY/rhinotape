@@ -3634,6 +3634,17 @@ class TapeSession:
             details = "; ".join(f"{f.rule_id}: {f.detail}" for f in report.findings)
             raise TapeAssertionError(f"Prompt injection detected: {details}")
 
+    def assert_consistent_outputs(self, *, min_agreement: float = 0.80) -> None:
+        """Assert multi-trial repeated prompts maintain output agreement >= `min_agreement`."""
+        from rhinotape.consistency import analyze_consistency
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = analyze_consistency(snapshot, min_agreement=min_agreement)
+        if not report.passed:
+            raise TapeAssertionError(
+                f"Consistency check failed for unstable groups: {', '.join(report.unstable_groups)}"
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
