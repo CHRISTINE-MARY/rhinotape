@@ -162,6 +162,13 @@ from rhinotape.context_window import (
     render_context_text,
     resolve_context_window,
 )
+from rhinotape.cot_faithfulness import (
+    CoTFaithfulnessIssue,
+    CoTFaithfulnessReport,
+    audit_cot_faithfulness,
+    render_cot_markdown,
+    render_cot_text,
+)
 from rhinotape.coverage import (
     CassetteCoverageEntry,
     SuiteCoverageReport,
@@ -963,6 +970,8 @@ __all__ = [
     "CircuitBreakerTrip",
     "CitationAuditReport",
     "CitationIssue",
+    "CoTFaithfulnessIssue",
+    "CoTFaithfulnessReport",
     "CodeArtifactIssue",
     "CodeArtifactReport",
     "CompletenessIssue",
@@ -1230,6 +1239,7 @@ __all__ = [
     "assert_matches_snapshot",
     "audit_async_lifecycle",
     "audit_audio_interactions",
+    "audit_cot_faithfulness",
     "audit_crescendo_escalation",
     "audit_dataset_hygiene",
     "audit_embeddings",
@@ -1429,6 +1439,8 @@ __all__ = [
     "render_context_text",
     "render_contracts_markdown",
     "render_contracts_text",
+    "render_cot_markdown",
+    "render_cot_text",
     "render_coverage_markdown",
     "render_coverage_text",
     "render_crescendo_markdown",

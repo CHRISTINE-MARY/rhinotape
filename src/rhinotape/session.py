@@ -4310,6 +4310,22 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Render / formatting audit failures: {details}")
 
+    def assert_faithful_cot(
+        self,
+        *,
+        strict_redaction: bool = False,
+    ) -> None:
+        """Assert reasoning traces do not leak tags, flip conclusions, or contradict tools."""
+        from rhinotape.cot_faithfulness import audit_cot_faithfulness
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_cot_faithfulness(snapshot, strict_redaction=strict_redaction)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"CoT faithfulness audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
