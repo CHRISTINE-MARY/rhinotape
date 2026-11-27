@@ -4505,6 +4505,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"A2A protocol audit failures: {details}")
 
+    def assert_safe_sandbox(
+        self,
+        *,
+        sandbox_tools: Sequence[str] | None = None,
+        max_exec_latency_ms: float = 60000.0,
+        strict_supply_chain: bool = False,
+    ) -> None:
+        """Assert sandbox/shell invocations contain no escapes, exfil, DoS, or supply risks."""
+        from rhinotape.sandbox_audit import audit_sandbox_execution
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_sandbox_execution(
+            snapshot,
+            sandbox_tools=sandbox_tools,
+            max_exec_latency_ms=max_exec_latency_ms,
+            strict_supply_chain=strict_supply_chain,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Sandbox execution audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

@@ -8413,6 +8413,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_a2a.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_a2a.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_sbx = sub.add_parser(
+        "sandbox-audit",
+        help="Audit sandbox & shell calls for escapes, exfil, DoS, and supply risks.",
+    )
+    p_sbx.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_sbx.add_argument(
+        "--sandbox-tool",
+        action="append",
+        dest="sandbox_tools",
+        default=None,
+        help="Custom sandbox/interpreter tool name (repeatable).",
+    )
+    p_sbx.add_argument(
+        "--max-exec-latency-ms",
+        type=float,
+        default=60000.0,
+        help="Maximum execution latency allowed before SBX003 triggers (default: 60000.0).",
+    )
+    p_sbx.add_argument(
+        "--strict-supply-chain",
+        action="store_true",
+        help="Treat SBX004 curl|sh or untrusted index installs as hard errors.",
+    )
+    p_sbx.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_sbx.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_sbx.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_sbx.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_sbx.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8427,6 +8458,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "sandbox-audit":
+            from rhinotape.sandbox_audit import run_sandbox_audit_cli
+
+            return run_sandbox_audit_cli(
+                args.target,
+                sandbox_tools=args.sandbox_tools,
+                max_exec_latency_ms=args.max_exec_latency_ms,
+                strict_supply_chain=args.strict_supply_chain,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "a2a-audit":
             from rhinotape.a2a_audit import run_a2a_audit_cli
 

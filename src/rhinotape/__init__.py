@@ -731,6 +731,13 @@ from rhinotape.sampling import (
     render_sampling_markdown,
     render_sampling_text,
 )
+from rhinotape.sandbox_audit import (
+    SandboxAuditIssue,
+    SandboxAuditReport,
+    audit_sandbox_execution,
+    render_sandbox_markdown,
+    render_sandbox_text,
+)
 from rhinotape.sarif import (
     SARIF_SCHEMA_URL,
     SARIF_VERSION,
@@ -1234,6 +1241,8 @@ __all__ = [
     "SUPPORTED_TRANSPILE_TARGETS",
     "SamplingHygieneReport",
     "SamplingIssue",
+    "SandboxAuditIssue",
+    "SandboxAuditReport",
     "SchemaValidationIssue",
     "SemanticCacheReport",
     "ShadowReplayReport",
@@ -1362,6 +1371,7 @@ __all__ = [
     "audit_response_completeness",
     "audit_retry_behavior",
     "audit_sampling_hygiene",
+    "audit_sandbox_execution",
     "audit_side_effects",
     "audit_sql_queries",
     "audit_structured_outputs",
@@ -1660,6 +1670,8 @@ __all__ = [
     "render_rubric_text",
     "render_sampling_markdown",
     "render_sampling_text",
+    "render_sandbox_markdown",
+    "render_sandbox_text",
     "render_semantic_diff_markdown",
     "render_semantic_diff_text",
     "render_semcache_markdown",
