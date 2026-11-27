@@ -526,6 +526,13 @@ from rhinotape.sustainability import (
     render_carbon_text,
 )
 from rhinotape.synth import synthesize_cassette_from_schema, synthesize_json_value
+from rhinotape.taint import (
+    TaintFlowFinding,
+    TaintReport,
+    analyze_taint_flows,
+    render_taint_markdown,
+    render_taint_text,
+)
 from rhinotape.taxonomy import (
     WORKLOAD_CATEGORIES,
     TurnClassification,
@@ -739,6 +746,8 @@ __all__ = [
     "StreamTurnProfile",
     "SuiteCoverageReport",
     "SuiteDashboardSummary",
+    "TaintFlowFinding",
+    "TaintReport",
     "TapeASGIMiddleware",
     "TapeAssertionError",
     "TapeConfig",
@@ -782,6 +791,7 @@ __all__ = [
     "analyze_multi_agent",
     "analyze_reasoning",
     "analyze_suite_coverage",
+    "analyze_taint_flows",
     "analyze_trajectory",
     "assert_matches_snapshot",
     "audit_mcp_security",
@@ -989,6 +999,8 @@ __all__ = [
     "render_stream_profile_markdown",
     "render_stream_profile_text",
     "render_suite_dashboard_html",
+    "render_taint_markdown",
+    "render_taint_text",
     "render_taxonomy_markdown",
     "render_taxonomy_text",
     "render_token_budget_markdown",
