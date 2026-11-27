@@ -115,6 +115,12 @@ from rhinotape.crypto import (
     resolve_encryption_key,
     resolve_signing_key,
 )
+from rhinotape.dashboard import (
+    CassetteDashboardRow,
+    SuiteDashboardSummary,
+    build_suite_dashboard_summary,
+    render_suite_dashboard_html,
+)
 from rhinotape.dataset import (
     SUPPORTED_DATASET_FORMATS,
     DatasetStats,
@@ -578,6 +584,7 @@ __all__ = [
     "Cassette",
     "CassetteBuilder",
     "CassetteCoverageEntry",
+    "CassetteDashboardRow",
     "CassettePairComparison",
     "CassetteSearchHit",
     "CassetteSemanticDiff",
@@ -704,6 +711,7 @@ __all__ = [
     "StreamProfileReport",
     "StreamTurnProfile",
     "SuiteCoverageReport",
+    "SuiteDashboardSummary",
     "TapeASGIMiddleware",
     "TapeAssertionError",
     "TapeConfig",
@@ -753,6 +761,7 @@ __all__ = [
     "audit_media",
     "audit_rag_context",
     "build_lockfile",
+    "build_suite_dashboard_summary",
     "build_verify_sarif",
     "catalog_prompts",
     "chain_replay_hooks",
@@ -944,6 +953,7 @@ __all__ = [
     "render_slo_text",
     "render_stream_profile_markdown",
     "render_stream_profile_text",
+    "render_suite_dashboard_html",
     "render_taxonomy_markdown",
     "render_taxonomy_text",
     "render_token_budget_markdown",
