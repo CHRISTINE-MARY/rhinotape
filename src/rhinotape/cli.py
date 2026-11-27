@@ -8210,6 +8210,35 @@ def build_parser() -> argparse.ArgumentParser:
     p_prn.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_prn.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_trc = sub.add_parser(
+        "trace-audit",
+        help="Audit W3C traceparent, baggage, and MCP span continuity across cassettes.",
+    )
+    p_trc.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_trc.add_argument(
+        "--expected-trace-id",
+        default=None,
+        help="Expected 32-hex W3C trace_id across the evaluated trace.",
+    )
+    p_trc.add_argument(
+        "--no-require-traceparent",
+        action="store_false",
+        dest="require_traceparent",
+        help="Do not fail when requests omit traceparent entirely; only validate present headers.",
+    )
+    p_trc.add_argument(
+        "--strict-baggage",
+        action="store_true",
+        help="Treat TRC004 W3C baggage drops or mutations as hard errors.",
+    )
+    p_trc.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_trc.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_trc.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_trc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_trc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8224,6 +8253,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "trace-audit":
+            from rhinotape.trace_continuity import run_trace_audit_cli
+
+            return run_trace_audit_cli(
+                args.target,
+                expected_trace_id=args.expected_trace_id,
+                require_traceparent=args.require_traceparent,
+                strict_baggage=args.strict_baggage,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "prune-corpus":
             from rhinotape.corpus_minimizer import run_prune_corpus_cli
 

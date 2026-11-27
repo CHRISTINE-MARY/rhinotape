@@ -4370,6 +4370,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Regulated advice compliance failures: {details}")
 
+    def assert_trace_continuity(
+        self,
+        *,
+        expected_trace_id: str | None = None,
+        require_traceparent: bool = True,
+        strict_baggage: bool = False,
+    ) -> None:
+        """Assert W3C traceparent, baggage, and MCP hop continuity across interactions."""
+        from rhinotape.trace_continuity import audit_trace_continuity
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_trace_continuity(
+            snapshot,
+            expected_trace_id=expected_trace_id,
+            require_traceparent=require_traceparent,
+            strict_baggage=strict_baggage,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Trace continuity audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
