@@ -7115,6 +7115,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_str = sub.add_parser(
+        "structured-audit",
+        help="Audit structured JSON outputs for fences, prose, truncation, and syntax defects.",
+    )
+    p_str.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_str.add_argument(
+        "--all-turns",
+        action="store_true",
+        help="Check every assistant reply as JSON even without response_format.",
+    )
+    p_str.add_argument(
+        "--warn-only", action="store_true", help="Exit 0 even when pathologies exist."
+    )
+    p_str.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_str.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_str.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_str.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -7129,6 +7153,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "structured-audit":
+            from rhinotape.structured_output import run_structured_audit_cli
+
+            return run_structured_audit_cli(
+                args.target,
+                check_all_turns=args.all_turns,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "moderation":
             from rhinotape.moderation import run_moderation_cli
 

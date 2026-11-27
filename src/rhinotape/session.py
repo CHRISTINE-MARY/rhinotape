@@ -3847,6 +3847,18 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Moderation audit failures: {details}")
 
+    def assert_clean_structured_outputs(self, *, check_all_turns: bool = False) -> None:
+        """Assert structured JSON outputs and tool arguments parse cleanly without repair."""
+        from rhinotape.structured_output import audit_structured_outputs
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_structured_outputs(snapshot, check_all_turns=check_all_turns)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Structured JSON output pathologies: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
