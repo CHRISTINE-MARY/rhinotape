@@ -6413,6 +6413,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cassette decryption passphrase.",
     )
 
+    p_carbon = sub.add_parser(
+        "carbon",
+        help="Estimate GreenOps inference energy (Wh), water (mL), and regional CO2e footprint.",
+    )
+    p_carbon.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_carbon.add_argument(
+        "--region",
+        default="global-avg",
+        help="Datacenter grid intensity region (default: global-avg).",
+    )
+    p_carbon.add_argument(
+        "--max-gco2",
+        type=float,
+        default=None,
+        help="Fail with exit 1 if estimated CO2e grams exceed this cap.",
+    )
+    p_carbon.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_carbon.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_carbon.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_carbon.add_argument(
+        "--encryption-key",
+        default=None,
+        help="Cassette decryption passphrase.",
+    )
+
     return parser
 
 
@@ -6427,6 +6454,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "carbon":
+            from rhinotape.sustainability import run_carbon_cli
+
+            return run_carbon_cli(
+                args.target,
+                region=args.region,
+                max_co2e_grams=args.max_gco2,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "consistency":
             from rhinotape.consistency import run_consistency_cli
 
