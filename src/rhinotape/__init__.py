@@ -749,6 +749,13 @@ from rhinotape.object_storage_audit import (
     render_object_storage_markdown,
     render_object_storage_text,
 )
+from rhinotape.observability_alert_audit import (
+    ObservabilityAlertIssue,
+    ObservabilityAlertReport,
+    audit_observability,
+    render_observability_markdown,
+    render_observability_text,
+)
 from rhinotape.openapi_gen import (
     OPENAPI_SPEC_VERSION,
     generate_openapi_spec,
@@ -1487,6 +1494,8 @@ __all__ = [
     "OPENAPI_SPEC_VERSION",
     "ObjectStorageIssue",
     "ObjectStorageReport",
+    "ObservabilityAlertIssue",
+    "ObservabilityAlertReport",
     "PERTURBATION_TRANSFORMS",
     "PII_CREDIT_CARD",
     "PII_EMAIL",
@@ -1722,6 +1731,7 @@ __all__ = [
     "audit_numeric_consistency",
     "audit_oauth_delegation",
     "audit_object_storage",
+    "audit_observability",
     "audit_pagination",
     "audit_queue_pubsub",
     "audit_rag_context",
@@ -2062,6 +2072,8 @@ __all__ = [
     "render_oauth_text",
     "render_object_storage_markdown",
     "render_object_storage_text",
+    "render_observability_markdown",
+    "render_observability_text",
     "render_openapi_json",
     "render_pagination_markdown",
     "render_pagination_text",

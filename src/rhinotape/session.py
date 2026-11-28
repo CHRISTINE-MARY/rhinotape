@@ -5369,6 +5369,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Network firewall audit failures: {details}")
 
+    def assert_safe_observability(
+        self,
+        *,
+        max_silence_minutes: int = 240,
+        max_pages_per_session: int = 3,
+    ) -> None:
+        """Assert recorded observability log, alert, and paging operations satisfy safety rules."""
+        from rhinotape.observability_alert_audit import audit_observability
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_observability(
+            snapshot,
+            max_silence_minutes=max_silence_minutes,
+            max_pages_per_session=max_pages_per_session,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Observability audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
