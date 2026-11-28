@@ -9473,6 +9473,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_obj.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_obj.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_bkp = sub.add_parser(
+        "backup-audit",
+        help="Audit backup snapshots, PITR retention, immutable vaults, and DR failovers.",
+    )
+    p_bkp.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_bkp.add_argument(
+        "--min-retention-days",
+        type=int,
+        default=7,
+        help="Minimum non-zero backup retention days before warning (default: 7).",
+    )
+    p_bkp.add_argument(
+        "--allowed-share-accounts",
+        default=None,
+        help="Comma-separated allowlist of AWS/cloud account IDs permitted to share snapshots.",
+    )
+    p_bkp.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_bkp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_bkp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_bkp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_bkp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9487,6 +9511,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "backup-audit":
+            from rhinotape.backup_dr_audit import run_backup_dr_cli
+
+            return run_backup_dr_cli(
+                args.target,
+                min_retention_days=args.min_retention_days,
+                allowed_share_accounts=args.allowed_share_accounts,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "object-storage-audit":
             from rhinotape.object_storage_audit import run_object_storage_cli
 
