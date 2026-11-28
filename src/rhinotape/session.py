@@ -5346,6 +5346,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Backup/DR audit failures: {details}")
 
+    def assert_safe_network_firewall(
+        self,
+        *,
+        allowed_peer_accounts: Sequence[str] | None = None,
+        restrict_egress: bool = False,
+    ) -> None:
+        """Assert recorded firewall, NACL, WAF, and VPC peering operations satisfy safety rules."""
+        from rhinotape.network_firewall_audit import audit_network_firewall
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_network_firewall(
+            snapshot,
+            allowed_peer_accounts=allowed_peer_accounts,
+            restrict_egress=restrict_egress,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Network firewall audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

@@ -9497,6 +9497,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_bkp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_bkp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_net = sub.add_parser(
+        "firewall-audit",
+        help="Audit VPC security groups, NACLs, WAF/flow logs, peering, and egress rules.",
+    )
+    p_net.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_net.add_argument(
+        "--allowed-peer-accounts",
+        default=None,
+        help="Comma-separated allowlist of authorized VPC peering account IDs.",
+    )
+    p_net.add_argument(
+        "--restrict-egress",
+        action="store_true",
+        help="Flag unrestricted 0.0.0.0/0 all-port egress rules as errors.",
+    )
+    p_net.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_net.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_net.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_net.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_net.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9511,6 +9534,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "firewall-audit":
+            from rhinotape.network_firewall_audit import run_network_firewall_cli
+
+            return run_network_firewall_cli(
+                args.target,
+                allowed_peer_accounts=args.allowed_peer_accounts,
+                restrict_egress=args.restrict_egress,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "backup-audit":
             from rhinotape.backup_dr_audit import run_backup_dr_cli
 
