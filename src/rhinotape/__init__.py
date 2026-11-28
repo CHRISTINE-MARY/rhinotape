@@ -1030,6 +1030,13 @@ from rhinotape.vector_store_audit import (
     render_vector_markdown,
     render_vector_text,
 )
+from rhinotape.webhook_audit import (
+    WebhookAuditIssue,
+    WebhookAuditReport,
+    audit_webhooks,
+    render_webhook_markdown,
+    render_webhook_text,
+)
 from rhinotape.websocket_tape import (
     RecordingWebSocket,
     ReplayWebSocket,
@@ -1364,6 +1371,8 @@ __all__ = [
     "WSCassette",
     "WSFrame",
     "WSRealtimeSummary",
+    "WebhookAuditIssue",
+    "WebhookAuditReport",
     "WorkloadTaxonomyReport",
     "ZDRAuditIssue",
     "ZDRAuditReport",
@@ -1432,6 +1441,7 @@ __all__ = [
     "audit_transport_security",
     "audit_unicode_integrity",
     "audit_vector_store",
+    "audit_webhooks",
     "audit_zdr_compliance",
     "bradley_terry_ratings",
     "build_chargeback_report",
@@ -1785,6 +1795,8 @@ __all__ = [
     "render_vector_markdown",
     "render_vector_text",
     "render_verify_sarif",
+    "render_webhook_markdown",
+    "render_webhook_text",
     "render_zdr_markdown",
     "render_zdr_text",
     "repair_json_text",

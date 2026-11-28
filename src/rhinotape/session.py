@@ -4642,6 +4642,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Vector store audit failures: {details}")
 
+    def assert_safe_webhooks(
+        self,
+        *,
+        require_signature: bool = True,
+        disallow_mass_ping: bool = True,
+    ) -> None:
+        """Assert outbound webhooks & notifications carry signatures, no leaks, and no storms."""
+        from rhinotape.webhook_audit import audit_webhooks
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_webhooks(
+            snapshot,
+            require_signature=require_signature,
+            disallow_mass_ping=disallow_mass_ping,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Webhook security audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
