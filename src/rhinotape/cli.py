@@ -9074,6 +9074,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_cal.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_cal.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_sum = sub.add_parser(
+        "summary-audit",
+        help="Audit context summarization/compaction for constraint drops and hallucinations.",
+    )
+    p_sum.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_sum.add_argument(
+        "--max-compression-ratio",
+        type=float,
+        default=0.80,
+        help="Max summary/source char length ratio before SUM004 triggers (default: 0.80).",
+    )
+    p_sum.add_argument(
+        "--strict-compression",
+        action="store_true",
+        help="Treat SUM004 bloated compaction ratio warnings as hard errors.",
+    )
+    p_sum.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_sum.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_sum.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_sum.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_sum.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9088,6 +9112,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "summary-audit":
+            from rhinotape.summary_fidelity import run_summary_audit_cli
+
+            return run_summary_audit_cli(
+                args.target,
+                max_compression_ratio=args.max_compression_ratio,
+                strict_compression=args.strict_compression,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "calendar-audit":
             from rhinotape.calendar_audit import run_calendar_audit_cli
 
