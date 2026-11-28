@@ -254,6 +254,13 @@ from rhinotape.context_window import (
     render_context_text,
     resolve_context_window,
 )
+from rhinotape.contract_procurement_audit import (
+    ContractProcurementIssue,
+    ContractProcurementReport,
+    audit_contract_procurement,
+    render_procurement_markdown,
+    render_procurement_text,
+)
 from rhinotape.corpus_minimizer import (
     CorpusEntryFeatures,
     CorpusPruneReport,
@@ -1401,6 +1408,8 @@ __all__ = [
     "ContainerImageIssue",
     "ContainerImageReport",
     "ContextWindowReport",
+    "ContractProcurementIssue",
+    "ContractProcurementReport",
     "CorpusEntryFeatures",
     "CorpusPruneReport",
     "CorruptCassetteError",
@@ -1755,6 +1764,7 @@ __all__ = [
     "audit_commerce",
     "audit_computer_use",
     "audit_containers",
+    "audit_contract_procurement",
     "audit_cot_faithfulness",
     "audit_crescendo_escalation",
     "audit_crm_tickets",
@@ -2155,6 +2165,8 @@ __all__ = [
     "render_pre_commit_config_yaml",
     "render_prefix_cache_markdown",
     "render_prefix_cache_text",
+    "render_procurement_markdown",
+    "render_procurement_text",
     "render_promptfoo_yaml",
     "render_prompts_markdown",
     "render_prompts_text",

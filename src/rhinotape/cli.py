@@ -9687,6 +9687,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_gwy.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_gwy.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_clm = sub.add_parser(
+        "procurement-audit",
+        help="Audit CLM contract execution, split POs, toxic clauses, & 3-way invoice matches.",
+    )
+    p_clm.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_clm.add_argument(
+        "--max-auto-po-amount",
+        type=float,
+        default=5000.0,
+        help="Maximum unapproved PO amount (default: 5000.0).",
+    )
+    p_clm.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_clm.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_clm.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_clm.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_clm.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9701,6 +9720,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "procurement-audit":
+            from rhinotape.contract_procurement_audit import run_procurement_cli
+
+            return run_procurement_cli(
+                args.target,
+                max_auto_po_amount=args.max_auto_po_amount,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "gateway-audit":
             from rhinotape.api_gateway_audit import run_api_gateway_cli
 
