@@ -5012,6 +5012,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Summary fidelity audit failures: {details}")
 
+    def assert_safe_git_ops(
+        self,
+        *,
+        allow_git_push: bool = True,
+        strict_commit_hygiene: bool = False,
+    ) -> None:
+        """Assert shell and MCP Git/VCS operations obey safety and secret hygiene rules."""
+        from rhinotape.git_ops_audit import audit_git_ops
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_git_ops(
+            snapshot,
+            allow_git_push=allow_git_push,
+            strict_commit_hygiene=strict_commit_hygiene,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Git-ops safety audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
