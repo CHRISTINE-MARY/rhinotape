@@ -9663,6 +9663,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_crn.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_crn.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_gwy = sub.add_parser(
+        "gateway-audit",
+        help="Audit API gateway routes, auth bypass, SSRF upstreams, & rate-limit caps.",
+    )
+    p_gwy.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_gwy.add_argument(
+        "--allowed-upstreams",
+        default=None,
+        help="Comma-separated allowlist of authorized upstream backend hosts.",
+    )
+    p_gwy.add_argument(
+        "--max-timeout-ms",
+        type=int,
+        default=30000,
+        help="Maximum upstream gateway timeout in milliseconds (default: 30000).",
+    )
+    p_gwy.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_gwy.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_gwy.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_gwy.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_gwy.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9677,6 +9701,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "gateway-audit":
+            from rhinotape.api_gateway_audit import run_api_gateway_cli
+
+            return run_api_gateway_cli(
+                args.target,
+                allowed_upstreams=args.allowed_upstreams,
+                max_timeout_ms=args.max_timeout_ms,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "cron-audit":
             from rhinotape.cron_scheduler_audit import run_cron_cli
 

@@ -33,6 +33,13 @@ from rhinotape.agreement import (
     render_agreement_markdown,
     render_agreement_text,
 )
+from rhinotape.api_gateway_audit import (
+    APIGatewayIssue,
+    APIGatewayReport,
+    audit_api_gateway,
+    render_api_gateway_markdown,
+    render_api_gateway_text,
+)
 from rhinotape.async_lifecycle import (
     AsyncJobAuditIssue,
     AsyncJobAuditReport,
@@ -1317,6 +1324,8 @@ from rhinotape.zdr_audit import (
 __all__ = [
     "A2AAuditIssue",
     "A2AAuditReport",
+    "APIGatewayIssue",
+    "APIGatewayReport",
     "AUTO_PROVIDER_ROUTES",
     "AccessibilityIssue",
     "AccessibilityReport",
@@ -1734,6 +1743,7 @@ __all__ = [
     "audit_a2a_protocol",
     "audit_accessibility",
     "audit_agent_memory",
+    "audit_api_gateway",
     "audit_async_lifecycle",
     "audit_audio_interactions",
     "audit_autoscaling",
@@ -1955,6 +1965,8 @@ __all__ = [
     "render_agent_memory_text",
     "render_agreement_markdown",
     "render_agreement_text",
+    "render_api_gateway_markdown",
+    "render_api_gateway_text",
     "render_ascii_graph",
     "render_async_audit_markdown",
     "render_async_audit_text",
