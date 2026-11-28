@@ -282,6 +282,13 @@ from rhinotape.crm_ticket_audit import (
     render_crm_ticket_markdown,
     render_crm_ticket_text,
 )
+from rhinotape.cron_scheduler_audit import (
+    CronSchedulerIssue,
+    CronSchedulerReport,
+    audit_cron_schedules,
+    render_cron_markdown,
+    render_cron_text,
+)
 from rhinotape.crypto import (
     ENCRYPTION_KEY_ENV,
     SIGNING_KEY_ENV,
@@ -1390,6 +1397,8 @@ __all__ = [
     "CorruptCassetteError",
     "CrescendoAuditReport",
     "CrescendoFinding",
+    "CronSchedulerIssue",
+    "CronSchedulerReport",
     "DEFAULT_MATCH_ON",
     "DEFAULT_PRICING",
     "DEPRECATED_MODELS",
@@ -1739,6 +1748,7 @@ __all__ = [
     "audit_cot_faithfulness",
     "audit_crescendo_escalation",
     "audit_crm_tickets",
+    "audit_cron_schedules",
     "audit_dataset_hygiene",
     "audit_degeneration",
     "audit_demographic_fairness",
@@ -2013,6 +2023,8 @@ __all__ = [
     "render_crescendo_text",
     "render_crm_ticket_markdown",
     "render_crm_ticket_text",
+    "render_cron_markdown",
+    "render_cron_text",
     "render_dataset_audit_markdown",
     "render_dataset_audit_text",
     "render_degeneration_markdown",
