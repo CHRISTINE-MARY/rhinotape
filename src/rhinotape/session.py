@@ -5140,6 +5140,24 @@ class TapeSession:
             )
             raise TapeAssertionError(f"CRM/ticket workflow audit failures: {details}")
 
+    def assert_safe_browser_storage(
+        self,
+        *,
+        allowed_login_domains: Sequence[str] | None = None,
+    ) -> None:
+        """Assert browser storage, cookies, and credential autofill satisfy security rules."""
+        from rhinotape.browser_storage_audit import audit_browser_storage
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_browser_storage(snapshot, allowed_login_domains=allowed_login_domains)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Browser storage security audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

@@ -60,6 +60,13 @@ from rhinotape.bedrock_adapter import (
     handle_botocore_request,
     wrap_botocore_client,
 )
+from rhinotape.browser_storage_audit import (
+    BrowserStorageIssue,
+    BrowserStorageReport,
+    audit_browser_storage,
+    render_browser_storage_markdown,
+    render_browser_storage_text,
+)
 from rhinotape.bundle import (
     MAX_BUNDLE_BYTES,
     BundleEntry,
@@ -1223,6 +1230,8 @@ __all__ = [
     "BEDROCK_VOLATILE_HEADERS",
     "BUILTIN_QUOTA_TIERS",
     "BatchExportSummary",
+    "BrowserStorageIssue",
+    "BrowserStorageReport",
     "BundleEntry",
     "BundleManifest",
     "BurnWindowAlert",
@@ -1592,6 +1601,7 @@ __all__ = [
     "audit_agent_memory",
     "audit_async_lifecycle",
     "audit_audio_interactions",
+    "audit_browser_storage",
     "audit_cache_security",
     "audit_calendar_scheduling",
     "audit_commerce",
@@ -1802,6 +1812,8 @@ __all__ = [
     "render_audio_text",
     "render_benchmark_markdown",
     "render_benchmark_text",
+    "render_browser_storage_markdown",
+    "render_browser_storage_text",
     "render_burn_markdown",
     "render_burn_text",
     "render_cache_security_markdown",
