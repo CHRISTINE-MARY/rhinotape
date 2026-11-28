@@ -9614,6 +9614,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_hrp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_hrp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_mlr = sub.add_parser(
+        "mlops-audit",
+        help="Audit MLOps model registry, pickle safety, eval-gate promotions, & fine-tuning.",
+    )
+    p_mlr.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_mlr.add_argument(
+        "--max-epochs",
+        type=int,
+        default=20,
+        help="Maximum training epochs allowed before runaway cost/overfit error (default: 20).",
+    )
+    p_mlr.add_argument(
+        "--allowed-dataset-sources",
+        default=None,
+        help="Comma-separated allowlist of trusted training dataset URI prefixes.",
+    )
+    p_mlr.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_mlr.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_mlr.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_mlr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_mlr.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9628,6 +9652,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "mlops-audit":
+            from rhinotape.mlops_registry_audit import run_mlops_cli
+
+            return run_mlops_cli(
+                args.target,
+                max_epochs=args.max_epochs,
+                allowed_dataset_sources=args.allowed_dataset_sources,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "hr-payroll-audit":
             from rhinotape.hr_payroll_audit import run_hr_payroll_cli
 

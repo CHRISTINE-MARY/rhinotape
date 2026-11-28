@@ -695,6 +695,13 @@ from rhinotape.minimize import (
     compact_stream_chunks,
     minimize_cassette,
 )
+from rhinotape.mlops_registry_audit import (
+    MLOpsRegistryIssue,
+    MLOpsRegistryReport,
+    audit_mlops_registry,
+    render_mlops_markdown,
+    render_mlops_text,
+)
 from rhinotape.mock import CassetteBuilder
 from rhinotape.model_cascade import (
     CascadeSimulationResult,
@@ -1491,6 +1498,8 @@ __all__ = [
     "MCPSurfaceReport",
     "MCPToolCall",
     "MINIMAL_1X1_PNG_B64",
+    "MLOpsRegistryIssue",
+    "MLOpsRegistryReport",
     "MODEL_CONTEXT_WINDOWS",
     "MediaAttachment",
     "MediaAuditReport",
@@ -1756,6 +1765,7 @@ __all__ = [
     "audit_mcp_security",
     "audit_mcp_surface",
     "audit_media",
+    "audit_mlops_registry",
     "audit_moderation",
     "audit_network_firewall",
     "audit_numeric_consistency",
@@ -2096,6 +2106,8 @@ __all__ = [
     "render_migration_ddl_markdown",
     "render_migration_ddl_text",
     "render_mined_pytest_assertions",
+    "render_mlops_markdown",
+    "render_mlops_text",
     "render_moderation_markdown",
     "render_moderation_text",
     "render_multi_agent_markdown",

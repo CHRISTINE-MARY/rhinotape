@@ -5456,6 +5456,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"HR/payroll audit failures: {details}")
 
+    def assert_safe_mlops(
+        self,
+        *,
+        max_epochs: int = 20,
+        allowed_dataset_sources: Sequence[str] | None = None,
+    ) -> None:
+        """Assert recorded MLOps registry, fine-tuning, and promotion calls satisfy policy."""
+        from rhinotape.mlops_registry_audit import audit_mlops_registry
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_mlops_registry(
+            snapshot,
+            max_epochs=max_epochs,
+            allowed_dataset_sources=allowed_dataset_sources,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"MLOps registry audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
