@@ -9706,6 +9706,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_clm.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_clm.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_dgv = sub.add_parser(
+        "data-gov-audit",
+        help="Audit data warehouse masking, residency sovereignty, and bulk exports.",
+    )
+    p_dgv.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_dgv.add_argument(
+        "--allowed-regions",
+        default=None,
+        help="Comma-separated allowlist of approved data residency regions.",
+    )
+    p_dgv.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_dgv.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_dgv.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_dgv.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_dgv.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9720,6 +9738,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "data-gov-audit":
+            from rhinotape.data_governance_audit import run_data_governance_cli
+
+            return run_data_governance_cli(
+                args.target,
+                allowed_regions=args.allowed_regions,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "procurement-audit":
             from rhinotape.contract_procurement_audit import run_procurement_cli
 

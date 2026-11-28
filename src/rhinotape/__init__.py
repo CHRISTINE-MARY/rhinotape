@@ -320,6 +320,13 @@ from rhinotape.dashboard import (
     build_suite_dashboard_summary,
     render_suite_dashboard_html,
 )
+from rhinotape.data_governance_audit import (
+    DataGovernanceIssue,
+    DataGovernanceReport,
+    audit_data_governance,
+    render_data_governance_markdown,
+    render_data_governance_text,
+)
 from rhinotape.dataset import (
     SUPPORTED_DATASET_FORMATS,
     DatasetStats,
@@ -1422,6 +1429,8 @@ __all__ = [
     "DEPRECATED_MODELS",
     "DNSTLSIssue",
     "DNSTLSReport",
+    "DataGovernanceIssue",
+    "DataGovernanceReport",
     "DatasetAuditIssue",
     "DatasetAuditReport",
     "DatasetStats",
@@ -1769,6 +1778,7 @@ __all__ = [
     "audit_crescendo_escalation",
     "audit_crm_tickets",
     "audit_cron_schedules",
+    "audit_data_governance",
     "audit_dataset_hygiene",
     "audit_degeneration",
     "audit_demographic_fairness",
@@ -2047,6 +2057,8 @@ __all__ = [
     "render_crm_ticket_text",
     "render_cron_markdown",
     "render_cron_text",
+    "render_data_governance_markdown",
+    "render_data_governance_text",
     "render_dataset_audit_markdown",
     "render_dataset_audit_text",
     "render_degeneration_markdown",
