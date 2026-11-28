@@ -4848,6 +4848,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Accessibility audit failures: {details}")
 
+    def assert_safe_email_comms(
+        self,
+        *,
+        allowed_domains: Sequence[str] | None = None,
+        max_recipients_per_email: int = 10,
+        disallow_bcc: bool = True,
+    ) -> None:
+        """Assert outbound email tool/HTTP calls satisfy header, DLP, and anti-phish rules."""
+        from rhinotape.email_comms_audit import audit_email_comms
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_email_comms(
+            snapshot,
+            allowed_domains=allowed_domains,
+            max_recipients_per_email=max_recipients_per_email,
+            disallow_bcc=disallow_bcc,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Email comms audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
