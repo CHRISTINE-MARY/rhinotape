@@ -5755,6 +5755,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Endpoint MDM audit failures: {details}")
 
+    def assert_safe_search_index(
+        self,
+        *,
+        max_result_window: int = 50000,
+    ) -> None:
+        """Assert recorded search index wipes, ACLs, PII indexing, & settings pass."""
+        from rhinotape.search_index_audit import audit_search_index
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_search_index(
+            snapshot,
+            max_result_window=max_result_window,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Search index audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
