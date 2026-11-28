@@ -4663,6 +4663,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Webhook security audit failures: {details}")
 
+    def assert_safe_mcp_surface(
+        self,
+        *,
+        max_sampling_tokens: int = 4096,
+        disallow_assistant_prefill: bool = True,
+    ) -> None:
+        """Assert MCP sampling, prompt templates, roots boundaries, and capabilities are safe."""
+        from rhinotape.mcp_surface import audit_mcp_surface
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_mcp_surface(
+            snapshot,
+            max_sampling_tokens=max_sampling_tokens,
+            disallow_assistant_prefill=disallow_assistant_prefill,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"MCP surface security failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
