@@ -68,6 +68,13 @@ from rhinotape.bundle import (
     extract_bundle,
     verify_bundle,
 )
+from rhinotape.cache_security import (
+    CacheSecurityIssue,
+    CacheSecurityReport,
+    audit_cache_security,
+    render_cache_security_markdown,
+    render_cache_security_text,
+)
 from rhinotape.canary import (
     CanaryGateDecision,
     CanaryPolicy,
@@ -1146,6 +1153,8 @@ __all__ = [
     "CIReportSummary",
     "CacheEntryMatch",
     "CacheOpportunity",
+    "CacheSecurityIssue",
+    "CacheSecurityReport",
     "CanaryGateDecision",
     "CanaryPolicy",
     "CarbonFootprintReport",
@@ -1484,6 +1493,7 @@ __all__ = [
     "audit_agent_memory",
     "audit_async_lifecycle",
     "audit_audio_interactions",
+    "audit_cache_security",
     "audit_commerce",
     "audit_computer_use",
     "audit_cot_faithfulness",
@@ -1684,6 +1694,8 @@ __all__ = [
     "render_benchmark_text",
     "render_burn_markdown",
     "render_burn_text",
+    "render_cache_security_markdown",
+    "render_cache_security_text",
     "render_canary_markdown",
     "render_canary_text",
     "render_carbon_markdown",

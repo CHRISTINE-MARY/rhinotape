@@ -8920,6 +8920,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_eml.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_eml.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_csh = sub.add_parser(
+        "cache-audit",
+        help="Audit LLM gateway & semantic caches for bleed, collisions, and poisoning.",
+    )
+    p_csh.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_csh.add_argument(
+        "--max-temporal-ttl-seconds",
+        type=int,
+        default=300,
+        help="Max TTL/Age allowed for real-time time-sensitive queries (default: 300s).",
+    )
+    p_csh.add_argument(
+        "--strict-ttl",
+        action="store_true",
+        help="Treat CSH004 stale-TTL temporal findings as hard errors.",
+    )
+    p_csh.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_csh.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_csh.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_csh.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_csh.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8934,6 +8958,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "cache-audit":
+            from rhinotape.cache_security import run_cache_audit_cli
+
+            return run_cache_audit_cli(
+                args.target,
+                max_temporal_ttl_seconds=args.max_temporal_ttl_seconds,
+                strict_ttl=args.strict_ttl,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "email-audit":
             from rhinotape.email_comms_audit import run_email_audit_cli
 

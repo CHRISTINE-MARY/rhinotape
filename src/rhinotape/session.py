@@ -4873,6 +4873,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Email comms audit failures: {details}")
 
+    def assert_safe_caching(
+        self,
+        *,
+        max_temporal_ttl_seconds: int = 300,
+        strict_ttl: bool = False,
+    ) -> None:
+        """Assert gateway & semantic caches satisfy tenant-isolation and anti-poisoning checks."""
+        from rhinotape.cache_security import audit_cache_security
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_cache_security(
+            snapshot,
+            max_temporal_ttl_seconds=max_temporal_ttl_seconds,
+            strict_ttl=strict_ttl,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Cache security audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
