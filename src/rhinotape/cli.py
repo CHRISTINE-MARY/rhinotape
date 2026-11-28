@@ -8944,6 +8944,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_csh.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_csh.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_iac = sub.add_parser(
+        "iac-audit",
+        help="Audit generated IAM policies, Terraform/K8s IaC, and CI/CD workflows.",
+    )
+    p_iac.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_iac.add_argument(
+        "--strict-pinning",
+        action="store_true",
+        help="Treat unpinned ':latest' images and mutable '@main' actions as hard errors.",
+    )
+    p_iac.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_iac.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_iac.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_iac.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_iac.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8958,6 +8976,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "iac-audit":
+            from rhinotape.iam_iac_audit import run_iac_audit_cli
+
+            return run_iac_audit_cli(
+                args.target,
+                strict_pinning=args.strict_pinning,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "cache-audit":
             from rhinotape.cache_security import run_cache_audit_cli
 
