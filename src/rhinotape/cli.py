@@ -9754,6 +9754,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_psh.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_psh.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_msh = sub.add_parser(
+        "mesh-audit",
+        help="Audit service mesh mTLS modes, wildcard AuthPolicy, chaos fault injection, & pools.",
+    )
+    p_msh.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_msh.add_argument(
+        "--allow-permissive-mtls",
+        action="store_true",
+        help="Permit PERMISSIVE mTLS mode (still blocks DISABLE).",
+    )
+    p_msh.add_argument(
+        "--max-mirror-percent",
+        type=float,
+        default=20.0,
+        help="Maximum shadow traffic mirroring percentage (default: 20.0).",
+    )
+    p_msh.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_msh.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_msh.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_msh.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_msh.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9768,6 +9792,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "mesh-audit":
+            from rhinotape.service_mesh_audit import run_service_mesh_cli
+
+            return run_service_mesh_cli(
+                args.target,
+                allow_permissive_mtls=args.allow_permissive_mtls,
+                max_mirror_percent=args.max_mirror_percent,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "push-audit":
             from rhinotape.mobile_push_audit import run_mobile_push_cli
 
