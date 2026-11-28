@@ -994,6 +994,13 @@ from rhinotape.telemetry import (
     format_w3c_traceparent,
     parse_w3c_traceparent,
 )
+from rhinotape.telephony_audit import (
+    TelephonyAuditIssue,
+    TelephonyAuditReport,
+    audit_telephony,
+    render_telephony_markdown,
+    render_telephony_text,
+)
 from rhinotape.template_hygiene import (
     TemplateHygieneIssue,
     TemplateHygieneReport,
@@ -1427,6 +1434,8 @@ __all__ = [
     "TapeTransport",
     "TapeWSGIMiddleware",
     "TelemetryCollector",
+    "TelephonyAuditIssue",
+    "TelephonyAuditReport",
     "TemplateHygieneIssue",
     "TemplateHygieneReport",
     "TemporalContractReport",
@@ -1543,6 +1552,7 @@ __all__ = [
     "audit_sql_queries",
     "audit_structured_outputs",
     "audit_sycophancy",
+    "audit_telephony",
     "audit_template_hygiene",
     "audit_temporal_grounding",
     "audit_tool_catalog",
@@ -1901,6 +1911,8 @@ __all__ = [
     "render_taint_text",
     "render_taxonomy_markdown",
     "render_taxonomy_text",
+    "render_telephony_markdown",
+    "render_telephony_text",
     "render_template_hygiene_markdown",
     "render_template_hygiene_text",
     "render_temporal_grounding_markdown",
