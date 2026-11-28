@@ -9213,6 +9213,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_dep.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_dep.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_vlt = sub.add_parser(
+        "vault-audit",
+        help="Audit Vault/KMS operations for echoed secrets, root tokens, static keys, and TTLs.",
+    )
+    p_vlt.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_vlt.add_argument(
+        "--allowed-secret-prefixes",
+        default=None,
+        help="Comma-separated allowed secret path prefixes.",
+    )
+    p_vlt.add_argument(
+        "--max-lease-seconds",
+        type=int,
+        default=3600,
+        help="Maximum permitted Vault token/lease TTL in seconds (default: 3600).",
+    )
+    p_vlt.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_vlt.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_vlt.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_vlt.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_vlt.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9227,6 +9251,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "vault-audit":
+            from rhinotape.vault_kms_audit import run_vault_audit_cli
+
+            return run_vault_audit_cli(
+                args.target,
+                allowed_secret_prefixes=args.allowed_secret_prefixes,
+                max_lease_seconds=args.max_lease_seconds,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "dep-audit":
             from rhinotape.dependency_audit import run_dep_audit_cli
 

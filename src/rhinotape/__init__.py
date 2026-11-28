@@ -1150,6 +1150,13 @@ from rhinotape.unicode_audit import (
     render_unicode_markdown,
     render_unicode_text,
 )
+from rhinotape.vault_kms_audit import (
+    VaultKMSIssue,
+    VaultKMSReport,
+    audit_vault_kms,
+    render_vault_kms_markdown,
+    render_vault_kms_text,
+)
 from rhinotape.vector_store_audit import (
     VectorStoreIssue,
     VectorStoreReport,
@@ -1535,6 +1542,8 @@ __all__ = [
     "UnmatchedRequestError",
     "Usage",
     "VALID_MATCH_ON",
+    "VaultKMSIssue",
+    "VaultKMSReport",
     "VectorStoreIssue",
     "VectorStoreReport",
     "WORKLOAD_CATEGORIES",
@@ -1628,6 +1637,7 @@ __all__ = [
     "audit_trace_continuity",
     "audit_transport_security",
     "audit_unicode_integrity",
+    "audit_vault_kms",
     "audit_vector_store",
     "audit_web_search",
     "audit_webhooks",
@@ -2020,6 +2030,8 @@ __all__ = [
     "render_transport_security_text",
     "render_unicode_markdown",
     "render_unicode_text",
+    "render_vault_kms_markdown",
+    "render_vault_kms_text",
     "render_vector_markdown",
     "render_vector_text",
     "render_verify_sarif",
