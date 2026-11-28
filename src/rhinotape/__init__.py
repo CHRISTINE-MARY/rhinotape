@@ -299,6 +299,13 @@ from rhinotape.dependency_audit import (
     render_dependency_markdown,
     render_dependency_text,
 )
+from rhinotape.dns_tls_audit import (
+    DNSTLSIssue,
+    DNSTLSReport,
+    audit_dns_and_tls,
+    render_dns_tls_markdown,
+    render_dns_tls_text,
+)
 from rhinotape.doctor import (
     DoctorCheckResult,
     DoctorReport,
@@ -1287,6 +1294,8 @@ __all__ = [
     "DEFAULT_MATCH_ON",
     "DEFAULT_PRICING",
     "DEPRECATED_MODELS",
+    "DNSTLSIssue",
+    "DNSTLSReport",
     "DatasetAuditIssue",
     "DatasetAuditReport",
     "DatasetStats",
@@ -1613,6 +1622,7 @@ __all__ = [
     "audit_degeneration",
     "audit_demographic_fairness",
     "audit_dependencies",
+    "audit_dns_and_tls",
     "audit_email_comms",
     "audit_embeddings",
     "audit_escalation",
@@ -1871,6 +1881,8 @@ __all__ = [
     "render_degeneration_text",
     "render_dependency_markdown",
     "render_dependency_text",
+    "render_dns_tls_markdown",
+    "render_dns_tls_text",
     "render_doctor_markdown",
     "render_doctor_text",
     "render_dotenv_template",
