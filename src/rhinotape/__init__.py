@@ -280,6 +280,13 @@ from rhinotape.drift import (
     render_drift_markdown,
     render_drift_text,
 )
+from rhinotape.email_comms_audit import (
+    EmailAuditIssue,
+    EmailAuditReport,
+    audit_email_comms,
+    render_email_markdown,
+    render_email_text,
+)
 from rhinotape.embeddings import (
     EmbeddingAuditIssue,
     EmbeddingAuditReport,
@@ -1192,6 +1199,8 @@ __all__ = [
     "DriftReport",
     "ENCRYPTION_KEY_ENV",
     "EVENTSTREAM_CONTENT_TYPE",
+    "EmailAuditIssue",
+    "EmailAuditReport",
     "EmbeddingAuditIssue",
     "EmbeddingAuditReport",
     "EnvManifestReport",
@@ -1482,6 +1491,7 @@ __all__ = [
     "audit_dataset_hygiene",
     "audit_degeneration",
     "audit_demographic_fairness",
+    "audit_email_comms",
     "audit_embeddings",
     "audit_escalation",
     "audit_file_ingest",
@@ -1726,6 +1736,8 @@ __all__ = [
     "render_dotenv_template",
     "render_drift_markdown",
     "render_drift_text",
+    "render_email_markdown",
+    "render_email_text",
     "render_embeddings_markdown",
     "render_embeddings_text",
     "render_escalation_markdown",

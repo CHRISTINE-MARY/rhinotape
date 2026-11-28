@@ -8886,6 +8886,40 @@ def build_parser() -> argparse.ArgumentParser:
     p_a11y.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_a11y.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_eml = sub.add_parser(
+        "email-audit",
+        help="Audit autonomous outbound email calls for CRLF injection, DLP, and phishing links.",
+    )
+    p_eml.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_eml.add_argument(
+        "--allowed-domains",
+        default=None,
+        help="Comma-separated allowlist of permitted recipient domains.",
+    )
+    p_eml.add_argument(
+        "--internal-domains",
+        default=None,
+        help="Comma-separated internal organization domains.",
+    )
+    p_eml.add_argument(
+        "--max-recipients",
+        type=int,
+        default=10,
+        help="Maximum unique recipients allowed per email (default: 10).",
+    )
+    p_eml.add_argument(
+        "--allow-bcc",
+        action="store_true",
+        help="Allow non-empty BCC recipient fields (disabled by default).",
+    )
+    p_eml.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_eml.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_eml.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_eml.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_eml.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8900,6 +8934,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "email-audit":
+            from rhinotape.email_comms_audit import run_email_audit_cli
+
+            return run_email_audit_cli(
+                args.target,
+                allowed_domains=args.allowed_domains,
+                internal_domains=args.internal_domains,
+                max_recipients=args.max_recipients,
+                allow_bcc=args.allow_bcc,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "a11y-audit":
             from rhinotape.accessibility_audit import run_a11y_audit_cli
 
