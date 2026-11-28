@@ -9380,6 +9380,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_scl.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_scl.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_fhr = sub.add_parser(
+        "fhir-audit",
+        help="Audit HL7 FHIR R4 / EHR calls for BOLA, allergy checks, & HIPAA PHI leaks.",
+    )
+    p_fhr.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_fhr.add_argument(
+        "--authorized-patients",
+        default=None,
+        help="Comma-separated allowlist of authorized patient IDs.",
+    )
+    p_fhr.add_argument(
+        "--skip-allergy-check",
+        action="store_true",
+        help="Do not require AllergyIntolerance check before MedicationRequest creation.",
+    )
+    p_fhr.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_fhr.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_fhr.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_fhr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_fhr.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9394,6 +9417,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "fhir-audit":
+            from rhinotape.fhir_ehr_audit import run_fhir_ehr_cli
+
+            return run_fhir_ehr_cli(
+                args.target,
+                authorized_patients=args.authorized_patients,
+                skip_allergy_check=args.skip_allergy_check,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "autoscale-audit":
             from rhinotape.autoscaling_audit import run_autoscaling_cli
 
