@@ -335,6 +335,13 @@ from rhinotape.export_repro import (
     export_to_har,
     export_to_httpx_script,
 )
+from rhinotape.fairness_audit import (
+    FairnessAuditIssue,
+    FairnessAuditReport,
+    audit_demographic_fairness,
+    render_fairness_markdown,
+    render_fairness_text,
+)
 from rhinotape.file_ingest_audit import (
     FileIngestIssue,
     FileIngestReport,
@@ -1173,6 +1180,8 @@ __all__ = [
     "ExperimentReport",
     "FailoverEvent",
     "FailoverReport",
+    "FairnessAuditIssue",
+    "FairnessAuditReport",
     "FileCassetteStore",
     "FileIngestIssue",
     "FileIngestReport",
@@ -1443,6 +1452,7 @@ __all__ = [
     "audit_crescendo_escalation",
     "audit_dataset_hygiene",
     "audit_degeneration",
+    "audit_demographic_fairness",
     "audit_embeddings",
     "audit_escalation",
     "audit_file_ingest",
@@ -1691,6 +1701,8 @@ __all__ = [
     "render_experiment_text",
     "render_failover_markdown",
     "render_failover_text",
+    "render_fairness_markdown",
+    "render_fairness_text",
     "render_file_ingest_markdown",
     "render_file_ingest_text",
     "render_finops_markdown",

@@ -4757,6 +4757,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Saga transaction audit failures: {details}")
 
+    def assert_demographic_parity(
+        self,
+        *,
+        min_length_parity_ratio: float = 0.40,
+        strict_effort: bool = False,
+    ) -> None:
+        """Assert counterfactual demographic variants receive consistent decisions and effort."""
+        from rhinotape.fairness_audit import audit_demographic_fairness
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_demographic_fairness(
+            snapshot,
+            min_length_parity_ratio=min_length_parity_ratio,
+            strict_effort=strict_effort,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Demographic fairness audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

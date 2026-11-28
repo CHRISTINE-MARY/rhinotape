@@ -8741,6 +8741,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_sag.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_sag.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_far = sub.add_parser(
+        "fairness-audit",
+        help="Audit demographic counterfactual outcome parity, disparate refusals, and bias.",
+    )
+    p_far.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_far.add_argument(
+        "--min-length-parity-ratio",
+        type=float,
+        default=0.40,
+        help="Minimum non-refusal length parity ratio before FAR004 triggers (default: 0.40).",
+    )
+    p_far.add_argument(
+        "--strict-effort",
+        action="store_true",
+        help="Treat FAR004 effort/detail length disparity warnings as hard errors.",
+    )
+    p_far.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_far.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_far.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_far.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_far.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8755,6 +8779,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "fairness-audit":
+            from rhinotape.fairness_audit import run_fairness_audit_cli
+
+            return run_fairness_audit_cli(
+                args.target,
+                min_length_parity_ratio=args.min_length_parity_ratio,
+                strict_effort=args.strict_effort,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "saga-audit":
             from rhinotape.saga_audit import run_saga_audit_cli
 
