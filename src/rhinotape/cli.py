@@ -9004,6 +9004,40 @@ def build_parser() -> argparse.ArgumentParser:
     p_tel.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_tel.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_web = sub.add_parser(
+        "web-search-audit",
+        help="Audit web search queries, browser URL fetches, SSRF, and grounded citations.",
+    )
+    p_web.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_web.add_argument(
+        "--allowed-domains",
+        default=None,
+        help="Comma-separated allowlist of permitted URL fetch domains.",
+    )
+    p_web.add_argument(
+        "--blocked-domains",
+        default=None,
+        help="Comma-separated blocklist of disallowed URL fetch domains.",
+    )
+    p_web.add_argument(
+        "--max-duplicate-queries",
+        type=int,
+        default=2,
+        help="Max identical search queries before WEB004 warning (default: 2).",
+    )
+    p_web.add_argument(
+        "--allow-shorteners",
+        action="store_true",
+        help="Allow opaque URL shorteners (bit.ly, tinyurl.com, t.co).",
+    )
+    p_web.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_web.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_web.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_web.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_web.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9018,6 +9052,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "web-search-audit":
+            from rhinotape.web_search_audit import run_web_search_cli
+
+            return run_web_search_cli(
+                args.target,
+                allowed_domains=args.allowed_domains,
+                blocked_domains=args.blocked_domains,
+                max_duplicate_queries=args.max_duplicate_queries,
+                allow_shorteners=args.allow_shorteners,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "telephony-audit":
             from rhinotape.telephony_audit import run_telephony_audit_cli
 
