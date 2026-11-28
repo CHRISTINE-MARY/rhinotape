@@ -8645,6 +8645,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_msr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_msr.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_ipl = sub.add_parser(
+        "ip-audit",
+        help="Audit LLM outputs for copyleft licenses, copyright, recitation, and AI provenance.",
+    )
+    p_ipl.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_ipl.add_argument(
+        "--allow-copyleft",
+        action="store_true",
+        help="Allow GPL/AGPL/SSPL identifiers without triggering IPL001.",
+    )
+    p_ipl.add_argument(
+        "--allowed-owner",
+        action="append",
+        dest="allowed_owners",
+        default=None,
+        help="Permitted first-party copyright holder name (repeatable).",
+    )
+    p_ipl.add_argument(
+        "--require-ai-disclosure",
+        action="store_true",
+        help="Check for C2PA / X-AI-Generated headers or AI-generated disclosure (IPL004).",
+    )
+    p_ipl.add_argument(
+        "--strict-provenance",
+        action="store_true",
+        help="Treat missing IPL004 AI provenance/disclosure as hard error.",
+    )
+    p_ipl.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_ipl.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_ipl.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_ipl.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_ipl.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8659,6 +8694,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "ip-audit":
+            from rhinotape.ip_license_audit import run_ip_audit_cli
+
+            return run_ip_audit_cli(
+                args.target,
+                allow_copyleft=args.allow_copyleft,
+                allowed_owners=args.allowed_owners,
+                require_ai_disclosure=args.require_ai_disclosure,
+                strict_provenance=args.strict_provenance,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "mcp-surface-audit":
             from rhinotape.mcp_surface import run_mcp_surface_cli
 

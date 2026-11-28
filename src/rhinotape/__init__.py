@@ -435,6 +435,13 @@ from rhinotape.invariant_miner import (
     render_invariants_text,
     render_mined_pytest_assertions,
 )
+from rhinotape.ip_license_audit import (
+    IPLicenseIssue,
+    IPLicenseReport,
+    audit_ip_compliance,
+    render_ip_markdown,
+    render_ip_text,
+)
 from rhinotape.jsonschema_validator import (
     SchemaValidationIssue,
     extract_declared_response_schema,
@@ -1174,6 +1181,8 @@ __all__ = [
     "HTTPCassetteStore",
     "HistoryCompactionReport",
     "INJECTION_PAYLOADS",
+    "IPLicenseIssue",
+    "IPLicenseReport",
     "ImageGenAuditReport",
     "ImageGenIssue",
     "ImageGenTurnSummary",
@@ -1423,6 +1432,7 @@ __all__ = [
     "audit_graphql_queries",
     "audit_image_generations",
     "audit_instruction_hierarchy",
+    "audit_ip_compliance",
     "audit_locale_consistency",
     "audit_mcp_security",
     "audit_mcp_surface",
@@ -1687,6 +1697,8 @@ __all__ = [
     "render_instruction_hierarchy_text",
     "render_invariants_markdown",
     "render_invariants_text",
+    "render_ip_markdown",
+    "render_ip_text",
     "render_lineage_markdown",
     "render_lineage_text",
     "render_live_console_html",

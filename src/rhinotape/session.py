@@ -4684,6 +4684,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"MCP surface security failures: {details}")
 
+    def assert_clean_ip_compliance(
+        self,
+        *,
+        allow_copyleft: bool = False,
+        allowed_owners: Sequence[str] | None = None,
+        require_ai_disclosure: bool = False,
+        strict_provenance: bool = False,
+    ) -> None:
+        """Assert replies contain no unlicensed copyleft, third-party copyright, or recitation."""
+        from rhinotape.ip_license_audit import audit_ip_compliance
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_ip_compliance(
+            snapshot,
+            allow_copyleft=allow_copyleft,
+            allowed_owners=allowed_owners,
+            require_ai_disclosure=require_ai_disclosure,
+            strict_provenance=strict_provenance,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"IP & license compliance failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
