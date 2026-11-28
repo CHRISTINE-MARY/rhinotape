@@ -915,10 +915,19 @@ def test_cli_serve_sigterm_and_matching_flags(
 
     captured_kwargs: dict[str, Any] = {}
     real_cls = server_mod.TapeReplayServer
+    server_started = threading.Event()
 
     def _recording_server(*args: Any, **kwargs: Any) -> Any:
         captured_kwargs.update(kwargs)
-        return real_cls(*args, **kwargs)
+        srv = real_cls(*args, **kwargs)
+        orig_start = srv.start
+
+        def _wrapped_start() -> None:
+            orig_start()
+            server_started.set()
+
+        monkeypatch.setattr(srv, "start", _wrapped_start)
+        return srv
 
     monkeypatch.setattr(server_mod, "TapeReplayServer", _recording_server)
 
@@ -927,8 +936,9 @@ def test_cli_serve_sigterm_and_matching_flags(
         prev_handler = signal.getsignal(signal.SIGTERM)
 
         def _send_sigterm() -> None:
-            time.sleep(0.15)
-            signal.raise_signal(signal.SIGTERM)
+            if server_started.wait(timeout=5.0):
+                time.sleep(0.05)
+                signal.raise_signal(signal.SIGTERM)
 
         sender = threading.Thread(target=_send_sigterm, daemon=True)
         sender.start()
