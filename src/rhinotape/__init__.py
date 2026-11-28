@@ -631,6 +631,13 @@ from rhinotape.jsonschema_validator import (
     load_json_schema,
     validate_json_schema,
 )
+from rhinotape.legal_hold_ediscovery_audit import (
+    LegalHoldIssue,
+    LegalHoldReport,
+    audit_legal_hold,
+    render_legal_hold_markdown,
+    render_legal_hold_text,
+)
 from rhinotape.lineage import (
     LINEAGE_METADATA_KEY,
     LineageHop,
@@ -1536,6 +1543,8 @@ __all__ = [
     "LINEAGE_METADATA_KEY",
     "LLMCallSummary",
     "LOCKFILE_NAME",
+    "LegalHoldIssue",
+    "LegalHoldReport",
     "LineageHop",
     "LineageReport",
     "LoadBenchmarkResult",
@@ -1828,6 +1837,7 @@ __all__ = [
     "audit_instruction_hierarchy",
     "audit_iot_firmware",
     "audit_ip_compliance",
+    "audit_legal_hold",
     "audit_locale_consistency",
     "audit_mcp_security",
     "audit_mcp_surface",
@@ -2163,6 +2173,8 @@ __all__ = [
     "render_iot_firmware_text",
     "render_ip_markdown",
     "render_ip_text",
+    "render_legal_hold_markdown",
+    "render_legal_hold_text",
     "render_lineage_markdown",
     "render_lineage_text",
     "render_live_console_html",

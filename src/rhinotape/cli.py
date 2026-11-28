@@ -9802,6 +9802,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_soc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_soc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_lhd = sub.add_parser(
+        "ediscovery-audit",
+        help="Audit legal hold preservation, spoliation defense, & eDiscovery privilege.",
+    )
+    p_lhd.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_lhd.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_lhd.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_lhd.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_lhd.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_lhd.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9816,6 +9829,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "ediscovery-audit":
+            from rhinotape.legal_hold_ediscovery_audit import run_legal_hold_cli
+
+            return run_legal_hold_cli(
+                args.target,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "social-audit":
             from rhinotape.social_publishing_audit import run_social_publishing_cli
 
