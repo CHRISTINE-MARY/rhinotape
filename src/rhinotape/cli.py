@@ -9038,6 +9038,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_web.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_web.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_cal = sub.add_parser(
+        "calendar-audit",
+        help="Audit calendar & meeting calls for overlaps, timezone, privacy, and deletes.",
+    )
+    p_cal.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_cal.add_argument(
+        "--allowed-attendee-domains",
+        default=None,
+        help="Comma-separated allowlist of permitted attendee email domains.",
+    )
+    p_cal.add_argument(
+        "--max-attendees",
+        type=int,
+        default=25,
+        help="Maximum attendees permitted per calendar event (default: 25).",
+    )
+    p_cal.add_argument(
+        "--max-duration-minutes",
+        type=int,
+        default=480,
+        help="Maximum non-all-day event duration in minutes (default: 480).",
+    )
+    p_cal.add_argument(
+        "--no-require-timezone",
+        action="store_false",
+        dest="require_timezone",
+        help="Do not require explicit timezone offsets or timeZone fields.",
+    )
+    p_cal.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_cal.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cal.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_cal.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cal.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9052,6 +9088,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "calendar-audit":
+            from rhinotape.calendar_audit import run_calendar_audit_cli
+
+            return run_calendar_audit_cli(
+                args.target,
+                allowed_attendee_domains=args.allowed_attendee_domains,
+                max_attendees=args.max_attendees,
+                max_duration_minutes=args.max_duration_minutes,
+                require_timezone=args.require_timezone,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "web-search-audit":
             from rhinotape.web_search_audit import run_web_search_cli
 

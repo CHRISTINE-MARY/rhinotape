@@ -4964,6 +4964,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Web search security audit failures: {details}")
 
+    def assert_safe_scheduling(
+        self,
+        *,
+        allowed_attendee_domains: Sequence[str] | None = None,
+        max_attendees: int = 25,
+        require_timezone: bool = True,
+    ) -> None:
+        """Assert calendar/meeting scheduling calls pass interval, overlap, and privacy rules."""
+        from rhinotape.calendar_audit import audit_calendar_scheduling
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_calendar_scheduling(
+            snapshot,
+            allowed_attendee_domains=allowed_attendee_domains,
+            max_attendees=max_attendees,
+            require_timezone=require_timezone,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Calendar scheduling audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

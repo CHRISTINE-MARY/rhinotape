@@ -75,6 +75,13 @@ from rhinotape.cache_security import (
     render_cache_security_markdown,
     render_cache_security_text,
 )
+from rhinotape.calendar_audit import (
+    CalendarAuditIssue,
+    CalendarAuditReport,
+    audit_calendar_scheduling,
+    render_calendar_markdown,
+    render_calendar_text,
+)
 from rhinotape.canary import (
     CanaryGateDecision,
     CanaryPolicy,
@@ -1176,6 +1183,8 @@ __all__ = [
     "CacheOpportunity",
     "CacheSecurityIssue",
     "CacheSecurityReport",
+    "CalendarAuditIssue",
+    "CalendarAuditReport",
     "CanaryGateDecision",
     "CanaryPolicy",
     "CarbonFootprintReport",
@@ -1521,6 +1530,7 @@ __all__ = [
     "audit_async_lifecycle",
     "audit_audio_interactions",
     "audit_cache_security",
+    "audit_calendar_scheduling",
     "audit_commerce",
     "audit_computer_use",
     "audit_cot_faithfulness",
@@ -1726,6 +1736,8 @@ __all__ = [
     "render_burn_text",
     "render_cache_security_markdown",
     "render_cache_security_text",
+    "render_calendar_markdown",
+    "render_calendar_text",
     "render_canary_markdown",
     "render_canary_text",
     "render_carbon_markdown",
