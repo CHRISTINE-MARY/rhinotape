@@ -5206,6 +5206,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Queue/PubSub audit failures: {details}")
 
+    def assert_safe_autoscaling(
+        self,
+        *,
+        max_replicas: int = 100,
+        min_replicas_floor: int = 1,
+        allowed_namespaces: Sequence[str] | None = None,
+    ) -> None:
+        """Assert recorded autoscaling, HPA/ASG, and concurrency changes satisfy safety rules."""
+        from rhinotape.autoscaling_audit import audit_autoscaling
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_autoscaling(
+            snapshot,
+            max_replicas=max_replicas,
+            min_replicas_floor=min_replicas_floor,
+            allowed_namespaces=allowed_namespaces,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Autoscaling audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
