@@ -521,6 +521,13 @@ from rhinotape.guardrails import (
     scan_guardrails,
 )
 from rhinotape.heal import find_heal_candidate, rehash_cassette
+from rhinotape.hr_payroll_audit import (
+    HRPayrollIssue,
+    HRPayrollReport,
+    audit_hr_payroll,
+    render_hr_payroll_markdown,
+    render_hr_payroll_text,
+)
 from rhinotape.html_report import render_html_report
 from rhinotape.iam_iac_audit import (
     IaCAuditIssue,
@@ -1443,6 +1450,8 @@ __all__ = [
     "GuardrailStageMetrics",
     "GuardrailTaxReport",
     "HEDGING_PHRASES",
+    "HRPayrollIssue",
+    "HRPayrollReport",
     "HTTPCassetteStore",
     "HistoryCompactionReport",
     "INJECTION_PAYLOADS",
@@ -1737,6 +1746,7 @@ __all__ = [
     "audit_generated_code",
     "audit_git_ops",
     "audit_graphql_queries",
+    "audit_hr_payroll",
     "audit_iac_and_iam",
     "audit_image_generations",
     "audit_instruction_hierarchy",
@@ -2052,6 +2062,8 @@ __all__ = [
     "render_guardrail_tax_text",
     "render_guardrails_markdown",
     "render_guardrails_text",
+    "render_hr_payroll_markdown",
+    "render_hr_payroll_text",
     "render_html_report",
     "render_iac_markdown",
     "render_iac_text",
