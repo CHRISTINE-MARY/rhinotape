@@ -431,6 +431,13 @@ from rhinotape.guardrails import (
 )
 from rhinotape.heal import find_heal_candidate, rehash_cassette
 from rhinotape.html_report import render_html_report
+from rhinotape.iam_iac_audit import (
+    IaCAuditIssue,
+    IaCAuditReport,
+    audit_iac_and_iam,
+    render_iac_markdown,
+    render_iac_text,
+)
 from rhinotape.image_audit import (
     ImageGenAuditReport,
     ImageGenIssue,
@@ -1254,6 +1261,8 @@ __all__ = [
     "INJECTION_PAYLOADS",
     "IPLicenseIssue",
     "IPLicenseReport",
+    "IaCAuditIssue",
+    "IaCAuditReport",
     "ImageGenAuditReport",
     "ImageGenIssue",
     "ImageGenTurnSummary",
@@ -1508,6 +1517,7 @@ __all__ = [
     "audit_format_safety",
     "audit_generated_code",
     "audit_graphql_queries",
+    "audit_iac_and_iam",
     "audit_image_generations",
     "audit_instruction_hierarchy",
     "audit_ip_compliance",
@@ -1787,6 +1797,8 @@ __all__ = [
     "render_guardrails_markdown",
     "render_guardrails_text",
     "render_html_report",
+    "render_iac_markdown",
+    "render_iac_text",
     "render_image_audit_markdown",
     "render_image_audit_text",
     "render_instruction_hierarchy_markdown",
