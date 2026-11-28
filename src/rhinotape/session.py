@@ -5158,6 +5158,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Browser storage security audit failures: {details}")
 
+    def assert_safe_dns_and_tls(
+        self,
+        *,
+        allowed_zones: Sequence[str] | None = None,
+        require_dnssec: bool = False,
+    ) -> None:
+        """Assert recorded DNS mutations and SSL/TLS posture changes satisfy safety rules."""
+        from rhinotape.dns_tls_audit import audit_dns_and_tls
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_dns_and_tls(
+            snapshot,
+            allowed_zones=allowed_zones,
+            require_dnssec=require_dnssec,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"DNS/TLS audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

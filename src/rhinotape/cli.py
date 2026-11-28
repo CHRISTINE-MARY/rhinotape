@@ -9274,6 +9274,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_bst.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_bst.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_dns = sub.add_parser(
+        "dns-tls-audit",
+        help="Audit recorded DNS mutations, CNAME takeover targets, TLS posture, and SPF/TTL.",
+    )
+    p_dns.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_dns.add_argument(
+        "--allowed-zones",
+        default=None,
+        help="Comma-separated allowlist of authorized DNS zones.",
+    )
+    p_dns.add_argument(
+        "--require-dnssec",
+        action="store_true",
+        help="Require DNSSEC to be enabled on zone mutations.",
+    )
+    p_dns.add_argument(
+        "--min-ttl",
+        type=int,
+        default=10,
+        help="Minimum allowed DNS TTL in seconds (default: 10).",
+    )
+    p_dns.add_argument(
+        "--max-ttl",
+        type=int,
+        default=86400,
+        help="Maximum allowed DNS TTL in seconds (default: 86400).",
+    )
+    p_dns.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_dns.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_dns.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_dns.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_dns.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9288,6 +9323,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "dns-tls-audit":
+            from rhinotape.dns_tls_audit import run_dns_tls_cli
+
+            return run_dns_tls_cli(
+                args.target,
+                allowed_zones=args.allowed_zones,
+                require_dnssec=args.require_dnssec,
+                min_ttl=args.min_ttl,
+                max_ttl=args.max_ttl,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "browser-storage-audit":
             from rhinotape.browser_storage_audit import run_browser_storage_cli
 
