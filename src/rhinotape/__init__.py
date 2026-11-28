@@ -879,6 +879,13 @@ from rhinotape.slo import (
     render_slo_markdown,
     render_slo_text,
 )
+from rhinotape.slo_burn import (
+    BurnWindowAlert,
+    ErrorBudgetBurnReport,
+    evaluate_burn_rates,
+    render_burn_markdown,
+    render_burn_text,
+)
 from rhinotape.snapshot import (
     SNAPSHOT_UPDATE_ENV,
     SnapshotMismatchError,
@@ -1110,6 +1117,7 @@ __all__ = [
     "BatchExportSummary",
     "BundleEntry",
     "BundleManifest",
+    "BurnWindowAlert",
     "CIAnnotation",
     "CIReportSummary",
     "CacheEntryMatch",
@@ -1171,6 +1179,7 @@ __all__ = [
     "EmbeddingAuditReport",
     "EnvManifestReport",
     "EnvRequirement",
+    "ErrorBudgetBurnReport",
     "EscalationAuditIssue",
     "EscalationAuditReport",
     "EvalBridgeSummary",
@@ -1530,6 +1539,7 @@ __all__ = [
     "estimate_cache_savings_usd",
     "estimate_carbon_footprint",
     "estimate_cost_usd",
+    "evaluate_burn_rates",
     "evaluate_canary_gate",
     "evaluate_compare_gates",
     "evaluate_judge_agreement",
@@ -1638,6 +1648,8 @@ __all__ = [
     "render_audio_text",
     "render_benchmark_markdown",
     "render_benchmark_text",
+    "render_burn_markdown",
+    "render_burn_text",
     "render_canary_markdown",
     "render_canary_text",
     "render_carbon_markdown",

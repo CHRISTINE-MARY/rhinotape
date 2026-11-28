@@ -4778,6 +4778,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Demographic fairness audit failures: {details}")
 
+    def assert_burn_rate_healthy(
+        self,
+        *,
+        target_slo: float = 0.99,
+        latency_slo_ms: float | None = None,
+        fast_burn_factor: float = 14.4,
+        fail_on_ticket: bool = False,
+    ) -> None:
+        """Assert multi-window SRE error-budget burn rate triggers no page/ticket alerts."""
+        from rhinotape.slo_burn import evaluate_burn_rates
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = evaluate_burn_rates(
+            snapshot,
+            target_slo=target_slo,
+            latency_slo_ms=latency_slo_ms,
+            fast_burn_factor=fast_burn_factor,
+            fail_on_ticket=fail_on_ticket,
+        )
+        if not report.passed:
+            details = "; ".join(a.detail for a in report.alerts)
+            raise TapeAssertionError(f"SRE burn-rate SLO failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

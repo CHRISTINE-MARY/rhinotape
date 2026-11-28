@@ -8765,6 +8765,54 @@ def build_parser() -> argparse.ArgumentParser:
     p_far.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_far.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_brn = sub.add_parser(
+        "burn-rate",
+        help="Evaluate Google SRE multi-window, multi-burn-rate error-budget consumption.",
+    )
+    p_brn.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_brn.add_argument(
+        "--target-slo",
+        type=float,
+        default=0.99,
+        help="Reliability SLO availability target in [0.5, 1.0) (default: 0.99).",
+    )
+    p_brn.add_argument(
+        "--latency-slo-ms",
+        type=float,
+        default=None,
+        help="Optional per-call latency ceiling in ms; slower calls count against error budget.",
+    )
+    p_brn.add_argument(
+        "--fast-burn-factor",
+        type=float,
+        default=14.4,
+        help="Dual-window burn multiplier triggering a PAGE alert (default: 14.4).",
+    )
+    p_brn.add_argument(
+        "--slow-burn-factor",
+        type=float,
+        default=2.0,
+        help="Dual-window burn multiplier triggering a TICKET alert (default: 2.0).",
+    )
+    p_brn.add_argument(
+        "--short-window", type=int, default=5, help="Trailing short window call count (default: 5)."
+    )
+    p_brn.add_argument(
+        "--long-window", type=int, default=20, help="Trailing long window call count (default: 20)."
+    )
+    p_brn.add_argument(
+        "--fail-on-ticket",
+        action="store_true",
+        help="Exit 1 on slow-burn ticket alerts in addition to fast-burn pages.",
+    )
+    p_brn.add_argument("--warn-only", action="store_true", help="Exit 0 even on burn alerts.")
+    p_brn.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_brn.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_brn.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_brn.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8779,6 +8827,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "burn-rate":
+            from rhinotape.slo_burn import run_burn_rate_cli
+
+            return run_burn_rate_cli(
+                args.target,
+                target_slo=args.target_slo,
+                latency_slo_ms=args.latency_slo_ms,
+                fast_burn_factor=args.fast_burn_factor,
+                slow_burn_factor=args.slow_burn_factor,
+                short_window=args.short_window,
+                long_window=args.long_window,
+                fail_on_ticket=args.fail_on_ticket,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "fairness-audit":
             from rhinotape.fairness_audit import run_fairness_audit_cli
 
