@@ -5543,6 +5543,24 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Contract/procurement audit failures: {details}")
 
+    def assert_safe_data_governance(
+        self,
+        *,
+        allowed_regions: Sequence[str] | None = None,
+    ) -> None:
+        """Assert recorded data warehouse masking, residency, & export calls satisfy policy."""
+        from rhinotape.data_governance_audit import audit_data_governance
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_data_governance(snapshot, allowed_regions=allowed_regions)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Data governance audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
