@@ -370,6 +370,13 @@ from rhinotape.fairness_audit import (
     render_fairness_markdown,
     render_fairness_text,
 )
+from rhinotape.feature_flag_audit import (
+    FeatureFlagIssue,
+    FeatureFlagReport,
+    audit_feature_flags,
+    render_feature_flag_markdown,
+    render_feature_flag_text,
+)
 from rhinotape.file_ingest_audit import (
     FileIngestIssue,
     FileIngestReport,
@@ -1270,6 +1277,8 @@ __all__ = [
     "FailoverReport",
     "FairnessAuditIssue",
     "FairnessAuditReport",
+    "FeatureFlagIssue",
+    "FeatureFlagReport",
     "FileCassetteStore",
     "FileIngestIssue",
     "FileIngestReport",
@@ -1559,6 +1568,7 @@ __all__ = [
     "audit_email_comms",
     "audit_embeddings",
     "audit_escalation",
+    "audit_feature_flags",
     "audit_file_ingest",
     "audit_format_safety",
     "audit_generated_code",
@@ -1825,6 +1835,8 @@ __all__ = [
     "render_failover_text",
     "render_fairness_markdown",
     "render_fairness_text",
+    "render_feature_flag_markdown",
+    "render_feature_flag_text",
     "render_file_ingest_markdown",
     "render_file_ingest_text",
     "render_finops_markdown",

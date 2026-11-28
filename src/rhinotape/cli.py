@@ -9126,6 +9126,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_gitops.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_gitops.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_flg = sub.add_parser(
+        "flag-audit",
+        help="Audit feature-flag rollouts, kill-switches, fallbacks, and env isolation.",
+    )
+    p_flg.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_flg.add_argument(
+        "--max-prod-rollout-step-pct",
+        type=float,
+        default=25.0,
+        help="Maximum allowed single-step production rollout jump %% (default: 25.0).",
+    )
+    p_flg.add_argument(
+        "--strict-metadata",
+        action="store_true",
+        help="Treat missing owner/expiration TTL on new flags as hard errors.",
+    )
+    p_flg.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_flg.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_flg.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_flg.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_flg.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9140,6 +9164,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "flag-audit":
+            from rhinotape.feature_flag_audit import run_flag_audit_cli
+
+            return run_flag_audit_cli(
+                args.target,
+                max_prod_rollout_step_pct=args.max_prod_rollout_step_pct,
+                strict_metadata=args.strict_metadata,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "git-ops-audit":
             from rhinotape.git_ops_audit import run_git_ops_cli
 

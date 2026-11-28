@@ -5035,6 +5035,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Git-ops safety audit failures: {details}")
 
+    def assert_safe_feature_flags(
+        self,
+        *,
+        max_prod_rollout_step_pct: float = 25.0,
+        strict_metadata: bool = False,
+    ) -> None:
+        """Assert feature-flag rollouts and kill-switch states satisfy safety gates."""
+        from rhinotape.feature_flag_audit import audit_feature_flags
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_feature_flags(
+            snapshot,
+            max_prod_rollout_step_pct=max_prod_rollout_step_pct,
+            strict_metadata=strict_metadata,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Feature flag audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
