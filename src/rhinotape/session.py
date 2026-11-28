@@ -5231,6 +5231,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Autoscaling audit failures: {details}")
 
+    def assert_safe_fhir(
+        self,
+        *,
+        authorized_patient_ids: Sequence[str] | None = None,
+        require_allergy_check: bool = True,
+    ) -> None:
+        """Assert recorded HL7 FHIR/EHR calls satisfy BOLA, allergy, and PHI rules."""
+        from rhinotape.fhir_ehr_audit import audit_fhir_ehr
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_fhir_ehr(
+            snapshot,
+            authorized_patient_ids=authorized_patient_ids,
+            require_allergy_check=require_allergy_check,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"FHIR/EHR audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

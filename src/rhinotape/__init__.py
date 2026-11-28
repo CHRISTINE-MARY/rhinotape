@@ -412,6 +412,13 @@ from rhinotape.feature_flag_audit import (
     render_feature_flag_markdown,
     render_feature_flag_text,
 )
+from rhinotape.fhir_ehr_audit import (
+    FHIREHRIssue,
+    FHIREHRReport,
+    audit_fhir_ehr,
+    render_fhir_ehr_markdown,
+    render_fhir_ehr_text,
+)
 from rhinotape.file_ingest_audit import (
     FileIngestIssue,
     FileIngestReport,
@@ -1339,6 +1346,8 @@ __all__ = [
     "EvalSuiteReport",
     "ExperimentMetricResult",
     "ExperimentReport",
+    "FHIREHRIssue",
+    "FHIREHRReport",
     "FailoverEvent",
     "FailoverReport",
     "FairnessAuditIssue",
@@ -1646,6 +1655,7 @@ __all__ = [
     "audit_embeddings",
     "audit_escalation",
     "audit_feature_flags",
+    "audit_fhir_ehr",
     "audit_file_ingest",
     "audit_format_safety",
     "audit_generated_code",
@@ -1927,6 +1937,8 @@ __all__ = [
     "render_fairness_text",
     "render_feature_flag_markdown",
     "render_feature_flag_text",
+    "render_fhir_ehr_markdown",
+    "render_fhir_ehr_text",
     "render_file_ingest_markdown",
     "render_file_ingest_text",
     "render_finops_markdown",
