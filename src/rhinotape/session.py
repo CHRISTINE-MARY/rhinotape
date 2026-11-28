@@ -5734,6 +5734,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Edge CDN audit failures: {details}")
 
+    def assert_safe_mdm(
+        self,
+        *,
+        max_update_deferral_days: int = 30,
+    ) -> None:
+        """Assert recorded endpoint MDM wipes, EDR settings, scripts, & posture pass."""
+        from rhinotape.endpoint_mdm_audit import audit_endpoint_mdm
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_endpoint_mdm(
+            snapshot,
+            max_update_deferral_days=max_update_deferral_days,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Endpoint MDM audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
