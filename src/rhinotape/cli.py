@@ -9309,6 +9309,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_dns.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_dns.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_mqp = sub.add_parser(
+        "queue-audit",
+        help="Audit recorded queue, Kafka, SQS, and pubsub safety, idempotency, & DLQ replay.",
+    )
+    p_mqp.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_mqp.add_argument(
+        "--allowed-topics",
+        default=None,
+        help="Comma-separated allowlist of queue/topic names or prefixes.",
+    )
+    p_mqp.add_argument(
+        "--require-idempotency-key",
+        action="store_true",
+        help="Require idempotency_key/deduplication_id on every publish operation.",
+    )
+    p_mqp.add_argument(
+        "--max-replay-batch",
+        type=int,
+        default=1000,
+        help="Maximum bounded DLQ replay batch size (default: 1000).",
+    )
+    p_mqp.add_argument(
+        "--max-retention-days",
+        type=int,
+        default=30,
+        help="Maximum message retention days before warning (default: 30).",
+    )
+    p_mqp.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_mqp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_mqp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_mqp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_mqp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9323,6 +9358,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "queue-audit":
+            from rhinotape.queue_pubsub_audit import run_queue_pubsub_cli
+
+            return run_queue_pubsub_cli(
+                args.target,
+                allowed_topics=args.allowed_topics,
+                require_idempotency_key=args.require_idempotency_key,
+                max_replay_batch=args.max_replay_batch,
+                max_retention_days=args.max_retention_days,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "dns-tls-audit":
             from rhinotape.dns_tls_audit import run_dns_tls_cli
 

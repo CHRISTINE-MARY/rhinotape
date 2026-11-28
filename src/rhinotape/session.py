@@ -5181,6 +5181,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"DNS/TLS audit failures: {details}")
 
+    def assert_safe_queue_ops(
+        self,
+        *,
+        allowed_topics: Sequence[str] | None = None,
+        require_idempotency_key: bool = False,
+        max_replay_batch: int = 1000,
+    ) -> None:
+        """Assert recorded queue/pubsub operations satisfy safety rules."""
+        from rhinotape.queue_pubsub_audit import audit_queue_pubsub
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_queue_pubsub(
+            snapshot,
+            allowed_topics=allowed_topics,
+            require_idempotency_key=require_idempotency_key,
+            max_replay_batch=max_replay_batch,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Queue/PubSub audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

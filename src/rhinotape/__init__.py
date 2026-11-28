@@ -767,6 +767,13 @@ from rhinotape.quarantine import (
     render_quarantine_markdown,
     render_quarantine_text,
 )
+from rhinotape.queue_pubsub_audit import (
+    QueuePubSubIssue,
+    QueuePubSubReport,
+    audit_queue_pubsub,
+    render_queue_pubsub_markdown,
+    render_queue_pubsub_text,
+)
 from rhinotape.rag_audit import (
     RAGAuditReport,
     RetrievedChunkInfo,
@@ -1441,6 +1448,8 @@ __all__ = [
     "Pseudonymizer",
     "QuarantineEntry",
     "QuarantineReport",
+    "QueuePubSubIssue",
+    "QueuePubSubReport",
     "QuotaSimulationReport",
     "QuotaThrottleEvent",
     "QuotaTier",
@@ -1644,6 +1653,7 @@ __all__ = [
     "audit_numeric_consistency",
     "audit_oauth_delegation",
     "audit_pagination",
+    "audit_queue_pubsub",
     "audit_rag_context",
     "audit_realtime_session",
     "audit_regulated_advice",
@@ -1982,6 +1992,8 @@ __all__ = [
     "render_prompts_text",
     "render_quarantine_markdown",
     "render_quarantine_text",
+    "render_queue_pubsub_markdown",
+    "render_queue_pubsub_text",
     "render_quota_markdown",
     "render_quota_text",
     "render_rag_audit_markdown",
