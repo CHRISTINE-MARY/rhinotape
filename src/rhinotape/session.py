@@ -5277,6 +5277,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"CI/CD pipeline audit failures: {details}")
 
+    def assert_safe_containers(
+        self,
+        *,
+        allowed_registries: Sequence[str] | None = None,
+        disallow_latest_tag: bool = True,
+    ) -> None:
+        """Assert recorded container images, Dockerfiles, and pod specs satisfy security rules."""
+        from rhinotape.container_image_audit import audit_containers
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_containers(
+            snapshot,
+            allowed_registries=allowed_registries,
+            disallow_latest_tag=disallow_latest_tag,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Container security audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

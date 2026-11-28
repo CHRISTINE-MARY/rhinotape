@@ -9426,6 +9426,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_cic.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_cic.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_ctr = sub.add_parser(
+        "container-audit",
+        help="Audit Dockerfiles, container image provenance, pod privilege, & hardcoded secrets.",
+    )
+    p_ctr.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_ctr.add_argument(
+        "--allowed-registries",
+        default=None,
+        help="Comma-separated allowlist of trusted OCI container registries.",
+    )
+    p_ctr.add_argument(
+        "--allow-latest-tag",
+        action="store_true",
+        help="Permit mutable :latest or untagged container images.",
+    )
+    p_ctr.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_ctr.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_ctr.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_ctr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_ctr.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9440,6 +9463,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "container-audit":
+            from rhinotape.container_image_audit import run_container_cli
+
+            return run_container_cli(
+                args.target,
+                allowed_registries=args.allowed_registries,
+                allow_latest_tag=args.allow_latest_tag,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "cicd-audit":
             from rhinotape.cicd_pipeline_audit import run_cicd_cli
 
