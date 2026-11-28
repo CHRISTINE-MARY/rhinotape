@@ -8,6 +8,13 @@ from rhinotape.a2a_audit import (
     render_a2a_markdown,
     render_a2a_text,
 )
+from rhinotape.accessibility_audit import (
+    AccessibilityIssue,
+    AccessibilityReport,
+    audit_accessibility,
+    render_accessibility_markdown,
+    render_accessibility_text,
+)
 from rhinotape.agent_memory import (
     AgentMemoryIssue,
     AgentMemoryReport,
@@ -1108,6 +1115,8 @@ __all__ = [
     "A2AAuditIssue",
     "A2AAuditReport",
     "AUTO_PROVIDER_ROUTES",
+    "AccessibilityIssue",
+    "AccessibilityReport",
     "AgentHandoff",
     "AgentMemoryIssue",
     "AgentMemoryReport",
@@ -1462,6 +1471,7 @@ __all__ = [
     "analyze_trajectory",
     "assert_matches_snapshot",
     "audit_a2a_protocol",
+    "audit_accessibility",
     "audit_agent_memory",
     "audit_async_lifecycle",
     "audit_audio_interactions",
@@ -1649,6 +1659,8 @@ __all__ = [
     "rehash_cassette",
     "render_a2a_markdown",
     "render_a2a_text",
+    "render_accessibility_markdown",
+    "render_accessibility_text",
     "render_agent_memory_markdown",
     "render_agent_memory_text",
     "render_agreement_markdown",
