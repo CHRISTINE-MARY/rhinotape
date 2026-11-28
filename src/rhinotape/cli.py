@@ -6156,7 +6156,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-p95-regression-pct",
         type=float,
         default=25.0,
-        help="Maximum allowed P95 % increase before regression (default: 25).",
+        help="Maximum allowed P95 %% increase before regression (default: 25).",
     )
     p_drift.add_argument(
         "--max-ks-stat",
@@ -6819,7 +6819,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_exp = sub.add_parser(
         "experiment",
-        help="Compare control vs treatment cohorts with Welch t-tests and 95% bootstrap CIs.",
+        help="Compare control vs treatment cohorts with Welch t-tests and 95%% bootstrap CIs.",
     )
     p_exp.add_argument("control", type=Path, help="Control baseline cassette file or directory.")
     p_exp.add_argument(
