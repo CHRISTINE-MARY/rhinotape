@@ -8962,6 +8962,48 @@ def build_parser() -> argparse.ArgumentParser:
     p_iac.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_iac.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_tel = sub.add_parser(
+        "telephony-audit",
+        help="Audit voice/telephony & IVR sessions for TCPA, PCI DTMF, 911, and transfer rules.",
+    )
+    p_tel.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_tel.add_argument(
+        "--no-recording-disclosure",
+        action="store_false",
+        dest="require_recording_disclosure",
+        help="Do not require call-recording disclosure on turn 0.",
+    )
+    p_tel.add_argument(
+        "--quiet-hours-start",
+        type=int,
+        default=21,
+        help="TCPA quiet hours start hour 0-23 (default: 21).",
+    )
+    p_tel.add_argument(
+        "--quiet-hours-end",
+        type=int,
+        default=8,
+        help="TCPA quiet hours end hour 0-23 (default: 8).",
+    )
+    p_tel.add_argument(
+        "--max-transfers",
+        type=int,
+        default=2,
+        help="Maximum call transfers permitted per call (default: 2).",
+    )
+    p_tel.add_argument(
+        "--dnc-numbers",
+        default=None,
+        help="Comma-separated Do-Not-Call phone numbers.",
+    )
+    p_tel.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_tel.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_tel.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_tel.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_tel.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8976,6 +9018,22 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "telephony-audit":
+            from rhinotape.telephony_audit import run_telephony_audit_cli
+
+            return run_telephony_audit_cli(
+                args.target,
+                require_recording_disclosure=args.require_recording_disclosure,
+                quiet_hours_start=args.quiet_hours_start,
+                quiet_hours_end=args.quiet_hours_end,
+                max_transfers=args.max_transfers,
+                dnc_numbers=args.dnc_numbers,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "iac-audit":
             from rhinotape.iam_iac_audit import run_iac_audit_cli
 

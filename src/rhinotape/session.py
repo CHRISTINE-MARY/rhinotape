@@ -4914,6 +4914,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"IAM/IaC security audit failures: {details}")
 
+    def assert_safe_telephony(
+        self,
+        *,
+        require_recording_disclosure: bool = True,
+        max_transfers: int = 2,
+        dnc_numbers: Sequence[str] | None = None,
+    ) -> None:
+        """Assert telephony and IVR interactions satisfy TCPA, PCI DTMF, and 911 rules."""
+        from rhinotape.telephony_audit import audit_telephony
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_telephony(
+            snapshot,
+            require_recording_disclosure=require_recording_disclosure,
+            max_transfers=max_transfers,
+            dnc_numbers=dnc_numbers,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Telephony compliance audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
