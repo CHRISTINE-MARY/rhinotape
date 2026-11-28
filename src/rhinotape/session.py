@@ -5561,6 +5561,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Data governance audit failures: {details}")
 
+    def assert_safe_mobile_push(
+        self,
+        *,
+        max_recipient_batch: int = 10000,
+        max_pushes_per_user: int = 3,
+        allowed_deeplink_hosts: Sequence[str] | None = None,
+    ) -> None:
+        """Assert recorded mobile push notifications satisfy broadcast, OTP, & spam rules."""
+        from rhinotape.mobile_push_audit import audit_mobile_push
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_mobile_push(
+            snapshot,
+            max_recipient_batch=max_recipient_batch,
+            max_pushes_per_user=max_pushes_per_user,
+            allowed_deeplink_hosts=allowed_deeplink_hosts,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Mobile push audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
