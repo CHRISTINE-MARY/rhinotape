@@ -9344,6 +9344,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_mqp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_mqp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_scl = sub.add_parser(
+        "autoscale-audit",
+        help="Audit recorded HPA/ASG/serverless autoscaling, PDB, GPU caps, and thrashing.",
+    )
+    p_scl.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_scl.add_argument(
+        "--max-replicas",
+        type=int,
+        default=100,
+        help="Maximum allowed target replicas/capacity before error (default: 100).",
+    )
+    p_scl.add_argument(
+        "--min-replicas-floor",
+        type=int,
+        default=1,
+        help="Minimum allowed replicas/min_capacity floor before outage error (default: 1).",
+    )
+    p_scl.add_argument(
+        "--allowed-namespaces",
+        default=None,
+        help="Comma-separated allowlist of authorized Kubernetes namespaces.",
+    )
+    p_scl.add_argument(
+        "--gpu-instance-cap",
+        type=int,
+        default=8,
+        help="Maximum allowed GPU nodes/instances without cap violation (default: 8).",
+    )
+    p_scl.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_scl.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_scl.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_scl.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_scl.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9358,6 +9394,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "autoscale-audit":
+            from rhinotape.autoscaling_audit import run_autoscaling_cli
+
+            return run_autoscaling_cli(
+                args.target,
+                max_replicas=args.max_replicas,
+                min_replicas_floor=args.min_replicas_floor,
+                allowed_namespaces=args.allowed_namespaces,
+                gpu_instance_cap=args.gpu_instance_cap,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "queue-audit":
             from rhinotape.queue_pubsub_audit import run_queue_pubsub_cli
 
