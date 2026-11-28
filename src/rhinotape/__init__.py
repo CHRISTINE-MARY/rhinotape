@@ -964,6 +964,13 @@ from rhinotape.structured_output import (
     render_structured_text,
     repair_json_text,
 )
+from rhinotape.summary_fidelity import (
+    SummaryFidelityIssue,
+    SummaryFidelityReport,
+    audit_summary_fidelity,
+    render_summary_fidelity_markdown,
+    render_summary_fidelity_text,
+)
 from rhinotape.sustainability import (
     GRID_CARBON_INTENSITY_G_PER_KWH,
     CarbonFootprintReport,
@@ -1434,6 +1441,8 @@ __all__ = [
     "SuiteCoverageReport",
     "SuiteDashboardSummary",
     "SuiteShardPlan",
+    "SummaryFidelityIssue",
+    "SummaryFidelityReport",
     "SycophancyFinding",
     "SycophancyReport",
     "TaintFlowFinding",
@@ -1570,6 +1579,7 @@ __all__ = [
     "audit_side_effects",
     "audit_sql_queries",
     "audit_structured_outputs",
+    "audit_summary_fidelity",
     "audit_sycophancy",
     "audit_telephony",
     "audit_template_hygiene",
@@ -1927,6 +1937,8 @@ __all__ = [
     "render_structured_markdown",
     "render_structured_text",
     "render_suite_dashboard_html",
+    "render_summary_fidelity_markdown",
+    "render_summary_fidelity_text",
     "render_sycophancy_markdown",
     "render_sycophancy_text",
     "render_taint_markdown",

@@ -4989,6 +4989,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Calendar scheduling audit failures: {details}")
 
+    def assert_faithful_summary(
+        self,
+        *,
+        max_compression_ratio: float = 0.80,
+        strict_compression: bool = False,
+    ) -> None:
+        """Assert context summaries preserve constraints and identifiers without confabulation."""
+        from rhinotape.summary_fidelity import audit_summary_fidelity
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_summary_fidelity(
+            snapshot,
+            max_compression_ratio=max_compression_ratio,
+            strict_compression=strict_compression,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Summary fidelity audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
