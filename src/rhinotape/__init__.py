@@ -143,6 +143,13 @@ from rhinotape.ci_reporters import (
     render_github_step_summary,
     render_gitlab_codequality,
 )
+from rhinotape.cicd_pipeline_audit import (
+    CICDPipelineIssue,
+    CICDPipelineReport,
+    audit_cicd_pipelines,
+    render_cicd_markdown,
+    render_cicd_text,
+)
 from rhinotape.circuit_breaker import (
     CircuitBreakerPolicy,
     CircuitBreakerReport,
@@ -1266,6 +1273,8 @@ __all__ = [
     "BundleManifest",
     "BurnWindowAlert",
     "CIAnnotation",
+    "CICDPipelineIssue",
+    "CICDPipelineReport",
     "CIReportSummary",
     "CRMTicketIssue",
     "CRMTicketReport",
@@ -1641,6 +1650,7 @@ __all__ = [
     "audit_browser_storage",
     "audit_cache_security",
     "audit_calendar_scheduling",
+    "audit_cicd_pipelines",
     "audit_commerce",
     "audit_computer_use",
     "audit_cot_faithfulness",
@@ -1873,6 +1883,8 @@ __all__ = [
     "render_chargeback_markdown",
     "render_chargeback_text",
     "render_ci_junit_xml",
+    "render_cicd_markdown",
+    "render_cicd_text",
     "render_circuit_breaker_markdown",
     "render_circuit_breaker_text",
     "render_citations_markdown",
