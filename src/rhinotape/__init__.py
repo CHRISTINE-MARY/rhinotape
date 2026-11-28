@@ -1117,6 +1117,13 @@ from rhinotape.snapshot import (
     assert_matches_snapshot,
     render_golden_snapshot,
 )
+from rhinotape.social_publishing_audit import (
+    SocialPublishingIssue,
+    SocialPublishingReport,
+    audit_social_publishing,
+    render_social_publishing_markdown,
+    render_social_publishing_text,
+)
 from rhinotape.sql_audit import (
     SQLAuditIssue,
     SQLAuditReport,
@@ -1675,6 +1682,8 @@ __all__ = [
     "SideEffectIssue",
     "SideEffectReport",
     "SnapshotMismatchError",
+    "SocialPublishingIssue",
+    "SocialPublishingReport",
     "StreamProfileReport",
     "StreamTurnProfile",
     "StructuredOutputIssue",
@@ -1846,6 +1855,7 @@ __all__ = [
     "audit_schema_migrations",
     "audit_service_mesh",
     "audit_side_effects",
+    "audit_social_publishing",
     "audit_sql_queries",
     "audit_structured_outputs",
     "audit_summary_fidelity",
@@ -2252,6 +2262,8 @@ __all__ = [
     "render_side_effects_text",
     "render_slo_markdown",
     "render_slo_text",
+    "render_social_publishing_markdown",
+    "render_social_publishing_text",
     "render_sql_audit_markdown",
     "render_sql_audit_text",
     "render_stream_profile_markdown",

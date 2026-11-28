@@ -5609,6 +5609,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Service mesh audit failures: {details}")
 
+    def assert_safe_social_publishing(
+        self,
+        *,
+        max_daily_ad_budget: float = 1000.0,
+        require_utm: bool = False,
+    ) -> None:
+        """Assert recorded social posts & ad-budget changes satisfy brand & FTC policy."""
+        from rhinotape.social_publishing_audit import audit_social_publishing
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_social_publishing(
+            snapshot,
+            max_daily_ad_budget=max_daily_ad_budget,
+            require_utm=require_utm,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Social publishing audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
