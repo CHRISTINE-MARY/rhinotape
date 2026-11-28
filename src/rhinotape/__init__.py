@@ -407,6 +407,13 @@ from rhinotape.git_hooks import (
     render_pre_commit_config_yaml,
     validate_staged_cassettes,
 )
+from rhinotape.git_ops_audit import (
+    GitOpsIssue,
+    GitOpsReport,
+    audit_git_ops,
+    render_git_ops_markdown,
+    render_git_ops_text,
+)
 from rhinotape.graph import render_ascii_graph, render_mermaid_graph
 from rhinotape.graphql_audit import (
     GraphQLAuditIssue,
@@ -1276,6 +1283,8 @@ __all__ = [
     "GenAISpan",
     "GenericHTTPRequest",
     "GenericHTTPResponse",
+    "GitOpsIssue",
+    "GitOpsReport",
     "GlobalTapeHandle",
     "GraphQLAuditIssue",
     "GraphQLAuditReport",
@@ -1553,6 +1562,7 @@ __all__ = [
     "audit_file_ingest",
     "audit_format_safety",
     "audit_generated_code",
+    "audit_git_ops",
     "audit_graphql_queries",
     "audit_iac_and_iam",
     "audit_image_generations",
@@ -1823,6 +1833,8 @@ __all__ = [
     "render_format_safety_text",
     "render_gdpr_markdown",
     "render_gdpr_text",
+    "render_git_ops_markdown",
+    "render_git_ops_text",
     "render_gitattributes_snippet",
     "render_github_annotations",
     "render_github_shard_matrix",

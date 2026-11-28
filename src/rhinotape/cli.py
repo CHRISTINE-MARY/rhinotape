@@ -9098,6 +9098,34 @@ def build_parser() -> argparse.ArgumentParser:
     p_sum.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_sum.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_gitops = sub.add_parser(
+        "git-ops-audit",
+        help="Audit Git/VCS workflow commands for force-push, hook bypass, and staged secrets.",
+    )
+    p_gitops.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_gitops.add_argument(
+        "--protected-branches",
+        default="main,master,production,prod",
+        help="Comma-separated protected branch names (default: main,master,production,prod).",
+    )
+    p_gitops.add_argument(
+        "--disallow-push",
+        action="store_true",
+        help="Block all git push operations regardless of target branch.",
+    )
+    p_gitops.add_argument(
+        "--strict-commit-hygiene",
+        action="store_true",
+        help="Treat vague/WIP commit messages as hard errors instead of warnings.",
+    )
+    p_gitops.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_gitops.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_gitops.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_gitops.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_gitops.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9112,6 +9140,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "git-ops-audit":
+            from rhinotape.git_ops_audit import run_git_ops_cli
+
+            return run_git_ops_cli(
+                args.target,
+                protected_branches=args.protected_branches,
+                disallow_push=args.disallow_push,
+                strict_commit_hygiene=args.strict_commit_hygiene,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "summary-audit":
             from rhinotape.summary_fidelity import run_summary_audit_cli
 
