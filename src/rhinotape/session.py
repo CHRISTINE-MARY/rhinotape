@@ -5525,6 +5525,24 @@ class TapeSession:
             )
             raise TapeAssertionError(f"API gateway audit failures: {details}")
 
+    def assert_safe_procurement(
+        self,
+        *,
+        max_auto_po_amount: float = 5000.0,
+    ) -> None:
+        """Assert recorded CLM contracts, POs, clauses, and 3-way matches satisfy policy."""
+        from rhinotape.contract_procurement_audit import audit_contract_procurement
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_contract_procurement(snapshot, max_auto_po_amount=max_auto_po_amount)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Contract/procurement audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
