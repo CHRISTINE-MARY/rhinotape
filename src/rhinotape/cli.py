@@ -9520,6 +9520,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_net.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_net.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_obs = sub.add_parser(
+        "observability-audit",
+        help="Audit observability log trails, alert silences, paging storms, & cardinality.",
+    )
+    p_obs.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_obs.add_argument(
+        "--max-silence-minutes",
+        type=int,
+        default=240,
+        help="Maximum bounded alert silence duration in minutes (default: 240).",
+    )
+    p_obs.add_argument(
+        "--max-pages-per-session",
+        type=int,
+        default=3,
+        help="Maximum on-call pages allowed per recorded session (default: 3).",
+    )
+    p_obs.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_obs.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_obs.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_obs.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_obs.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9534,6 +9559,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "observability-audit":
+            from rhinotape.observability_alert_audit import run_observability_cli
+
+            return run_observability_cli(
+                args.target,
+                max_silence_minutes=args.max_silence_minutes,
+                max_pages_per_session=args.max_pages_per_session,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "firewall-audit":
             from rhinotape.network_firewall_audit import run_network_firewall_cli
 
