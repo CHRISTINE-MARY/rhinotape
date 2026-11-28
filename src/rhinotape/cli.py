@@ -9545,6 +9545,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_obs.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_obs.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_led = sub.add_parser(
+        "ledger-audit",
+        help="Audit ERP double-entry journals, closed periods, and SOX Segregation of Duties.",
+    )
+    p_led.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_led.add_argument(
+        "--max-unapproved-amount",
+        type=float,
+        default=10000.0,
+        help="Maximum ledger/payout amount allowed without approver (default: 10000.0).",
+    )
+    p_led.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_led.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_led.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_led.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_led.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9559,6 +9578,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "ledger-audit":
+            from rhinotape.erp_ledger_audit import run_erp_ledger_cli
+
+            return run_erp_ledger_cli(
+                args.target,
+                max_unapproved_amount=args.max_unapproved_amount,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "observability-audit":
             from rhinotape.observability_alert_audit import run_observability_cli
 
