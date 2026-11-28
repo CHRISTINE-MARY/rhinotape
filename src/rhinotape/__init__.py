@@ -81,6 +81,13 @@ from rhinotape.bedrock_adapter import (
     handle_botocore_request,
     wrap_botocore_client,
 )
+from rhinotape.billing_subscription_audit import (
+    BillingSubscriptionIssue,
+    BillingSubscriptionReport,
+    audit_billing_subscriptions,
+    render_subscription_markdown,
+    render_subscription_text,
+)
 from rhinotape.browser_storage_audit import (
     BrowserStorageIssue,
     BrowserStorageReport,
@@ -1404,6 +1411,8 @@ __all__ = [
     "BackupDRIssue",
     "BackupDRReport",
     "BatchExportSummary",
+    "BillingSubscriptionIssue",
+    "BillingSubscriptionReport",
     "BrowserStorageIssue",
     "BrowserStorageReport",
     "BundleEntry",
@@ -1820,6 +1829,7 @@ __all__ = [
     "audit_audio_interactions",
     "audit_autoscaling",
     "audit_backup_dr",
+    "audit_billing_subscriptions",
     "audit_browser_storage",
     "audit_cache_security",
     "audit_calendar_scheduling",
@@ -2304,6 +2314,8 @@ __all__ = [
     "render_stream_profile_text",
     "render_structured_markdown",
     "render_structured_text",
+    "render_subscription_markdown",
+    "render_subscription_text",
     "render_suite_dashboard_html",
     "render_summary_fidelity_markdown",
     "render_summary_fidelity_text",

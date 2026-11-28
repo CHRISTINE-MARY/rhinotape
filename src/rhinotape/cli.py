@@ -9858,6 +9858,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_idp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_idp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_sub = sub.add_parser(
+        "subscription-audit",
+        help="Audit SaaS billing discounts, trial stacking, cancellations, & usage metering.",
+    )
+    p_sub.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_sub.add_argument(
+        "--max-discount-pct",
+        type=float,
+        default=30.0,
+        help="Maximum coupon/discount percentage without deal desk approval (default: 30.0).",
+    )
+    p_sub.add_argument(
+        "--max-trial-days",
+        type=int,
+        default=30,
+        help="Maximum allowed trial duration in days (default: 30).",
+    )
+    p_sub.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_sub.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_sub.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_sub.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_sub.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9872,6 +9897,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "subscription-audit":
+            from rhinotape.billing_subscription_audit import run_subscription_cli
+
+            return run_subscription_cli(
+                args.target,
+                max_discount_pct=args.max_discount_pct,
+                max_trial_days=args.max_trial_days,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "idp-audit":
             from rhinotape.identity_sso_audit import run_identity_sso_cli
 
