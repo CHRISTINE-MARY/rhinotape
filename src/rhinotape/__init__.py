@@ -1080,6 +1080,13 @@ from rhinotape.scrubbing import (
     summarize_json_diff,
 )
 from rhinotape.sdk_adapters import InstrumentedClientHandle, instrument_sdk_client
+from rhinotape.search_index_audit import (
+    SearchIndexIssue,
+    SearchIndexReport,
+    audit_search_index,
+    render_search_index_markdown,
+    render_search_index_text,
+)
 from rhinotape.semantic_diff import (
     CassetteSemanticDiff,
     TurnDiff,
@@ -1722,6 +1729,8 @@ __all__ = [
     "SandboxAuditIssue",
     "SandboxAuditReport",
     "SchemaValidationIssue",
+    "SearchIndexIssue",
+    "SearchIndexReport",
     "SemanticCacheReport",
     "ServiceMeshIssue",
     "ServiceMeshReport",
@@ -1912,6 +1921,7 @@ __all__ = [
     "audit_sampling_hygiene",
     "audit_sandbox_execution",
     "audit_schema_migrations",
+    "audit_search_index",
     "audit_service_mesh",
     "audit_side_effects",
     "audit_social_publishing",
@@ -2314,6 +2324,8 @@ __all__ = [
     "render_sampling_text",
     "render_sandbox_markdown",
     "render_sandbox_text",
+    "render_search_index_markdown",
+    "render_search_index_text",
     "render_semantic_diff_markdown",
     "render_semantic_diff_text",
     "render_semcache_markdown",
