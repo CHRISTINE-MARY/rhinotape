@@ -8813,6 +8813,50 @@ def build_parser() -> argparse.ArgumentParser:
     p_brn.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_brn.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_gdpr = sub.add_parser(
+        "gdpr-erase",
+        help="Discover and erase GDPR/CCPA subject identifiers with hashed compliance receipts.",
+    )
+    p_gdpr.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_gdpr.add_argument(
+        "--subject",
+        action="append",
+        dest="subjects",
+        default=[],
+        required=True,
+        help="Subject identifier (email, name, ID) to discover/erase (repeatable).",
+    )
+    p_gdpr.add_argument(
+        "--mode",
+        choices=["redact", "purge_turns", "delete_cassette"],
+        default="redact",
+        help="Erasure mode (default: redact).",
+    )
+    p_gdpr.add_argument(
+        "--tombstone",
+        default="[GDPR_ERASED]",
+        help="Replacement token in redact mode (default: '[GDPR_ERASED]').",
+    )
+    p_gdpr.add_argument(
+        "--case-sensitive",
+        action="store_true",
+        help="Match subject identifiers case-sensitively.",
+    )
+    p_gdpr.add_argument(
+        "--dry-run", action="store_true", help="Discover matches without modifying files."
+    )
+    p_gdpr.add_argument(
+        "--verify-absent",
+        action="store_true",
+        help="Audit only; exit 1 if any residual subject identifier match remains.",
+    )
+    p_gdpr.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown compliance receipt."
+    )
+    p_gdpr.add_argument("--json", action="store_true", dest="as_json", help="Output JSON receipt.")
+    p_gdpr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_gdpr.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8827,6 +8871,22 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "gdpr-erase":
+            from rhinotape.gdpr_erasure import run_gdpr_erase_cli
+
+            return run_gdpr_erase_cli(
+                args.target,
+                subjects=args.subjects,
+                mode=args.mode,
+                tombstone_token=args.tombstone,
+                case_sensitive=args.case_sensitive,
+                dry_run=args.dry_run,
+                verify_absent=args.verify_absent,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "burn-rate":
             from rhinotape.slo_burn import run_burn_rate_cli
 

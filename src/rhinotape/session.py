@@ -4801,6 +4801,30 @@ class TapeSession:
             details = "; ".join(a.detail for a in report.alerts)
             raise TapeAssertionError(f"SRE burn-rate SLO failures: {details}")
 
+    def assert_subject_erased(
+        self,
+        subjects: Sequence[str],
+        *,
+        case_sensitive: bool = False,
+    ) -> None:
+        """Assert zero GDPR/CCPA subject identifiers appear anywhere in recorded interactions."""
+        from rhinotape.gdpr_erasure import discover_subject_records
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = discover_subject_records(
+            snapshot,
+            subjects=subjects,
+            case_sensitive=case_sensitive,
+        )
+        if not report.clean:
+            locs = "; ".join(
+                f"turn {m.turn_index} [{m.location}] ({m.identifier_hash})"
+                for m in report.matches[:5]
+            )
+            raise TapeAssertionError(
+                f"GDPR erasure verification failed ({len(report.matches)} residual matches): {locs}"
+            )
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
