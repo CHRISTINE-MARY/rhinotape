@@ -5713,6 +5713,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Billing subscription audit failures: {details}")
 
+    def assert_safe_cdn(
+        self,
+        *,
+        max_negative_ttl_seconds: int = 300,
+    ) -> None:
+        """Assert recorded edge CDN invalidations, cache rules, & origins satisfy policy."""
+        from rhinotape.content_cdn_cache_audit import audit_cdn_cache
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_cdn_cache(
+            snapshot,
+            max_negative_ttl_seconds=max_negative_ttl_seconds,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Edge CDN audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

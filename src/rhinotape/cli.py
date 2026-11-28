@@ -9883,6 +9883,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_sub.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_sub.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_cdn = sub.add_parser(
+        "cdn-audit",
+        help="Audit edge CDN invalidations, cache poisoning, origin shield, & signed URLs.",
+    )
+    p_cdn.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_cdn.add_argument(
+        "--max-negative-ttl-seconds",
+        type=int,
+        default=300,
+        help="Maximum error/negative cache TTL in seconds (default: 300).",
+    )
+    p_cdn.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_cdn.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cdn.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_cdn.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cdn.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9897,6 +9916,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "cdn-audit":
+            from rhinotape.content_cdn_cache_audit import run_cdn_cache_cli
+
+            return run_cdn_cache_cli(
+                args.target,
+                max_negative_ttl_seconds=args.max_negative_ttl_seconds,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "subscription-audit":
             from rhinotape.billing_subscription_audit import run_subscription_cli
 

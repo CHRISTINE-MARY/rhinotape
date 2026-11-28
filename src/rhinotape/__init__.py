@@ -252,6 +252,13 @@ from rhinotape.container_image_audit import (
     render_container_markdown,
     render_container_text,
 )
+from rhinotape.content_cdn_cache_audit import (
+    ContentCDNCacheIssue,
+    ContentCDNCacheReport,
+    audit_cdn_cache,
+    render_cdn_cache_markdown,
+    render_cdn_cache_text,
+)
 from rhinotape.context_window import (
     MODEL_CONTEXT_WINDOWS,
     ContextWindowReport,
@@ -1465,6 +1472,8 @@ __all__ = [
     "ConstraintViolation",
     "ContainerImageIssue",
     "ContainerImageReport",
+    "ContentCDNCacheIssue",
+    "ContentCDNCacheReport",
     "ContextWindowReport",
     "ContractProcurementIssue",
     "ContractProcurementReport",
@@ -1833,6 +1842,7 @@ __all__ = [
     "audit_browser_storage",
     "audit_cache_security",
     "audit_calendar_scheduling",
+    "audit_cdn_cache",
     "audit_cicd_pipelines",
     "audit_commerce",
     "audit_computer_use",
@@ -2083,6 +2093,8 @@ __all__ = [
     "render_cascade_markdown",
     "render_cascade_text",
     "render_cassette_textconv",
+    "render_cdn_cache_markdown",
+    "render_cdn_cache_text",
     "render_chargeback_csv",
     "render_chargeback_markdown",
     "render_chargeback_text",
