@@ -1062,6 +1062,13 @@ from rhinotape.semcache import (
 )
 from rhinotape.server import AUTO_PROVIDER_ROUTES, TapeReplayServer
 from rhinotape.server_ui import render_live_console_html
+from rhinotape.service_mesh_audit import (
+    ServiceMeshIssue,
+    ServiceMeshReport,
+    audit_service_mesh,
+    render_service_mesh_markdown,
+    render_service_mesh_text,
+)
 from rhinotape.session import TapeSession, replace_response, tape, use_tape
 from rhinotape.shadow import (
     ShadowReplayReport,
@@ -1657,6 +1664,8 @@ __all__ = [
     "SandboxAuditReport",
     "SchemaValidationIssue",
     "SemanticCacheReport",
+    "ServiceMeshIssue",
+    "ServiceMeshReport",
     "ShadowReplayReport",
     "ShadowTurnResult",
     "ShardAssignment",
@@ -1835,6 +1844,7 @@ __all__ = [
     "audit_sampling_hygiene",
     "audit_sandbox_execution",
     "audit_schema_migrations",
+    "audit_service_mesh",
     "audit_side_effects",
     "audit_sql_queries",
     "audit_structured_outputs",
@@ -2230,6 +2240,8 @@ __all__ = [
     "render_semantic_diff_text",
     "render_semcache_markdown",
     "render_semcache_text",
+    "render_service_mesh_markdown",
+    "render_service_mesh_text",
     "render_shadow_markdown",
     "render_shadow_text",
     "render_shards_markdown",

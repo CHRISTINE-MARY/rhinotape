@@ -5586,6 +5586,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Mobile push audit failures: {details}")
 
+    def assert_safe_service_mesh(
+        self,
+        *,
+        require_strict_mtls: bool = True,
+        max_mirror_percent: float = 20.0,
+    ) -> None:
+        """Assert recorded service mesh mTLS, AuthZ, & chaos rules satisfy policy."""
+        from rhinotape.service_mesh_audit import audit_service_mesh
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_service_mesh(
+            snapshot,
+            require_strict_mtls=require_strict_mtls,
+            max_mirror_percent=max_mirror_percent,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Service mesh audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
