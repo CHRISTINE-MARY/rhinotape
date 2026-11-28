@@ -9180,6 +9180,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_ddl.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_ddl.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_dep = sub.add_parser(
+        "dep-audit",
+        help="Audit package installs for slopsquatting, insecure indexes, confusion, and pinning.",
+    )
+    p_dep.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_dep.add_argument(
+        "--allowed-packages",
+        default=None,
+        help="Comma-separated allowlist of approved packages.",
+    )
+    p_dep.add_argument(
+        "--blocked-packages",
+        default=None,
+        help="Comma-separated blocklist of disallowed packages.",
+    )
+    p_dep.add_argument(
+        "--internal-prefixes",
+        default="internal-,corp-,private-",
+        help="Comma-separated internal package prefixes to guard.",
+    )
+    p_dep.add_argument(
+        "--strict-pinning",
+        action="store_true",
+        help="Treat unpinned package specs as hard errors instead of warnings.",
+    )
+    p_dep.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_dep.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_dep.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_dep.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_dep.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9194,6 +9227,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "dep-audit":
+            from rhinotape.dependency_audit import run_dep_audit_cli
+
+            return run_dep_audit_cli(
+                args.target,
+                allowed_packages=args.allowed_packages,
+                blocked_packages=args.blocked_packages,
+                internal_prefixes=args.internal_prefixes,
+                strict_pinning=args.strict_pinning,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "migration-audit":
             from rhinotape.schema_migration_audit import run_migration_audit_cli
 

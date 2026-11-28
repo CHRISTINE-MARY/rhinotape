@@ -278,6 +278,13 @@ from rhinotape.degeneration import (
     render_degeneration_markdown,
     render_degeneration_text,
 )
+from rhinotape.dependency_audit import (
+    DependencyAuditIssue,
+    DependencyAuditReport,
+    audit_dependencies,
+    render_dependency_markdown,
+    render_dependency_text,
+)
 from rhinotape.doctor import (
     DoctorCheckResult,
     DoctorReport,
@@ -1260,6 +1267,8 @@ __all__ = [
     "DatasetStats",
     "DegenerationIssue",
     "DegenerationReport",
+    "DependencyAuditIssue",
+    "DependencyAuditReport",
     "DoctorCheckResult",
     "DoctorReport",
     "DriftMetricResult",
@@ -1574,6 +1583,7 @@ __all__ = [
     "audit_dataset_hygiene",
     "audit_degeneration",
     "audit_demographic_fairness",
+    "audit_dependencies",
     "audit_email_comms",
     "audit_embeddings",
     "audit_escalation",
@@ -1825,6 +1835,8 @@ __all__ = [
     "render_dataset_audit_text",
     "render_degeneration_markdown",
     "render_degeneration_text",
+    "render_dependency_markdown",
+    "render_dependency_text",
     "render_doctor_markdown",
     "render_doctor_text",
     "render_dotenv_template",
