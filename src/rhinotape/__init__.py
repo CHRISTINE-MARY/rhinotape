@@ -773,6 +773,13 @@ from rhinotape.rubric import (
     render_rubric_markdown,
     render_rubric_text,
 )
+from rhinotape.saga_audit import (
+    SagaAuditIssue,
+    SagaAuditReport,
+    audit_saga_transactions,
+    render_saga_markdown,
+    render_saga_text,
+)
 from rhinotape.sampling import (
     SamplingHygieneReport,
     SamplingIssue,
@@ -1316,6 +1323,8 @@ __all__ = [
     "SUPPORTED_DATASET_FORMATS",
     "SUPPORTED_ENCRYPTION_ALGS",
     "SUPPORTED_TRANSPILE_TARGETS",
+    "SagaAuditIssue",
+    "SagaAuditReport",
     "SamplingHygieneReport",
     "SamplingIssue",
     "SandboxAuditIssue",
@@ -1458,6 +1467,7 @@ __all__ = [
     "audit_response_completeness",
     "audit_responses_chain",
     "audit_retry_behavior",
+    "audit_saga_transactions",
     "audit_sampling_hygiene",
     "audit_sandbox_execution",
     "audit_side_effects",
@@ -1772,6 +1782,8 @@ __all__ = [
     "render_retry_audit_text",
     "render_rubric_markdown",
     "render_rubric_text",
+    "render_saga_markdown",
+    "render_saga_text",
     "render_sampling_markdown",
     "render_sampling_text",
     "render_sandbox_markdown",

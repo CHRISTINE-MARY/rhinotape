@@ -4736,6 +4736,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Commerce safety audit failures: {details}")
 
+    def assert_atomic_sagas(
+        self,
+        *,
+        compensation_map: Mapping[str, str] | None = None,
+        strict_lifo: bool = False,
+    ) -> None:
+        """Assert multi-step workflow sagas compensate all prior steps cleanly upon failure."""
+        from rhinotape.saga_audit import audit_saga_transactions
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_saga_transactions(
+            snapshot,
+            compensation_map=compensation_map,
+            strict_lifo=strict_lifo,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Saga transaction audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

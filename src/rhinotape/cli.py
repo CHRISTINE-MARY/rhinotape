@@ -8723,6 +8723,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_pay.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_pay.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_sag = sub.add_parser(
+        "saga-audit",
+        help="Audit multi-step agentic sagas for compensation rollbacks, LIFO order, and claims.",
+    )
+    p_sag.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_sag.add_argument(
+        "--strict-lifo",
+        action="store_true",
+        help="Treat SAG004 out-of-order non-LIFO compensations as hard errors.",
+    )
+    p_sag.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_sag.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_sag.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_sag.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_sag.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8737,6 +8755,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "saga-audit":
+            from rhinotape.saga_audit import run_saga_audit_cli
+
+            return run_saga_audit_cli(
+                args.target,
+                strict_lifo=args.strict_lifo,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "commerce-audit":
             from rhinotape.commerce_audit import run_commerce_audit_cli
 
