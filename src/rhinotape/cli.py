@@ -9150,6 +9150,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_flg.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_flg.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_ddl = sub.add_parser(
+        "migration-audit",
+        help="Audit SQL/Alembic/Django migrations for lock safety and expand-contract rules.",
+    )
+    p_ddl.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_ddl.add_argument(
+        "--no-lock-timeout",
+        action="store_false",
+        dest="require_lock_timeout",
+        help="Do not require SET lock_timeout guards on ALTER TABLE DDL.",
+    )
+    p_ddl.add_argument(
+        "--no-downgrade",
+        action="store_false",
+        dest="require_downgrade",
+        help="Do not require non-empty downgrade() in Alembic migrations.",
+    )
+    p_ddl.add_argument(
+        "--strict-guards",
+        action="store_true",
+        help="Treat DDL004 missing lock_timeout/downgrade warnings as hard errors.",
+    )
+    p_ddl.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_ddl.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_ddl.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_ddl.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_ddl.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9164,6 +9194,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "migration-audit":
+            from rhinotape.schema_migration_audit import run_migration_audit_cli
+
+            return run_migration_audit_cli(
+                args.target,
+                require_lock_timeout=args.require_lock_timeout,
+                require_downgrade=args.require_downgrade,
+                strict_guards=args.strict_guards,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "flag-audit":
             from rhinotape.feature_flag_audit import run_flag_audit_cli
 

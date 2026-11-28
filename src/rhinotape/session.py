@@ -5058,6 +5058,24 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Feature flag audit failures: {details}")
 
+    def assert_safe_migrations(
+        self,
+        *,
+        strict_guards: bool = False,
+    ) -> None:
+        """Assert database migrations follow zero-downtime locking and expand-contract rules."""
+        from rhinotape.schema_migration_audit import audit_schema_migrations
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_schema_migrations(snapshot, strict_guards=strict_guards)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Schema migration audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
