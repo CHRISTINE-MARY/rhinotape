@@ -5646,6 +5646,27 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Legal hold/eDiscovery audit failures: {details}")
 
+    def assert_safe_logistics(
+        self,
+        *,
+        max_inventory_adjustment: int = 500,
+    ) -> None:
+        """Assert recorded WMS, export-control, hazmat DG, & cold-chain calls satisfy policy."""
+        from rhinotape.supply_chain_logistics_audit import audit_supply_chain_logistics
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_supply_chain_logistics(
+            snapshot,
+            max_inventory_adjustment=max_inventory_adjustment,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Supply-chain logistics audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
