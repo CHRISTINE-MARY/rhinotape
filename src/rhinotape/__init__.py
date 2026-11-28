@@ -240,6 +240,13 @@ from rhinotape.crescendo_audit import (
     render_crescendo_markdown,
     render_crescendo_text,
 )
+from rhinotape.crm_ticket_audit import (
+    CRMTicketIssue,
+    CRMTicketReport,
+    audit_crm_tickets,
+    render_crm_ticket_markdown,
+    render_crm_ticket_text,
+)
 from rhinotape.crypto import (
     ENCRYPTION_KEY_ENV,
     SIGNING_KEY_ENV,
@@ -1221,6 +1228,8 @@ __all__ = [
     "BurnWindowAlert",
     "CIAnnotation",
     "CIReportSummary",
+    "CRMTicketIssue",
+    "CRMTicketReport",
     "CacheEntryMatch",
     "CacheOpportunity",
     "CacheSecurityIssue",
@@ -1589,6 +1598,7 @@ __all__ = [
     "audit_computer_use",
     "audit_cot_faithfulness",
     "audit_crescendo_escalation",
+    "audit_crm_tickets",
     "audit_dataset_hygiene",
     "audit_degeneration",
     "audit_demographic_fairness",
@@ -1841,6 +1851,8 @@ __all__ = [
     "render_coverage_text",
     "render_crescendo_markdown",
     "render_crescendo_text",
+    "render_crm_ticket_markdown",
+    "render_crm_ticket_text",
     "render_dataset_audit_markdown",
     "render_dataset_audit_text",
     "render_degeneration_markdown",

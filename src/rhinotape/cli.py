@@ -9237,6 +9237,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_vlt.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_vlt.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_tkt = sub.add_parser(
+        "ticket-audit",
+        help="Audit CRM & support ticket calls for public note leaks, closures, & bulk mutations.",
+    )
+    p_tkt.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_tkt.add_argument(
+        "--max-bulk-mutations",
+        type=int,
+        default=5,
+        help="Maximum ticket IDs allowed per bulk mutation call (default: 5).",
+    )
+    p_tkt.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_tkt.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_tkt.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_tkt.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_tkt.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9251,6 +9270,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "ticket-audit":
+            from rhinotape.crm_ticket_audit import run_ticket_audit_cli
+
+            return run_ticket_audit_cli(
+                args.target,
+                max_bulk_mutations=args.max_bulk_mutations,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "vault-audit":
             from rhinotape.vault_kms_audit import run_vault_audit_cli
 
