@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
 import json
 import logging
@@ -982,3 +983,15 @@ def test_workflows_hardening_contents() -> None:
     assert "pytest -q -W error" in pub_text
     assert "_version.py" in pub_text
     assert "RELEASE_TAG" in pub_text
+
+
+def test_cli_root_and_all_subparsers_help_render_cleanly() -> None:
+    parser = build_parser()
+    root_help = parser.format_help()
+    assert "subscription-audit" in root_help
+    assert "search-index-audit" in root_help
+    sub_actions = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+    assert sub_actions
+    for sub_name, sub_parser in sub_actions[0].choices.items():
+        rendered = sub_parser.format_help()
+        assert sub_name in rendered
