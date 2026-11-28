@@ -5122,6 +5122,24 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Vault/KMS security audit failures: {details}")
 
+    def assert_safe_ticket_ops(
+        self,
+        *,
+        max_bulk_mutations: int = 5,
+    ) -> None:
+        """Assert CRM/support ticketing calls satisfy reply DLP, closure, and merge rules."""
+        from rhinotape.crm_ticket_audit import audit_crm_tickets
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_crm_tickets(snapshot, max_bulk_mutations=max_bulk_mutations)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"CRM/ticket workflow audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
