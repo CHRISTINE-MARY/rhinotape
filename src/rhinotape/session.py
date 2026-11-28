@@ -5433,6 +5433,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"IoT/firmware audit failures: {details}")
 
+    def assert_safe_hr_payroll(
+        self,
+        *,
+        max_comp_change_pct: float = 15.0,
+        max_bonus_amount: float = 10000.0,
+    ) -> None:
+        """Assert recorded HRIS, payroll, direct-deposit, & offboarding actions satisfy policy."""
+        from rhinotape.hr_payroll_audit import audit_hr_payroll
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_hr_payroll(
+            snapshot,
+            max_comp_change_pct=max_comp_change_pct,
+            max_bonus_amount=max_bonus_amount,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"HR/payroll audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

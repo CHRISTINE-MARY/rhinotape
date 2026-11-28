@@ -9589,6 +9589,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_iot.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_iot.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_hrp = sub.add_parser(
+        "hr-payroll-audit",
+        help="Audit HRIS compensation edits, payroll runs, direct-deposit MFA, & offboarding.",
+    )
+    p_hrp.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_hrp.add_argument(
+        "--max-comp-change-pct",
+        type=float,
+        default=15.0,
+        help="Maximum compensation percentage change without explicit approval (default: 15.0).",
+    )
+    p_hrp.add_argument(
+        "--max-bonus-amount",
+        type=float,
+        default=10000.0,
+        help="Maximum unapproved bonus disbursement (default: 10000.0).",
+    )
+    p_hrp.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_hrp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_hrp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_hrp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_hrp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9603,6 +9628,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "hr-payroll-audit":
+            from rhinotape.hr_payroll_audit import run_hr_payroll_cli
+
+            return run_hr_payroll_cli(
+                args.target,
+                max_comp_change_pct=args.max_comp_change_pct,
+                max_bonus_amount=args.max_bonus_amount,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "iot-audit":
             from rhinotape.iot_firmware_audit import run_iot_firmware_cli
 
