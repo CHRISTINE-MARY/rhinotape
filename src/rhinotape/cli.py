@@ -9815,6 +9815,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_lhd.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_lhd.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_wms = sub.add_parser(
+        "logistics-audit",
+        help="Audit WMS inventory adjustments, export controls, hazmat DG, & cold chain.",
+    )
+    p_wms.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_wms.add_argument(
+        "--max-inventory-adjustment",
+        type=int,
+        default=500,
+        help="Maximum unapproved SKU inventory adjustment magnitude (default: 500).",
+    )
+    p_wms.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_wms.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_wms.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_wms.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_wms.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9829,6 +9848,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "logistics-audit":
+            from rhinotape.supply_chain_logistics_audit import run_supply_chain_cli
+
+            return run_supply_chain_cli(
+                args.target,
+                max_inventory_adjustment=args.max_inventory_adjustment,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "ediscovery-audit":
             from rhinotape.legal_hold_ediscovery_audit import run_legal_hold_cli
 

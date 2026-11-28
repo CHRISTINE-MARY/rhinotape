@@ -1167,6 +1167,13 @@ from rhinotape.summary_fidelity import (
     render_summary_fidelity_markdown,
     render_summary_fidelity_text,
 )
+from rhinotape.supply_chain_logistics_audit import (
+    SupplyChainLogisticsIssue,
+    SupplyChainLogisticsReport,
+    audit_supply_chain_logistics,
+    render_supply_chain_markdown,
+    render_supply_chain_text,
+)
 from rhinotape.sustainability import (
     GRID_CARBON_INTENSITY_G_PER_KWH,
     CarbonFootprintReport,
@@ -1702,6 +1709,8 @@ __all__ = [
     "SuiteShardPlan",
     "SummaryFidelityIssue",
     "SummaryFidelityReport",
+    "SupplyChainLogisticsIssue",
+    "SupplyChainLogisticsReport",
     "SycophancyFinding",
     "SycophancyReport",
     "TaintFlowFinding",
@@ -1869,6 +1878,7 @@ __all__ = [
     "audit_sql_queries",
     "audit_structured_outputs",
     "audit_summary_fidelity",
+    "audit_supply_chain_logistics",
     "audit_sycophancy",
     "audit_telephony",
     "audit_template_hygiene",
@@ -2285,6 +2295,8 @@ __all__ = [
     "render_suite_dashboard_html",
     "render_summary_fidelity_markdown",
     "render_summary_fidelity_text",
+    "render_supply_chain_markdown",
+    "render_supply_chain_text",
     "render_sycophancy_markdown",
     "render_sycophancy_text",
     "render_taint_markdown",
