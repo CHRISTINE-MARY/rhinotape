@@ -9564,6 +9564,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_led.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_led.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_iot = sub.add_parser(
+        "iot-audit",
+        help="Audit IoT OTA firmware signatures, rollout blast radius, MQTT, & actuators.",
+    )
+    p_iot.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_iot.add_argument(
+        "--max-rollout-percent",
+        type=float,
+        default=10.0,
+        help="Maximum unverified canary OTA rollout percentage (default: 10.0).",
+    )
+    p_iot.add_argument(
+        "--max-fleet-batch",
+        type=int,
+        default=100,
+        help="Maximum unverified canary device batch size (default: 100).",
+    )
+    p_iot.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_iot.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_iot.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_iot.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_iot.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9578,6 +9603,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "iot-audit":
+            from rhinotape.iot_firmware_audit import run_iot_firmware_cli
+
+            return run_iot_firmware_cli(
+                args.target,
+                max_rollout_percent=args.max_rollout_percent,
+                max_fleet_batch=args.max_fleet_batch,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "ledger-audit":
             from rhinotape.erp_ledger_audit import run_erp_ledger_cli
 

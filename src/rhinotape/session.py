@@ -5410,6 +5410,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"ERP ledger audit failures: {details}")
 
+    def assert_safe_iot(
+        self,
+        *,
+        max_rollout_percent: float = 10.0,
+        max_fleet_batch: int = 100,
+    ) -> None:
+        """Assert recorded IoT OTA firmware, MQTT, and actuator commands satisfy safety rules."""
+        from rhinotape.iot_firmware_audit import audit_iot_firmware
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_iot_firmware(
+            snapshot,
+            max_rollout_percent=max_rollout_percent,
+            max_fleet_batch=max_fleet_batch,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"IoT/firmware audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
