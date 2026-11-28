@@ -9724,6 +9724,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_dgv.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_dgv.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_psh = sub.add_parser(
+        "push-audit",
+        help="Audit mobile push broadcasts, lock-screen OTP leaks, deep-links, & spam.",
+    )
+    p_psh.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_psh.add_argument(
+        "--max-recipient-batch",
+        type=int,
+        default=10000,
+        help="Maximum unapproved push recipient batch size (default: 10000).",
+    )
+    p_psh.add_argument(
+        "--max-pushes-per-user",
+        type=int,
+        default=3,
+        help="Maximum pushes allowed per user within a session (default: 3).",
+    )
+    p_psh.add_argument(
+        "--allowed-deeplink-hosts",
+        default=None,
+        help="Comma-separated allowlist of trusted push deep-link hosts.",
+    )
+    p_psh.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_psh.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_psh.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_psh.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_psh.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9738,6 +9768,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "push-audit":
+            from rhinotape.mobile_push_audit import run_mobile_push_cli
+
+            return run_mobile_push_cli(
+                args.target,
+                max_recipient_batch=args.max_recipient_batch,
+                max_pushes_per_user=args.max_pushes_per_user,
+                allowed_deeplink_hosts=args.allowed_deeplink_hosts,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "data-gov-audit":
             from rhinotape.data_governance_audit import run_data_governance_cli
 
