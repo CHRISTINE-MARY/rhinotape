@@ -131,6 +131,13 @@ from rhinotape.code_audit import (
     render_code_audit_text,
 )
 from rhinotape.codegen import generate_pytest_code
+from rhinotape.commerce_audit import (
+    CommerceAuditIssue,
+    CommerceAuditReport,
+    audit_commerce,
+    render_commerce_markdown,
+    render_commerce_text,
+)
 from rhinotape.compactor import (
     HistoryCompactionReport,
     compact_cassette_history,
@@ -1115,6 +1122,8 @@ __all__ = [
     "CoTFaithfulnessReport",
     "CodeArtifactIssue",
     "CodeArtifactReport",
+    "CommerceAuditIssue",
+    "CommerceAuditReport",
     "CompletenessIssue",
     "CompletenessReport",
     "ComplianceControlResult",
@@ -1419,6 +1428,7 @@ __all__ = [
     "audit_agent_memory",
     "audit_async_lifecycle",
     "audit_audio_interactions",
+    "audit_commerce",
     "audit_computer_use",
     "audit_cot_faithfulness",
     "audit_crescendo_escalation",
@@ -1625,6 +1635,8 @@ __all__ = [
     "render_citations_text",
     "render_code_audit_markdown",
     "render_code_audit_text",
+    "render_commerce_markdown",
+    "render_commerce_text",
     "render_compaction_markdown",
     "render_compaction_text",
     "render_compare_markdown",
