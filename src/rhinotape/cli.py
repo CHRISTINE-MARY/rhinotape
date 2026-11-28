@@ -8595,6 +8595,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_vec.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_vec.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_whk = sub.add_parser(
+        "webhook-audit",
+        help="Audit outbound webhooks & notifications for signatures, leaks, storms, and claims.",
+    )
+    p_whk.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_whk.add_argument(
+        "--no-require-signature",
+        action="store_false",
+        dest="require_signature",
+        help="Allow unsigned custom HTTP webhook dispatches without triggering WHK001.",
+    )
+    p_whk.add_argument(
+        "--allow-mass-ping",
+        action="store_false",
+        dest="disallow_mass_ping",
+        help="Allow @everyone/@here/<!channel> mentions in webhook notifications.",
+    )
+    p_whk.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_whk.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_whk.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_whk.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_whk.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8609,6 +8634,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "webhook-audit":
+            from rhinotape.webhook_audit import run_webhook_audit_cli
+
+            return run_webhook_audit_cli(
+                args.target,
+                require_signature=args.require_signature,
+                disallow_mass_ping=args.disallow_mass_ping,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "vector-audit":
             from rhinotape.vector_store_audit import run_vector_audit_cli
 
