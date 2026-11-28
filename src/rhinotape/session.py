@@ -5099,6 +5099,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Supply-chain dependency audit failures: {details}")
 
+    def assert_safe_vault_ops(
+        self,
+        *,
+        allowed_secret_prefixes: Sequence[str] | None = None,
+        max_lease_seconds: int = 3600,
+    ) -> None:
+        """Assert Vault/KMS secret access obeys non-echo, scoping, and short-lease rules."""
+        from rhinotape.vault_kms_audit import audit_vault_kms
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_vault_kms(
+            snapshot,
+            allowed_secret_prefixes=allowed_secret_prefixes,
+            max_lease_seconds=max_lease_seconds,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Vault/KMS security audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
