@@ -9638,6 +9638,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_mlr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_mlr.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_crn = sub.add_parser(
+        "cron-audit",
+        help="Audit cron schedules, high-frequency loops, overlap locks, & retry backoff.",
+    )
+    p_crn.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_crn.add_argument(
+        "--min-interval-seconds",
+        type=int,
+        default=60,
+        help="Minimum allowed schedule interval in seconds (default: 60).",
+    )
+    p_crn.add_argument(
+        "--max-retries",
+        type=int,
+        default=10,
+        help="Maximum allowed job retry attempts before error (default: 10).",
+    )
+    p_crn.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_crn.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_crn.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_crn.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_crn.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9652,6 +9677,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "cron-audit":
+            from rhinotape.cron_scheduler_audit import run_cron_cli
+
+            return run_cron_cli(
+                args.target,
+                min_interval_seconds=args.min_interval_seconds,
+                max_retries=args.max_retries,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "mlops-audit":
             from rhinotape.mlops_registry_audit import run_mlops_cli
 
