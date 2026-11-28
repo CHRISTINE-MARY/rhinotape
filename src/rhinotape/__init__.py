@@ -728,6 +728,13 @@ from rhinotape.oauth_delegation import (
     render_oauth_markdown,
     render_oauth_text,
 )
+from rhinotape.object_storage_audit import (
+    ObjectStorageIssue,
+    ObjectStorageReport,
+    audit_object_storage,
+    render_object_storage_markdown,
+    render_object_storage_text,
+)
 from rhinotape.openapi_gen import (
     OPENAPI_SPEC_VERSION,
     generate_openapi_spec,
@@ -1460,6 +1467,8 @@ __all__ = [
     "OAuthDelegationIssue",
     "OAuthDelegationReport",
     "OPENAPI_SPEC_VERSION",
+    "ObjectStorageIssue",
+    "ObjectStorageReport",
     "PERTURBATION_TRANSFORMS",
     "PII_CREDIT_CARD",
     "PII_EMAIL",
@@ -1692,6 +1701,7 @@ __all__ = [
     "audit_moderation",
     "audit_numeric_consistency",
     "audit_oauth_delegation",
+    "audit_object_storage",
     "audit_pagination",
     "audit_queue_pubsub",
     "audit_rag_context",
@@ -2026,6 +2036,8 @@ __all__ = [
     "render_numeric_text",
     "render_oauth_markdown",
     "render_oauth_text",
+    "render_object_storage_markdown",
+    "render_object_storage_text",
     "render_openapi_json",
     "render_pagination_markdown",
     "render_pagination_text",
