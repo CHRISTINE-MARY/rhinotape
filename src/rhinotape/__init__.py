@@ -864,6 +864,13 @@ from rhinotape.sarif import (
     build_verify_sarif,
     render_verify_sarif,
 )
+from rhinotape.schema_migration_audit import (
+    MigrationDDLIssue,
+    MigrationDDLReport,
+    audit_schema_migrations,
+    render_migration_ddl_markdown,
+    render_migration_ddl_text,
+)
 from rhinotape.scrubbing import (
     DEFAULT_MATCH_ON,
     MATCH_PATH_AND_BODY,
@@ -1349,6 +1356,8 @@ __all__ = [
     "MetamorphicCaseResult",
     "MetamorphicSuiteReport",
     "MetricsRegistry",
+    "MigrationDDLIssue",
+    "MigrationDDLReport",
     "MigrationReport",
     "MinedSuiteInvariants",
     "MinimizeResult",
@@ -1596,6 +1605,7 @@ __all__ = [
     "audit_saga_transactions",
     "audit_sampling_hygiene",
     "audit_sandbox_execution",
+    "audit_schema_migrations",
     "audit_side_effects",
     "audit_sql_queries",
     "audit_structured_outputs",
@@ -1889,6 +1899,8 @@ __all__ = [
     "render_mermaid_graph",
     "render_metamorphic_markdown",
     "render_metamorphic_text",
+    "render_migration_ddl_markdown",
+    "render_migration_ddl_text",
     "render_mined_pytest_assertions",
     "render_moderation_markdown",
     "render_moderation_text",
