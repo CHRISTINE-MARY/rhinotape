@@ -5632,6 +5632,20 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Social publishing audit failures: {details}")
 
+    def assert_safe_ediscovery(self) -> None:
+        """Assert recorded legal hold & eDiscovery operations satisfy preservation rules."""
+        from rhinotape.legal_hold_ediscovery_audit import audit_legal_hold
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_legal_hold(snapshot)
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Legal hold/eDiscovery audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
