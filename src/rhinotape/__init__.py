@@ -373,6 +373,13 @@ from rhinotape.env_manifest import (
     render_dotenv_template,
     render_github_workflow_yaml,
 )
+from rhinotape.erp_ledger_audit import (
+    ERPLedgerIssue,
+    ERPLedgerReport,
+    audit_erp_ledger,
+    render_erp_ledger_markdown,
+    render_erp_ledger_text,
+)
 from rhinotape.escalation_audit import (
     EscalationAuditIssue,
     EscalationAuditReport,
@@ -1379,6 +1386,8 @@ __all__ = [
     "DriftMetricResult",
     "DriftReport",
     "ENCRYPTION_KEY_ENV",
+    "ERPLedgerIssue",
+    "ERPLedgerReport",
     "EVENTSTREAM_CONTENT_TYPE",
     "EmailAuditIssue",
     "EmailAuditReport",
@@ -1710,6 +1719,7 @@ __all__ = [
     "audit_dns_and_tls",
     "audit_email_comms",
     "audit_embeddings",
+    "audit_erp_ledger",
     "audit_escalation",
     "audit_feature_flags",
     "audit_fhir_ehr",
@@ -1990,6 +2000,8 @@ __all__ = [
     "render_email_text",
     "render_embeddings_markdown",
     "render_embeddings_text",
+    "render_erp_ledger_markdown",
+    "render_erp_ledger_text",
     "render_escalation_markdown",
     "render_escalation_text",
     "render_eval_junit",
