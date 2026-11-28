@@ -408,6 +408,13 @@ from rhinotape.embeddings import (
     render_embeddings_markdown,
     render_embeddings_text,
 )
+from rhinotape.endpoint_mdm_audit import (
+    EndpointMDMIssue,
+    EndpointMDMReport,
+    audit_endpoint_mdm,
+    render_endpoint_mdm_markdown,
+    render_endpoint_mdm_text,
+)
 from rhinotape.env_manifest import (
     EnvManifestReport,
     EnvRequirement,
@@ -1510,6 +1517,8 @@ __all__ = [
     "EmailAuditReport",
     "EmbeddingAuditIssue",
     "EmbeddingAuditReport",
+    "EndpointMDMIssue",
+    "EndpointMDMReport",
     "EnvManifestReport",
     "EnvRequirement",
     "ErrorBudgetBurnReport",
@@ -1860,6 +1869,7 @@ __all__ = [
     "audit_dns_and_tls",
     "audit_email_comms",
     "audit_embeddings",
+    "audit_endpoint_mdm",
     "audit_erp_ledger",
     "audit_escalation",
     "audit_feature_flags",
@@ -2158,6 +2168,8 @@ __all__ = [
     "render_email_text",
     "render_embeddings_markdown",
     "render_embeddings_text",
+    "render_endpoint_mdm_markdown",
+    "render_endpoint_mdm_text",
     "render_erp_ledger_markdown",
     "render_erp_ledger_text",
     "render_escalation_markdown",

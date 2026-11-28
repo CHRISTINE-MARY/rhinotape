@@ -9902,6 +9902,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_cdn.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_cdn.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_mdm = sub.add_parser(
+        "mdm-audit",
+        help="Audit enterprise endpoint MDM wipes, EDR tamper defense, scripts, & posture.",
+    )
+    p_mdm.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_mdm.add_argument(
+        "--max-update-deferral-days",
+        type=int,
+        default=30,
+        help="Maximum allowed OS security update deferral in days (default: 30).",
+    )
+    p_mdm.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_mdm.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_mdm.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_mdm.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_mdm.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9916,6 +9935,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "mdm-audit":
+            from rhinotape.endpoint_mdm_audit import run_endpoint_mdm_cli
+
+            return run_endpoint_mdm_cli(
+                args.target,
+                max_update_deferral_days=args.max_update_deferral_days,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "cdn-audit":
             from rhinotape.content_cdn_cache_audit import run_cdn_cache_cli
 
