@@ -576,6 +576,13 @@ from rhinotape.invariant_miner import (
     render_invariants_text,
     render_mined_pytest_assertions,
 )
+from rhinotape.iot_firmware_audit import (
+    IoTFirmwareIssue,
+    IoTFirmwareReport,
+    audit_iot_firmware,
+    render_iot_firmware_markdown,
+    render_iot_firmware_text,
+)
 from rhinotape.ip_license_audit import (
     IPLicenseIssue,
     IPLicenseReport,
@@ -1450,6 +1457,8 @@ __all__ = [
     "InstructionHierarchyReport",
     "InstrumentedClientHandle",
     "Interaction",
+    "IoTFirmwareIssue",
+    "IoTFirmwareReport",
     "JudgeItemVerdict",
     "LINEAGE_METADATA_KEY",
     "LLMCallSummary",
@@ -1731,6 +1740,7 @@ __all__ = [
     "audit_iac_and_iam",
     "audit_image_generations",
     "audit_instruction_hierarchy",
+    "audit_iot_firmware",
     "audit_ip_compliance",
     "audit_locale_consistency",
     "audit_mcp_security",
@@ -2051,6 +2061,8 @@ __all__ = [
     "render_instruction_hierarchy_text",
     "render_invariants_markdown",
     "render_invariants_text",
+    "render_iot_firmware_markdown",
+    "render_iot_firmware_text",
     "render_ip_markdown",
     "render_ip_text",
     "render_lineage_markdown",
