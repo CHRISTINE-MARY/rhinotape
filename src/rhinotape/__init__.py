@@ -721,6 +721,13 @@ from rhinotape.multimodal import (
     compact_inline_media,
     parse_image_dimensions,
 )
+from rhinotape.network_firewall_audit import (
+    NetworkFirewallIssue,
+    NetworkFirewallReport,
+    audit_network_firewall,
+    render_network_firewall_markdown,
+    render_network_firewall_text,
+)
 from rhinotape.numeric_audit import (
     NumericAuditIssue,
     NumericAuditReport,
@@ -1471,6 +1478,8 @@ __all__ = [
     "ModerationAuditReport",
     "ModerationIssue",
     "MultiAgentReport",
+    "NetworkFirewallIssue",
+    "NetworkFirewallReport",
     "NumericAuditIssue",
     "NumericAuditReport",
     "OAuthDelegationIssue",
@@ -1709,6 +1718,7 @@ __all__ = [
     "audit_mcp_surface",
     "audit_media",
     "audit_moderation",
+    "audit_network_firewall",
     "audit_numeric_consistency",
     "audit_oauth_delegation",
     "audit_object_storage",
@@ -2044,6 +2054,8 @@ __all__ = [
     "render_moderation_text",
     "render_multi_agent_markdown",
     "render_multi_agent_text",
+    "render_network_firewall_markdown",
+    "render_network_firewall_text",
     "render_numeric_markdown",
     "render_numeric_text",
     "render_oauth_markdown",
