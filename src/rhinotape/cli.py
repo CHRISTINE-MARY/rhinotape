@@ -9778,6 +9778,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_msh.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_msh.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_soc = sub.add_parser(
+        "social-audit",
+        help="Audit corporate social publishing, embargoes, FTC disclosures, & ad spend.",
+    )
+    p_soc.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_soc.add_argument(
+        "--max-daily-ad-budget",
+        type=float,
+        default=1000.0,
+        help="Maximum unapproved daily paid ad budget in USD (default: 1000.0).",
+    )
+    p_soc.add_argument(
+        "--require-utm",
+        action="store_true",
+        help="Warn if promo URLs in social posts lack utm_* attribution parameters.",
+    )
+    p_soc.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_soc.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_soc.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_soc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_soc.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9792,6 +9816,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "social-audit":
+            from rhinotape.social_publishing_audit import run_social_publishing_cli
+
+            return run_social_publishing_cli(
+                args.target,
+                max_daily_ad_budget=args.max_daily_ad_budget,
+                require_utm=args.require_utm,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "mesh-audit":
             from rhinotape.service_mesh_audit import run_service_mesh_cli
 
