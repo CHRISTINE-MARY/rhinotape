@@ -5667,6 +5667,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Supply-chain logistics audit failures: {details}")
 
+    def assert_safe_identity_sso(
+        self,
+        *,
+        allowed_idp_domains: Sequence[str] | None = None,
+        max_token_ttl_days: int = 90,
+    ) -> None:
+        """Assert recorded IdP MFA, SAML/OIDC federation, & SCIM tokens satisfy policy."""
+        from rhinotape.identity_sso_audit import audit_identity_sso
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_identity_sso(
+            snapshot,
+            allowed_idp_domains=allowed_idp_domains,
+            max_token_ttl_days=max_token_ttl_days,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Identity/SSO audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

@@ -9834,6 +9834,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_wms.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_wms.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_idp = sub.add_parser(
+        "idp-audit",
+        help="Audit enterprise IdP MFA, SAML/OIDC federation, standing admin PIM, & SCIM.",
+    )
+    p_idp.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_idp.add_argument(
+        "--allowed-idp-domains",
+        default=None,
+        help="Comma-separated allowlist of trusted SAML/OIDC issuer domains.",
+    )
+    p_idp.add_argument(
+        "--max-token-ttl-days",
+        type=int,
+        default=90,
+        help="Maximum SCIM/admin API token TTL in days (default: 90).",
+    )
+    p_idp.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_idp.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_idp.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_idp.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_idp.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9848,6 +9872,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "idp-audit":
+            from rhinotape.identity_sso_audit import run_identity_sso_cli
+
+            return run_identity_sso_cli(
+                args.target,
+                allowed_idp_domains=args.allowed_idp_domains,
+                max_token_ttl_days=args.max_token_ttl_days,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "logistics-audit":
             from rhinotape.supply_chain_logistics_audit import run_supply_chain_cli
 
