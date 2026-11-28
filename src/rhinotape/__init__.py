@@ -57,6 +57,13 @@ from rhinotape.autoscaling_audit import (
     render_autoscaling_markdown,
     render_autoscaling_text,
 )
+from rhinotape.backup_dr_audit import (
+    BackupDRIssue,
+    BackupDRReport,
+    audit_backup_dr,
+    render_backup_dr_markdown,
+    render_backup_dr_text,
+)
 from rhinotape.batch_api import (
     BatchExportSummary,
     export_batch_requests,
@@ -1280,6 +1287,8 @@ __all__ = [
     "AutoscalingReport",
     "BEDROCK_VOLATILE_HEADERS",
     "BUILTIN_QUOTA_TIERS",
+    "BackupDRIssue",
+    "BackupDRReport",
     "BatchExportSummary",
     "BrowserStorageIssue",
     "BrowserStorageReport",
@@ -1665,6 +1674,7 @@ __all__ = [
     "audit_async_lifecycle",
     "audit_audio_interactions",
     "audit_autoscaling",
+    "audit_backup_dr",
     "audit_browser_storage",
     "audit_cache_security",
     "audit_calendar_scheduling",
@@ -1882,6 +1892,8 @@ __all__ = [
     "render_audio_text",
     "render_autoscaling_markdown",
     "render_autoscaling_text",
+    "render_backup_dr_markdown",
+    "render_backup_dr_text",
     "render_benchmark_markdown",
     "render_benchmark_text",
     "render_browser_storage_markdown",

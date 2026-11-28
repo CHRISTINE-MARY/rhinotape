@@ -5323,6 +5323,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Object storage audit failures: {details}")
 
+    def assert_safe_backups(
+        self,
+        *,
+        min_retention_days: int = 7,
+        allowed_share_accounts: Sequence[str] | None = None,
+    ) -> None:
+        """Assert recorded backup snapshots, PITR, and DR operations satisfy safety rules."""
+        from rhinotape.backup_dr_audit import audit_backup_dr
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_backup_dr(
+            snapshot,
+            min_retention_days=min_retention_days,
+            allowed_share_accounts=allowed_share_accounts,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Backup/DR audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
