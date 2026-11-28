@@ -4825,6 +4825,29 @@ class TapeSession:
                 f"GDPR erasure verification failed ({len(report.matches)} residual matches): {locs}"
             )
 
+    def assert_accessible_output(
+        self,
+        *,
+        strict_headings: bool = False,
+        max_consecutive_emoji: int = 5,
+    ) -> None:
+        """Assert assistant Markdown/HTML output meets WCAG 2.2 accessibility checks."""
+        from rhinotape.accessibility_audit import audit_accessibility
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_accessibility(
+            snapshot,
+            strict_headings=strict_headings,
+            max_consecutive_emoji=max_consecutive_emoji,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Accessibility audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

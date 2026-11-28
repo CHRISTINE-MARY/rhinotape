@@ -8857,6 +8857,35 @@ def build_parser() -> argparse.ArgumentParser:
     p_gdpr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_gdpr.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_a11y = sub.add_parser(
+        "a11y-audit",
+        help="Audit assistant Markdown and HTML/JSX output against WCAG 2.2 accessibility rules.",
+    )
+    p_a11y.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_a11y.add_argument(
+        "--strict-headings",
+        action="store_true",
+        help="Treat skipped heading levels (e.g. H1 -> H3) as errors instead of warnings.",
+    )
+    p_a11y.add_argument(
+        "--max-consecutive-emoji",
+        type=int,
+        default=5,
+        help="Maximum consecutive emojis before ACC004 warning triggers (default: 5).",
+    )
+    p_a11y.add_argument(
+        "--fail-on-warnings",
+        action="store_true",
+        help="Exit 1 on ACC003/ACC004 warnings in addition to error findings.",
+    )
+    p_a11y.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_a11y.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_a11y.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_a11y.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_a11y.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8871,6 +8900,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "a11y-audit":
+            from rhinotape.accessibility_audit import run_a11y_audit_cli
+
+            return run_a11y_audit_cli(
+                args.target,
+                strict_headings=args.strict_headings,
+                max_consecutive_emoji=args.max_consecutive_emoji,
+                fail_on_warnings=args.fail_on_warnings,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "gdpr-erase":
             from rhinotape.gdpr_erasure import run_gdpr_erase_cli
 
