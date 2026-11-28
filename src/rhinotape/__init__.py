@@ -224,6 +224,13 @@ from rhinotape.consistency import (
     render_consistency_markdown,
     render_consistency_text,
 )
+from rhinotape.container_image_audit import (
+    ContainerImageIssue,
+    ContainerImageReport,
+    audit_containers,
+    render_container_markdown,
+    render_container_text,
+)
 from rhinotape.context_window import (
     MODEL_CONTEXT_WINDOWS,
     ContextWindowReport,
@@ -1317,6 +1324,8 @@ __all__ = [
     "ComputerUseReport",
     "ConsistencyReport",
     "ConstraintViolation",
+    "ContainerImageIssue",
+    "ContainerImageReport",
     "ContextWindowReport",
     "CorpusEntryFeatures",
     "CorpusPruneReport",
@@ -1653,6 +1662,7 @@ __all__ = [
     "audit_cicd_pipelines",
     "audit_commerce",
     "audit_computer_use",
+    "audit_containers",
     "audit_cot_faithfulness",
     "audit_crescendo_escalation",
     "audit_crm_tickets",
@@ -1905,6 +1915,8 @@ __all__ = [
     "render_computer_use_text",
     "render_consistency_markdown",
     "render_consistency_text",
+    "render_container_markdown",
+    "render_container_text",
     "render_context_markdown",
     "render_context_text",
     "render_contracts_markdown",
