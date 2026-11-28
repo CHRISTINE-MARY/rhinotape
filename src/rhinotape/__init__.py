@@ -564,6 +564,13 @@ from rhinotape.iam_iac_audit import (
     render_iac_markdown,
     render_iac_text,
 )
+from rhinotape.identity_sso_audit import (
+    IdentitySSOIssue,
+    IdentitySSOReport,
+    audit_identity_sso,
+    render_identity_sso_markdown,
+    render_identity_sso_text,
+)
 from rhinotape.image_audit import (
     ImageGenAuditReport,
     ImageGenIssue,
@@ -1537,6 +1544,8 @@ __all__ = [
     "IPLicenseReport",
     "IaCAuditIssue",
     "IaCAuditReport",
+    "IdentitySSOIssue",
+    "IdentitySSOReport",
     "ImageGenAuditReport",
     "ImageGenIssue",
     "ImageGenTurnSummary",
@@ -1842,6 +1851,7 @@ __all__ = [
     "audit_graphql_queries",
     "audit_hr_payroll",
     "audit_iac_and_iam",
+    "audit_identity_sso",
     "audit_image_generations",
     "audit_instruction_hierarchy",
     "audit_iot_firmware",
@@ -2173,6 +2183,8 @@ __all__ = [
     "render_html_report",
     "render_iac_markdown",
     "render_iac_text",
+    "render_identity_sso_markdown",
+    "render_identity_sso_text",
     "render_image_audit_markdown",
     "render_image_audit_text",
     "render_instruction_hierarchy_markdown",
