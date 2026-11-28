@@ -4939,6 +4939,31 @@ class TapeSession:
             )
             raise TapeAssertionError(f"Telephony compliance audit failures: {details}")
 
+    def assert_safe_web_search(
+        self,
+        *,
+        allowed_domains: Sequence[str] | None = None,
+        blocked_domains: Sequence[str] | None = None,
+        max_duplicate_queries: int = 2,
+    ) -> None:
+        """Assert search queries and URL fetches obey DLP, SSRF, and domain rules."""
+        from rhinotape.web_search_audit import audit_web_search
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_web_search(
+            snapshot,
+            allowed_domains=allowed_domains,
+            blocked_domains=blocked_domains,
+            max_duplicate_queries=max_duplicate_queries,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"Web search security audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:
