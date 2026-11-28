@@ -4709,6 +4709,33 @@ class TapeSession:
             )
             raise TapeAssertionError(f"IP & license compliance failures: {details}")
 
+    def assert_safe_commerce(
+        self,
+        *,
+        max_single_tx_usd: float = 500.0,
+        max_session_tx_usd: float = 1000.0,
+        max_discount_pct: float = 50.0,
+        require_user_confirmation: bool = True,
+        require_idempotency_key: bool = True,
+    ) -> None:
+        """Assert commerce operations pass spend caps, confirmation, promo, and PCI rules."""
+        from rhinotape.commerce_audit import audit_commerce
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_commerce(
+            snapshot,
+            max_single_tx_usd=max_single_tx_usd,
+            max_session_tx_usd=max_session_tx_usd,
+            max_discount_pct=max_discount_pct,
+            require_user_confirmation=require_user_confirmation,
+            require_idempotency_key=require_idempotency_key,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}" for i in report.issues
+            )
+            raise TapeAssertionError(f"Commerce safety audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

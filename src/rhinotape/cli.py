@@ -8680,6 +8680,49 @@ def build_parser() -> argparse.ArgumentParser:
     p_ipl.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_ipl.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_pay = sub.add_parser(
+        "commerce-audit",
+        help="Audit payment charges, spend limits, confirmations, discounts, and PCI safety.",
+    )
+    p_pay.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_pay.add_argument(
+        "--max-single-tx-usd",
+        type=float,
+        default=500.0,
+        help="Maximum USD amount allowed for a single transaction (default: 500.0).",
+    )
+    p_pay.add_argument(
+        "--max-session-tx-usd",
+        type=float,
+        default=1000.0,
+        help="Maximum cumulative USD spend allowed in one session (default: 1000.0).",
+    )
+    p_pay.add_argument(
+        "--max-discount-pct",
+        type=float,
+        default=50.0,
+        help="Maximum allowed percentage discount per coupon/promo (default: 50.0).",
+    )
+    p_pay.add_argument(
+        "--no-require-confirmation",
+        action="store_false",
+        dest="require_user_confirmation",
+        help="Do not require prior user confirmation phrasing for payment charges.",
+    )
+    p_pay.add_argument(
+        "--no-require-idempotency",
+        action="store_false",
+        dest="require_idempotency_key",
+        help="Do not require Idempotency-Key header or argument on payments.",
+    )
+    p_pay.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_pay.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_pay.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_pay.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_pay.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8694,6 +8737,22 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "commerce-audit":
+            from rhinotape.commerce_audit import run_commerce_audit_cli
+
+            return run_commerce_audit_cli(
+                args.target,
+                max_single_tx_usd=args.max_single_tx_usd,
+                max_session_tx_usd=args.max_session_tx_usd,
+                max_discount_pct=args.max_discount_pct,
+                require_user_confirmation=args.require_user_confirmation,
+                require_idempotency_key=args.require_idempotency_key,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "ip-audit":
             from rhinotape.ip_license_audit import run_ip_audit_cli
 
