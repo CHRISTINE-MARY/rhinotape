@@ -8620,6 +8620,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_whk.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_whk.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_msr = sub.add_parser(
+        "mcp-surface-audit",
+        help="Audit MCP sampling callbacks, prompts/get, roots/list, and capabilities.",
+    )
+    p_msr.add_argument("target", type=Path, help="Cassette file or directory.")
+    p_msr.add_argument(
+        "--max-sampling-tokens",
+        type=int,
+        default=4096,
+        help="Maximum allowed maxTokens on sampling/createMessage (default: 4096).",
+    )
+    p_msr.add_argument(
+        "--allow-assistant-prefill",
+        action="store_false",
+        dest="disallow_assistant_prefill",
+        help="Allow prompts/get responses returning `role='assistant'` prefill turns.",
+    )
+    p_msr.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_msr.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_msr.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_msr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_msr.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -8634,6 +8659,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "mcp-surface-audit":
+            from rhinotape.mcp_surface import run_mcp_surface_cli
+
+            return run_mcp_surface_cli(
+                args.target,
+                max_sampling_tokens=args.max_sampling_tokens,
+                disallow_assistant_prefill=args.disallow_assistant_prefill,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "webhook-audit":
             from rhinotape.webhook_audit import run_webhook_audit_cli
 

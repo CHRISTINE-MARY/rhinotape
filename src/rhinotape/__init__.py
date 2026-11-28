@@ -504,6 +504,13 @@ from rhinotape.mcp_audit import (
     render_mcp_audit_markdown,
     render_mcp_audit_text,
 )
+from rhinotape.mcp_surface import (
+    MCPSurfaceIssue,
+    MCPSurfaceReport,
+    audit_mcp_surface,
+    render_mcp_surface_markdown,
+    render_mcp_surface_text,
+)
 from rhinotape.memory_check import (
     ConstraintViolation,
     MemoryConsistencyReport,
@@ -1193,6 +1200,8 @@ __all__ = [
     "MCPAuditFinding",
     "MCPAuditReport",
     "MCPStdioProxy",
+    "MCPSurfaceIssue",
+    "MCPSurfaceReport",
     "MCPToolCall",
     "MINIMAL_1X1_PNG_B64",
     "MODEL_CONTEXT_WINDOWS",
@@ -1416,6 +1425,7 @@ __all__ = [
     "audit_instruction_hierarchy",
     "audit_locale_consistency",
     "audit_mcp_security",
+    "audit_mcp_surface",
     "audit_media",
     "audit_moderation",
     "audit_numeric_consistency",
@@ -1686,6 +1696,8 @@ __all__ = [
     "render_logprobs_text",
     "render_mcp_audit_markdown",
     "render_mcp_audit_text",
+    "render_mcp_surface_markdown",
+    "render_mcp_surface_text",
     "render_memory_check_markdown",
     "render_memory_check_text",
     "render_mermaid_graph",
