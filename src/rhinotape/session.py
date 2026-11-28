@@ -5254,6 +5254,29 @@ class TapeSession:
             )
             raise TapeAssertionError(f"FHIR/EHR audit failures: {details}")
 
+    def assert_safe_cicd(
+        self,
+        *,
+        require_sha_pinning: bool = True,
+        allowed_runners: Sequence[str] | None = None,
+    ) -> None:
+        """Assert recorded CI/CD workflows & deploy triggers satisfy pipeline security rules."""
+        from rhinotape.cicd_pipeline_audit import audit_cicd_pipelines
+
+        snapshot = Cassette(path=self.cassette_path, interactions=list(self.interactions))
+        report = audit_cicd_pipelines(
+            snapshot,
+            require_sha_pinning=require_sha_pinning,
+            allowed_runners=allowed_runners,
+        )
+        if not report.passed:
+            details = "; ".join(
+                f"turn {i.turn_index} [{i.rule_id}]: {i.detail}"
+                for i in report.issues
+                if i.severity == "error"
+            )
+            raise TapeAssertionError(f"CI/CD pipeline audit failures: {details}")
+
 
 def _has_non_empty_error_key(obj: dict[str, Any]) -> bool:
     if "error" not in obj:

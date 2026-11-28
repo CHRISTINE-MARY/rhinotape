@@ -9403,6 +9403,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_fhr.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_fhr.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_cic = sub.add_parser(
+        "cicd-audit",
+        help="Audit CI/CD workflows for PR injection, action SHA pinning, & deploy bypasses.",
+    )
+    p_cic.add_argument("target", type=Path, help="Cassette file or directory of cassettes.")
+    p_cic.add_argument(
+        "--allow-unpinned-tags",
+        action="store_true",
+        help="Do not require 40-character commit SHA pinning on external GitHub Actions.",
+    )
+    p_cic.add_argument(
+        "--allowed-runners",
+        default=None,
+        help="Comma-separated allowlist of approved CI runner labels.",
+    )
+    p_cic.add_argument("--warn-only", action="store_true", help="Exit 0 even on violations.")
+    p_cic.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_cic.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_cic.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+    p_cic.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
+
     return parser
 
 
@@ -9417,6 +9440,19 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "cicd-audit":
+            from rhinotape.cicd_pipeline_audit import run_cicd_cli
+
+            return run_cicd_cli(
+                args.target,
+                allow_unpinned_tags=args.allow_unpinned_tags,
+                allowed_runners=args.allowed_runners,
+                warn_only=args.warn_only,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+                encryption_key=args.encryption_key,
+            )
         if args.command == "fhir-audit":
             from rhinotape.fhir_ehr_audit import run_fhir_ehr_cli
 
