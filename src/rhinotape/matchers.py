@@ -65,6 +65,10 @@ def _is_subset(subset: Any, superset: Any) -> bool:
         if not isinstance(superset, dict):
             return False
         return all(k in superset and _is_subset(v, superset[k]) for k, v in subset.items())
+    if isinstance(subset, list):
+        if not isinstance(superset, list) or len(subset) != len(superset):
+            return False
+        return all(_is_subset(a, b) for a, b in zip(subset, superset, strict=False))
     return bool(subset == superset)
 
 
@@ -87,18 +91,21 @@ def match_path() -> RequestMatcher:
 
 
 def match_json_subset(keys: Iterable[str] | None = None) -> RequestMatcher:
-    """Match JSON bodies either on specific dot-path `keys` or recursive dict subset.
+    """Match JSON bodies on present dot-path `keys` or a recursive recorded subset.
 
-    When `keys` is None, returns True iff `recorded.body` is a recursive subset of `incoming.body`.
+    Selected paths must exist in both bodies and have equal values. When `keys` is None,
+    dicts allow extra incoming keys; lists compare recursively in order with equal lengths.
     """
     key_tuple = tuple(k.strip() for k in keys if k.strip()) if keys is not None else None
 
     def _matcher(recorded: RecordedRequest, incoming: RecordedRequest) -> bool:
         if key_tuple is not None:
-            return all(
-                _get_dot_path(recorded.body, k) == _get_dot_path(incoming.body, k)
-                for k in key_tuple
-            )
+            for key in key_tuple:
+                rec_val = _get_dot_path(recorded.body, key)
+                inc_val = _get_dot_path(incoming.body, key)
+                if rec_val is _MISSING or inc_val is _MISSING or rec_val != inc_val:
+                    return False
+            return True
         return _is_subset(recorded.body, incoming.body)
 
     return _matcher
