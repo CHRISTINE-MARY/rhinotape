@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Preserve initial Anthropic tool arguments when streaming deltas contain only empty JSON fragments.
+
 ## 1.0.0 - 2026-11-27
 
 ### Added

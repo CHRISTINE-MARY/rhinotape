@@ -510,6 +510,39 @@ def test_wsgi_middleware_streaming_iterator_close_and_error_lifecycle(tmp_path: 
 # --- 6. stdlib unittest Mixin ----------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("default_compress", "overrides", "extension"),
+    [
+        (False, {"compress": True}, ".tape.json.gz"),
+        (True, {"compress": False}, ".tape.json"),
+        (True, {}, ".tape.json.gz"),
+    ],
+)
+def test_unittest_mixin_compression_with_tape_dir(
+    tmp_path: Path, default_compress: bool, overrides: dict[str, bool], extension: str
+) -> None:
+    config = TapeConfig(tape_dir=tmp_path / "default", compress=default_compress)
+    custom_dir = tmp_path / "custom"
+
+    class RecordingTest(TapeTestCaseMixin, unittest.TestCase):
+        tape_config = config
+        tape_dir = custom_dir
+        tape_mode = TapeMode.RECORD
+        tape_kwargs = overrides
+
+        def test_record(self) -> None:
+            pass
+
+    result = unittest.TestResult()
+    RecordingTest("test_record").run(result)
+
+    assert result.wasSuccessful(), (result.errors, result.failures)
+    cassette_path = custom_dir / f"RecordingTest__test_record{extension}"
+    assert list(custom_dir.iterdir()) == [cassette_path]
+    assert not Cassette.load(cassette_path).interactions
+    assert not config.tape_dir.exists()
+
+
 def test_unittest_mixin_pass_failure_no_save_and_strict_unused(tmp_path: Path) -> None:
     tapes_dir = tmp_path / "ut_tapes"
 

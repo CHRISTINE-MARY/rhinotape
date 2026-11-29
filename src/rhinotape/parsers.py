@@ -915,7 +915,7 @@ def _parse_anthropic_sse(
             elif dtype == "thinking_delta" and isinstance(delta.get("thinking"), str):
                 thinking_parts.append(delta["thinking"])
             elif dtype == "input_json_delta" and isinstance(delta.get("partial_json"), str):
-                if idx in tool_acc:
+                if idx in tool_acc and delta["partial_json"]:
                     tool_acc[idx]["args"].append(delta["partial_json"])
         elif etype == "message_delta":
             u = _as_dict(payload.get("usage"))
