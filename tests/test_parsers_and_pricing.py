@@ -130,3 +130,24 @@ def test_custom_pricing_override() -> None:
         custom_pricing={"my-local-model": ModelPrice(1.0, 2.0)},
     )
     assert cost == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("event_type", ["response.created", "response.in_progress"])
+def test_responses_stream_prices_model_from_lifecycle_event(event_type: str) -> None:
+    stream = (
+        f'data: {{"type":"{event_type}","response":{{"model":"gpt-4o-mini"}}}}\n\n'
+        'data: {"type":"response.output_text.delta","delta":"hi"}\n\n'
+        'data: {"type":"response.completed","response":{"output":[],'
+        '"usage":{"input_tokens":100,"output_tokens":20}}}\n\n'
+    )
+    summary = parse_llm_interaction(
+        "https://api.openai.com/v1/responses",
+        None,
+        None,
+        stream_chunks=[stream],
+        content_type="text/event-stream",
+    )
+    assert summary.model == "gpt-4o-mini"
+    assert summary.usage.total_tokens == 120
+    assert summary.estimated_cost_usd == pytest.approx(0.000027)
+    assert summary.text == "hi"
