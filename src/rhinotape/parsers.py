@@ -704,6 +704,9 @@ def _parse_openai_sse(
 
         # OpenAI Responses API streaming
         ptype = payload.get("type")
+        if ptype in ("response.created", "response.in_progress"):
+            model = _extract_model_name(_as_dict(payload.get("response")).get("model"), model)
+            continue
         if ptype == "response.output_text.delta" and isinstance(payload.get("delta"), str):
             text_parts.append(payload["delta"])
             continue
@@ -749,10 +752,12 @@ def _parse_openai_sse(
                 )
             continue
         if ptype == "response.completed" and isinstance(payload.get("response"), dict):
-            summary = _parse_openai_json(url, request_body, payload["response"], custom_pricing)
+            response = payload["response"]
+            response = {**response, "model": _extract_model_name(response.get("model"), model)}
+            summary = _parse_openai_json(url, request_body, response, custom_pricing)
             return LLMCallSummary(
                 provider="openai",
-                model=summary.model or model,
+                model=summary.model,
                 usage=summary.usage,
                 estimated_cost_usd=summary.estimated_cost_usd,
                 tool_calls=summary.tool_calls or tuple(responses_calls),
