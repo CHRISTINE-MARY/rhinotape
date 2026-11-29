@@ -8,7 +8,7 @@ import math
 import re
 from collections.abc import Callable, Iterable
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from rhinotape.models import RecordedRequest
 
@@ -327,6 +327,104 @@ def _extract_user_turns(body: Any) -> list[str] | None:
         if isinstance(body.get(single_key), str):
             return [str(body[single_key])]
     return None
+
+
+def _model_name(request: RecordedRequest) -> str | None:
+    body = request.body
+    model = body.get("model") if isinstance(body, dict) else None
+    if isinstance(model, str) and model.strip():
+        return model.strip()
+    path = urlsplit(request.url).path
+    gemini = re.search(r"/models/([^/:]+):(?:streamGenerateContent|generateContent)$", path)
+    bedrock = re.search(
+        r"/model/([^/]+)/(?:converse(?:-stream)?|invoke(?:-with-response-stream)?)$", path
+    )
+    match = gemini or bedrock
+    return unquote(match.group(1)) if match else None
+
+
+def match_model(expected: str | None = None, *, case_sensitive: bool = False) -> RequestMatcher:
+    """Match declared model IDs in the JSON body or a Gemini/Bedrock URL."""
+
+    def normalize(value: str) -> str:
+        return value if case_sensitive else value.casefold()
+
+    def matcher(recorded: RecordedRequest, incoming: RecordedRequest) -> bool:
+        left, right = _model_name(recorded), _model_name(incoming)
+        if not left or not right:
+            return False
+        return normalize(left) == normalize(right) and (
+            expected is None or normalize(left) == normalize(expected)
+        )
+
+    return matcher
+
+
+def _system_prompt(body: Any) -> str | None:
+    if not isinstance(body, dict):
+        return None
+    for key in ("system", "instructions", "systemInstruction", "preamble"):
+        value = body.get(key)
+        if key == "systemInstruction" and isinstance(value, dict):
+            value = value.get("parts")
+        flat = _flatten_text_value(value)
+        if flat:
+            return flat
+    for key in ("messages", "input"):
+        messages = body.get(key)
+        if isinstance(messages, list):
+            parts = [
+                text
+                for message in messages
+                if isinstance(message, dict) and message.get("role") in ("system", "developer")
+                if (text := _flatten_text_value(message.get("content"))) is not None
+            ]
+            if parts:
+                return "\n".join(parts)
+    return None
+
+
+def _last_user_message(body: Any) -> str | None:
+    turns = _extract_user_turns(body)
+    return turns[-1] if turns else None
+
+
+def _match_extracted_text(
+    extract: Callable[[Any], str | None],
+    threshold: float | None,
+    *,
+    normalize_whitespace: bool = False,
+) -> RequestMatcher:
+    if threshold is not None and (
+        isinstance(threshold, bool) or not math.isfinite(threshold) or not 0 <= threshold <= 1
+    ):
+        raise ValueError("fuzzy_threshold must be a finite float in [0, 1]")
+
+    def matcher(recorded: RecordedRequest, incoming: RecordedRequest) -> bool:
+        left, right = extract(recorded.body), extract(incoming.body)
+        if left is None or right is None:
+            return False
+        if normalize_whitespace:
+            left, right = " ".join(left.split()), " ".join(right.split())
+        if threshold is None:
+            return left == right
+        return difflib.SequenceMatcher(None, left, right).ratio() >= threshold
+
+    return matcher
+
+
+def match_system_prompt(*, fuzzy_threshold: float | None = None) -> RequestMatcher:
+    """Compare extracted system instructions across provider request formats."""
+    return _match_extracted_text(_system_prompt, fuzzy_threshold)
+
+
+def match_last_user_message(
+    *, fuzzy_threshold: float | None = None, normalize_whitespace: bool = True
+) -> RequestMatcher:
+    """Compare only the latest user turn, including multipart text turns."""
+    return _match_extracted_text(
+        _last_user_message, fuzzy_threshold, normalize_whitespace=normalize_whitespace
+    )
 
 
 def match_user_messages(
