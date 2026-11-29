@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 from pathlib import Path
 
@@ -65,7 +66,8 @@ def test_install_git_pre_commit_hook_permissions_and_overwrite_guard(
     hook_path = install_git_pre_commit_hook(tmp_path)
     assert hook_path.exists()
     mode = hook_path.stat().st_mode
-    assert bool(mode & stat.S_IXUSR)
+    if os.name != "nt":
+        assert bool(mode & stat.S_IXUSR)
     assert "rhinotape pre-commit" in hook_path.read_text(encoding="utf-8")
 
     # Re-installing over a managed hook succeeds cleanly

@@ -7,7 +7,7 @@ import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -151,6 +151,58 @@ def _latest_user_prompt(inter: Interaction) -> str:
     return ""
 
 
+_US_TZ_OFFSETS: dict[str, int] = {
+    "America/New_York": -5,
+    "US/Eastern": -5,
+    "America/Chicago": -6,
+    "US/Central": -6,
+    "America/Denver": -7,
+    "US/Mountain": -7,
+    "America/Los_Angeles": -8,
+    "US/Pacific": -8,
+}
+_FIXED_TZ_OFFSETS: dict[str, float] = {
+    "UTC": 0.0,
+    "Etc/UTC": 0.0,
+    "GMT": 0.0,
+    "Etc/GMT": 0.0,
+    "Asia/Tokyo": 9.0,
+    "Asia/Seoul": 9.0,
+    "Asia/Shanghai": 8.0,
+    "Asia/Singapore": 8.0,
+    "Asia/Kolkata": 5.5,
+}
+
+
+def _nth_sunday(year: int, month: int, n: int) -> datetime:
+    first = datetime(year, month, 1)
+    offset = (6 - first.weekday()) % 7
+    return first + timedelta(days=offset + 7 * (n - 1))
+
+
+def _fallback_tzinfo(tz_name: str, dt: datetime) -> tzinfo | None:
+    """Resolve common IANA timezones when the OS lacks system tzdata (e.g. Windows)."""
+    if tz_name in _FIXED_TZ_OFFSETS:
+        return timezone(timedelta(hours=_FIXED_TZ_OFFSETS[tz_name]))
+    if tz_name in _US_TZ_OFFSETS:
+        std_hours = _US_TZ_OFFSETS[tz_name]
+        naive = dt.replace(tzinfo=None)
+        dst_start = _nth_sunday(naive.year, 3, 2).replace(hour=2)
+        dst_end = _nth_sunday(naive.year, 11, 1).replace(hour=2)
+        hours = std_hours + (1 if dst_start <= naive < dst_end else 0)
+        return timezone(timedelta(hours=hours))
+    if tz_name in {"Europe/London", "Europe/Berlin", "Europe/Paris"}:
+        std_hours = 0 if tz_name == "Europe/London" else 1
+        naive = dt.replace(tzinfo=None)
+        mar_last_sun = datetime(naive.year, 3, 31)
+        mar_last_sun -= timedelta(days=(mar_last_sun.weekday() + 1) % 7)
+        oct_last_sun = datetime(naive.year, 10, 31)
+        oct_last_sun -= timedelta(days=(oct_last_sun.weekday() + 1) % 7)
+        in_dst = mar_last_sun.replace(hour=1) <= naive < oct_last_sun.replace(hour=1)
+        return timezone(timedelta(hours=std_hours + (1 if in_dst else 0)))
+    return None
+
+
 def _parse_event_dt(raw: Any, fallback_tz: str | None) -> tuple[datetime | None, bool, bool]:
     """Return (utc_dt, has_explicit_tz_or_all_day, is_date_only)."""
     tz_name = fallback_tz
@@ -187,7 +239,9 @@ def _parse_event_dt(raw: Any, fallback_tz: str | None) -> tuple[datetime | None,
             aware = dt.replace(tzinfo=ZoneInfo(tz_name))
             return aware.astimezone(timezone.utc), True, is_date_only
         except (ZoneInfoNotFoundError, ValueError):
-            pass
+            resolved_tz = _fallback_tzinfo(tz_name, dt)
+            if resolved_tz is not None:
+                return dt.replace(tzinfo=resolved_tz).astimezone(timezone.utc), True, is_date_only
 
     return dt.replace(tzinfo=timezone.utc), is_date_only, is_date_only
 
