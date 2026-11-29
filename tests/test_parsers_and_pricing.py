@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from rhinotape.parsers import parse_llm_interaction
@@ -130,3 +132,47 @@ def test_custom_pricing_override() -> None:
         custom_pricing={"my-local-model": ModelPrice(1.0, 2.0)},
     )
     assert cost == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize(
+    ("initial_input", "fragments", "expected"),
+    [
+        ({"city": "Paris"}, [""], {"city": "Paris"}),
+        ({"city": "Paris"}, ["", ""], {"city": "Paris"}),
+        ({"city": "Paris"}, ["", '{"city":', '"London"}', ""], {"city": "London"}),
+        ({}, [""], {}),
+    ],
+)
+def test_anthropic_empty_input_delta_preserves_initial_arguments(
+    initial_input: dict[str, str], fragments: list[str], expected: dict[str, str]
+) -> None:
+    events = [
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+                "type": "tool_use",
+                "id": "synthetic-tool",
+                "name": "get_weather",
+                "input": initial_input,
+            },
+        },
+        *[
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": fragment},
+            }
+            for fragment in fragments
+        ],
+    ]
+    stream = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+    summary = parse_llm_interaction(
+        url="https://api.anthropic.com/v1/messages",
+        request_body={"model": "claude-sonnet-4"},
+        response_body=None,
+        stream_chunks=[stream],
+        content_type="text/event-stream",
+    )
+    assert summary.tool_calls[0].arguments == expected
+    assert summary.tool_calls[0].call_id == "synthetic-tool"
