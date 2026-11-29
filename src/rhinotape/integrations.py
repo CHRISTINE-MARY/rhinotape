@@ -11,7 +11,7 @@ import os
 import random
 import re
 from collections.abc import Awaitable, Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, ParamSpec, TypeVar
 
@@ -783,12 +783,9 @@ class TapeTestCaseMixin:
             overrides["mode"] = self.tape_mode
 
         if self.tape_dir is not None:
-            resolved_name = base_cfg.resolve_path(cassette_name).name
-            target: str | Path = Path(self.tape_dir) / resolved_name
-        else:
-            target = cassette_name
+            base_cfg = replace(base_cfg, tape_dir=Path(self.tape_dir))
 
-        session = base_cfg.session(target, **overrides)
+        session = base_cfg.session(cassette_name, **overrides)
         session.__enter__()
         ctx_token = _ensure_context_session(session)
         self.rhinotape = session
