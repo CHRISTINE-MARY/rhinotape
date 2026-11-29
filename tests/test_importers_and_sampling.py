@@ -302,3 +302,25 @@ async def test_asgi_middleware_sampling_and_record_only_on_error(tmp_path: Path)
     with pytest.raises(RuntimeError, match="unhandled boom"):
         await _call(err_app, "/boom")
     assert (tape_dir / "errors" / "POST__boom.tape.json").is_file()
+
+
+@pytest.mark.parametrize("content", ["", "   "])
+def test_import_trace_auto_on_empty_file_returns_empty_cassette(
+    tmp_path: Path, content: str
+) -> None:
+    # Regression test for #43: an empty (or whitespace-only) trace file used to be
+    # read as the path "." and raised CorruptCassetteError ("Is a directory").
+    trace = tmp_path / "empty.txt"
+    trace.write_text(content, encoding="utf-8")
+
+    cassette = import_trace(trace, fmt="auto", output_path=tmp_path / "out.tape.json")
+
+    assert isinstance(cassette, Cassette)
+    assert cassette.interactions == []
+
+
+@pytest.mark.parametrize("content", ["", "   "])
+def test_import_from_jsonl_treats_empty_string_as_content(tmp_path: Path, content: str) -> None:
+    cassette = import_from_jsonl(content, output_path=tmp_path / "out.tape.json")
+
+    assert cassette.interactions == []

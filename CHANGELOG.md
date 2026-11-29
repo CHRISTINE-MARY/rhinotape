@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Return an empty cassette when `import_trace(..., fmt="auto")` or `import_from_jsonl()` gets an empty or whitespace-only trace, instead of reading the current directory as a file (#43).
 - Preserve initial Anthropic tool arguments when streaming deltas contain only empty JSON fragments.
 
 ## 1.0.0 - 2026-11-27
