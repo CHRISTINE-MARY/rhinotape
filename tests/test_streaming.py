@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
@@ -352,6 +353,189 @@ def test_parse_openai_responses_sse_and_repeated_proxy_tool_name() -> None:
     )
     assert s2.tool_calls[0].name == "search"
     assert s2.tool_calls[0].arguments == {"a": 1}
+
+
+def test_openai_sse_keeps_same_tool_index_separate_per_choice() -> None:
+    choice_1_first = {
+        "choices": [
+            {
+                "index": 1,
+                "delta": {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_b",
+                            "function": {"name": "tool_b", "arguments": '{"b":2}'},
+                        }
+                    ]
+                },
+            }
+        ]
+    }
+    choice_0_second = {
+        "choices": [
+            {
+                "index": 0,
+                "delta": {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_a",
+                            "function": {"name": "tool_a", "arguments": '{"a":1}'},
+                        }
+                    ]
+                },
+            }
+        ]
+    }
+    summary = parse_llm_interaction(
+        "https://api.openai.com/v1/chat/completions",
+        {},
+        None,
+        stream_chunks=(
+            f"data: {json.dumps(choice_1_first)}\n\n",
+            f"data: {json.dumps(choice_0_second)}\n\n",
+        ),
+        content_type="text/event-stream",
+    )
+
+    assert [(call.name, call.call_id, call.arguments) for call in summary.tool_calls] == [
+        ("tool_a", "call_a", {"a": 1}),
+        ("tool_b", "call_b", {"b": 2}),
+    ]
+
+
+def test_openai_sse_orders_tools_by_index_within_choice() -> None:
+    choice_0_tool_1 = {
+        "choices": [
+            {
+                "index": 0,
+                "delta": {
+                    "tool_calls": [
+                        {
+                            "index": 1,
+                            "id": "call_b",
+                            "function": {"name": "tool_b", "arguments": '{"b":2}'},
+                        }
+                    ]
+                },
+            }
+        ]
+    }
+    choice_0_tool_0 = {
+        "choices": [
+            {
+                "index": 0,
+                "delta": {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_a",
+                            "function": {"name": "tool_a", "arguments": '{"a":1}'},
+                        }
+                    ]
+                },
+            }
+        ]
+    }
+    summary = parse_llm_interaction(
+        "https://api.openai.com/v1/chat/completions",
+        {},
+        None,
+        stream_chunks=(
+            f"data: {json.dumps(choice_0_tool_1)}\n\n",
+            f"data: {json.dumps(choice_0_tool_0)}\n\n",
+        ),
+        content_type="text/event-stream",
+    )
+
+    assert [(call.name, call.call_id, call.arguments) for call in summary.tool_calls] == [
+        ("tool_a", "call_a", {"a": 1}),
+        ("tool_b", "call_b", {"b": 2}),
+    ]
+
+
+def test_openai_sse_missing_choice_index_uses_zero() -> None:
+    missing_index = {
+        "choices": [
+            {
+                "delta": {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_a",
+                            "function": {"name": "tool_a", "arguments": "{"},
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+    explicit_zero = {
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"tool_calls": [{"index": 0, "function": {"arguments": '"a":1}'}}]},
+            }
+        ]
+    }
+    summary = parse_llm_interaction(
+        "https://api.openai.com/v1/chat/completions",
+        {},
+        None,
+        stream_chunks=(
+            f"data: {json.dumps(missing_index)}\n\n",
+            f"data: {json.dumps(explicit_zero)}\n\n",
+        ),
+        content_type="text/event-stream",
+    )
+
+    assert len(summary.tool_calls) == 1
+    assert summary.tool_calls[0].name == "tool_a"
+    assert summary.tool_calls[0].call_id == "call_a"
+    assert summary.tool_calls[0].arguments == {"a": 1}
+
+
+def test_openai_sse_invalid_choice_index_uses_zero() -> None:
+    invalid_index = {
+        "choices": [
+            {
+                "index": "not-an-index",
+                "delta": {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_a",
+                            "function": {"name": "tool_a", "arguments": "{"},
+                        }
+                    ]
+                },
+            }
+        ]
+    }
+    explicit_zero = {
+        "choices": [
+            {
+                "index": 0,
+                "delta": {"tool_calls": [{"index": 0, "function": {"arguments": '"a":1}'}}]},
+            }
+        ]
+    }
+    summary = parse_llm_interaction(
+        "https://api.openai.com/v1/chat/completions",
+        {},
+        None,
+        stream_chunks=(
+            f"data: {json.dumps(invalid_index)}\n\n",
+            f"data: {json.dumps(explicit_zero)}\n\n",
+        ),
+        content_type="text/event-stream",
+    )
+
+    assert len(summary.tool_calls) == 1
+    assert summary.tool_calls[0].name == "tool_a"
+    assert summary.tool_calls[0].call_id == "call_a"
+    assert summary.tool_calls[0].arguments == {"a": 1}
 
 
 def test_gzip_compressed_sse_stream_record_and_replay(tmp_path: Path) -> None:

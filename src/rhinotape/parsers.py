@@ -690,8 +690,8 @@ def _parse_openai_sse(
     reasoning_tokens = 0
     text_parts: list[str] = []
     thinking_parts: list[str] = []
-    # index -> {"id": str|None, "name": str, "args": list[str]}
-    tool_acc: dict[int, dict[str, Any]] = {}
+    # (choice index, tool index) -> {"id": str|None, "name": str, "args": list[str]}
+    tool_acc: dict[tuple[int, int], dict[str, Any]] = {}
     responses_items: dict[str, dict[str, str | None]] = {}
     responses_calls: list[ToolCall] = []
 
@@ -784,6 +784,7 @@ def _parse_openai_sse(
         for choice in _as_list(payload.get("choices")):
             if not isinstance(choice, dict):
                 continue
+            choice_idx = _safe_int(choice.get("index"), 0)
             delta = _as_dict(choice.get("delta"))
             if isinstance(delta.get("content"), str):
                 text_parts.append(delta["content"])
@@ -793,8 +794,10 @@ def _parse_openai_sse(
             for tc in _as_list(delta.get("tool_calls")):
                 if not isinstance(tc, dict):
                     continue
-                idx = _safe_int(tc.get("index"), 0)
-                slot = tool_acc.setdefault(idx, {"id": None, "name": "", "args": []})
+                tool_idx = _safe_int(tc.get("index"), 0)
+                slot = tool_acc.setdefault(
+                    (choice_idx, tool_idx), {"id": None, "name": "", "args": []}
+                )
                 tc_id = _as_optional_str(tc.get("id"))
                 if tc_id:
                     slot["id"] = tc_id
