@@ -1056,10 +1056,14 @@ def test_pytest_plugin_ini_errors_summary_and_helpers(
     assert nf_sess.exitstatus == pytest.ExitCode.TESTS_FAILED
 
     # Invalid ini values & negative --tape-update-stale trigger pytest UsageError
-    pytester.makeini("[pytest]\ntape_max_cost = not_a_float\n")
+    pytester.makeini(
+        "[pytest]\nasyncio_default_fixture_loop_scope = function\ntape_max_cost = not_a_float\n"
+    )
     assert pytester.runpytest().ret == pytest.ExitCode.USAGE_ERROR
 
-    pytester.makeini("[pytest]\ntape_max_tokens = not_an_int\n")
+    pytester.makeini(
+        "[pytest]\nasyncio_default_fixture_loop_scope = function\ntape_max_tokens = not_an_int\n"
+    )
     assert pytester.runpytest().ret == pytest.ExitCode.USAGE_ERROR
 
     pytester.makeini("[pytest]\nasyncio_default_fixture_loop_scope = function\n")
