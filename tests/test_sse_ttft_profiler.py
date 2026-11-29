@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -1379,8 +1380,9 @@ def test_adversarial_mixed_session_single_p95_compare_and_xss(
     # 3. Compare non-streaming (ttft=None) vs streaming (ttft=55.0) + Markdown escaping + XSS
     base_dir = tmp_path / "cmp_base"
     cand_dir = tmp_path / "cmp_cand"
-    base_file = base_dir / "pipe|case`1.tape.json"
-    cand_file = cand_dir / "pipe|case`1.tape.json"
+    cmp_stem = "case`1" if os.name == "nt" else "pipe|case`1"
+    base_file = base_dir / f"{cmp_stem}.tape.json"
+    cand_file = cand_dir / f"{cmp_stem}.tape.json"
 
     base_c = Cassette(
         path=base_file,

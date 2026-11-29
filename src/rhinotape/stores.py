@@ -109,7 +109,7 @@ class FileCassetteStore:
 
     def _resolve_key(self, key: str) -> Path:
         raw = Path(key)
-        if raw.is_absolute():
+        if raw.is_absolute() or key.startswith(("/", "\\")):
             raise ValueError(f"Cassette store key must be relative, got {key!r}")
         target = (self.root_dir / raw).resolve()
         if target == self.root_dir or not target.is_relative_to(self.root_dir):
