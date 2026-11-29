@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -72,7 +74,7 @@ def test_dashboard_html_is_offline_html5_with_inline_svg(tmp_path: Path) -> None
 
 def test_dashboard_escapes_xss_in_title_model_and_cassette_names(tmp_path: Path) -> None:
     cas_name = "<img src=x onerror=alert(1)>.tape.json"
-    cas = tmp_path / cas_name
+    cas = tmp_path / ("xss_cassette.tape.json" if os.name == "nt" else cas_name)
     CassetteBuilder().add_openai_chat(
         "Hi",
         reply="Ok",
@@ -81,6 +83,8 @@ def test_dashboard_escapes_xss_in_title_model_and_cassette_names(tmp_path: Path)
     ).save(cas)
 
     summary = build_suite_dashboard_summary(cas)
+    if os.name == "nt":
+        summary = replace(summary, cassettes=(replace(summary.cassettes[0], name=cas_name),))
     html_doc = render_suite_dashboard_html(
         summary,
         title="<script>alert('title')</script> Suite",

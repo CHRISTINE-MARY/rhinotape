@@ -443,7 +443,7 @@ def test_cli_merge_flags_and_git_driver_json_and_gzip(
 def test_real_git_custom_merge_driver_integration(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
-    rhinotape_bin = Path(sys.executable).parent / "rhinotape"
+    driver_cmd = f'"{Path(sys.executable).as_posix()}" -m rhinotape merge --git-driver %O %A %B'
 
     def git(*args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -457,11 +457,7 @@ def test_real_git_custom_merge_driver_integration(tmp_path: Path) -> None:
     git("init", "-b", "main")
     git("config", "user.email", "test@example.com")
     git("config", "user.name", "Test User")
-    git(
-        "config",
-        "merge.rhinotape.driver",
-        f"{rhinotape_bin} merge --git-driver %O %A %B",
-    )
+    git("config", "merge.rhinotape.driver", driver_cmd)
     (repo / ".gitattributes").write_text(
         "*.tape.json merge=rhinotape\n*.tape.json.gz merge=rhinotape\n",
         encoding="utf-8",

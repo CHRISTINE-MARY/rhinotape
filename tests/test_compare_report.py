@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 
 import pytest
@@ -181,15 +182,16 @@ def test_directory_pairing_gz_unpaired_zero_cost_and_renderers(tmp_path: Path) -
         ],
     ).save()
 
-    # Pair 2: 0 -> positive cost & latency, partial text similarity, pipe in filename
+    # Pair 2: 0 -> positive cost & latency, partial text similarity, pipe in filename on POSIX
+    pair2_name = "zero_to_paid" if os.name == "nt" else "zero|to_paid"
     Cassette(
-        path=base_dir / "zero|to_paid.tape.json",
+        path=base_dir / f"{pair2_name}.tape.json",
         interactions=[
             _mk_inter("b", model="local-llama", cost=0.0, latency=0.0, text="Hello world")
         ],
     ).save()
     Cassette(
-        path=cand_dir / "zero|to_paid.tape.json",
+        path=cand_dir / f"{pair2_name}.tape.json",
         interactions=[
             _mk_inter("b", model="gpt-4o-mini", cost=0.002, latency=50.0, text="Hello brave world")
         ],
@@ -202,7 +204,7 @@ def test_directory_pairing_gz_unpaired_zero_cost_and_renderers(tmp_path: Path) -
     report = compare_cassettes(base_dir, cand_dir)
     assert report.only_in_baseline == ["legacy_only"]
     assert report.only_in_candidate == ["new_only"]
-    assert [p.name for p in report.pairs] == ["flows/empty_text", "zero|to_paid"]
+    assert [p.name for p in report.pairs] == ["flows/empty_text", pair2_name]
     assert report.tool_drift_count == 1
 
     p_empty, p_inf = report.pairs
@@ -228,7 +230,7 @@ def test_directory_pairing_gz_unpaired_zero_cost_and_renderers(tmp_path: Path) -
     md = render_compare_markdown(report)
     assert "| Cassette |" in md
     # Unescaped pipes inside cell names/models must be escaped as \|
-    assert "zero\\|to_paid" in md
+    assert pair2_name.replace("|", "\\|") in md
     assert "m\\|base" in md
     assert "m\\|cand" in md
     assert "legacy_only" in md

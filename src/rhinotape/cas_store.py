@@ -820,8 +820,13 @@ def make_remote_blob_callbacks(
     **kwargs: Any,
 ) -> tuple[Callable[[str], bytes], Callable[[str, bytes], None]]:
     """Build `(get_blob, put_blob)` CAS callbacks for `http(s)://`, `s3://`, or `file://`."""
-    parsed = urlsplit(remote_uri.strip())
-    scheme = parsed.scheme.lower()
+    raw_uri = remote_uri.strip()
+    if re.match(r"^[A-Za-z]:[\\/]", raw_uri):
+        parsed = urlsplit("")
+        scheme = ""
+    else:
+        parsed = urlsplit(raw_uri)
+        scheme = parsed.scheme.lower()
 
     if scheme in {"http", "https"}:
         http_store = HTTPCassetteStore(remote_uri, transport=transport, **kwargs)
@@ -869,11 +874,15 @@ def make_remote_blob_callbacks(
     if scheme in {"", "file"}:
         if scheme == "file":
             raw_dir = unquote(parsed.path)
-            if parsed.netloc and parsed.netloc not in {"", "localhost"}:
+            if re.match(r"^[A-Za-z]:$", parsed.netloc):
+                raw_dir = f"{parsed.netloc}{raw_dir}"
+            elif parsed.netloc and parsed.netloc not in {"", "localhost"}:
                 raw_dir = f"//{parsed.netloc}{raw_dir}"
+            elif re.match(r"^/[A-Za-z]:", raw_dir):
+                raw_dir = raw_dir[1:]
             base_dir = Path(raw_dir).resolve()
         else:
-            base_dir = Path(remote_uri).resolve()
+            base_dir = Path(raw_uri).resolve()
 
         def _blob_path(digest: str) -> Path:
             rel_key = _blob_store_key(digest)
