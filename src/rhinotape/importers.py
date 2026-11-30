@@ -64,7 +64,9 @@ def _read_bounded_text(source: str | Path | bytes, *, label: str) -> str:
 
     if isinstance(source, str):
         stripped = source.lstrip()
-        if stripped.startswith(("{", "[")) or "\n" in source:
+        # An empty or whitespace-only string is (empty) content, never a path:
+        # Path("") resolves to the current directory.
+        if not stripped or stripped.startswith(("{", "[")) or "\n" in source:
             encoded_len = len(source.encode("utf-8"))
             if encoded_len > MAX_CASSETTE_BYTES:
                 raise CorruptCassetteError(
