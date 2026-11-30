@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
+from types import TracebackType
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlsplit, urlunsplit
 
@@ -160,6 +161,17 @@ class HTTPCassetteStore:
             merged_headers["Authorization"] = f"Bearer {bearer_token}"
         self._default_headers = merged_headers
         self._client = httpx.Client(timeout=timeout, transport=transport)
+
+    def __enter__(self) -> HTTPCassetteStore:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
 
     def close(self) -> None:
         self._client.close()
@@ -476,6 +488,17 @@ class S3CassetteStore:
         self._encryption_key = encryption_key
         self._client = httpx.Client(timeout=timeout, transport=transport)
 
+    def __enter__(self) -> S3CassetteStore:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
     def close(self) -> None:
         self._client.close()
 
@@ -693,6 +716,33 @@ class TieredCassetteStore:
         self.local = local
         self.remote = remote
         self.write_through = write_through
+        self._closed = False
+
+    def __enter__(self) -> TieredCassetteStore:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Close both closeable backends once, including if the first close fails."""
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            close_local = getattr(self.local, "close", None)
+            if callable(close_local):
+                close_local()
+        finally:
+            if self.remote is not self.local:
+                close_remote = getattr(self.remote, "close", None)
+                if callable(close_remote):
+                    close_remote()
 
     def exists(self, key: str) -> bool:
         norm = validate_store_key(key)
