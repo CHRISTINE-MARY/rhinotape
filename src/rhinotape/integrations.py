@@ -761,6 +761,18 @@ def _unittest_did_fail(test_case: Any) -> bool:
     return False
 
 
+def _unittest_was_skipped(test_case: Any) -> bool:
+    outcome = getattr(test_case, "_outcome", None)
+    result = getattr(outcome, "result", None)
+    # Python 3.10 stores skips on the outcome until after tearDown.
+    # Only a skip of the whole test suppresses the unused-interaction check.
+    return any(
+        isinstance(entry, tuple) and entry and entry[0] is test_case
+        for source in (outcome, result)
+        for entry in getattr(source, "skipped", ())
+    )
+
+
 class TapeTestCaseMixin:
     """Mixin for unittest.TestCase / Django TestCase managing per-test TapeSession lifecycle."""
 
@@ -820,6 +832,7 @@ class TapeTestCaseMixin:
                     and not test_failed
                     and session._is_replaying
                     and not session._is_recording
+                    and not _unittest_was_skipped(self)
                 ):
                     try:
                         session.assert_no_unused_interactions()

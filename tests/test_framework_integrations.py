@@ -13,8 +13,11 @@ import pytest
 
 from rhinotape import (
     Cassette,
+    Interaction,
     MemoryCassetteStore,
     ModelPrice,
+    RecordedRequest,
+    RecordedResponse,
     TapeAssertionError,
     TapeError,
     TapeMode,
@@ -594,6 +597,40 @@ def test_unittest_mixin_pass_failure_no_save_and_strict_unused(tmp_path: Path) -
     assert not res_strict.wasSuccessful()
     combined_trace = "\n".join(msg for _, msg in (*res_strict.errors, *res_strict.failures))
     assert "unused recorded interaction" in combined_trace
+
+
+@pytest.mark.parametrize("skip_entire_test", [True, False], ids=["whole-test", "subtest"])
+def test_unittest_mixin_strict_unused_with_skips(tmp_path: Path, skip_entire_test: bool) -> None:
+    request = RecordedRequest(
+        method="GET", url="https://example.com", headers={}, body=None, fingerprint="fp1"
+    )
+    response = RecordedResponse(status_code=200, headers={}, body={})
+    Cassette(
+        path=tmp_path / "SkippingCase__test_skip.tape.json",
+        interactions=[Interaction(request=request, response=response)],
+    ).save()
+
+    class SkippingCase(TapeTestCaseMixin, unittest.TestCase):
+        tape_dir = tmp_path
+        tape_mode = TapeMode.REPLAY
+        tape_strict_unused = True
+
+        def test_skip(self) -> None:
+            if skip_entire_test:
+                self.skipTest("not applicable")
+            with self.subTest():
+                self.skipTest("not applicable")
+            self.rhinotape.assert_call_count(0)
+
+    result = unittest.TestResult()
+    SkippingCase("test_skip").run(result)
+
+    assert len(result.skipped) == 1
+    assert result.wasSuccessful() is skip_entire_test
+    if not skip_entire_test:
+        combined_trace = "\n".join(msg for _, msg in (*result.errors, *result.failures))
+        assert "unused recorded interaction" in combined_trace
+    assert current_session() is None
 
 
 # --- 7. Global / Process-level Activation Handle ---------------------------
