@@ -32,6 +32,74 @@ from rhinotape.cli import main as cli_main
 pytest_plugins = ["pytester"]
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "encrypted.tape.json",
+        "encrypted.tape.json.gz",
+        "encrypted.tape.json.GZ",
+        "encrypted.tape.json.gz.enc",
+    ],
+)
+@pytest.mark.parametrize("algorithm", ["stdlib-etm-sha256", "auto"])
+def test_encrypted_envelope_loads_independently_of_gzip_suffix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, algorithm: str
+) -> None:
+    monkeypatch.delenv("RHINOTAPE_ENCRYPTION_KEY", raising=False)
+    path = tmp_path / name
+    key = "synthetic-file-encryption-key"
+    cassette = CassetteBuilder(path).add_openai_chat("sample", reply="stored response").build()
+    cassette.save(encryption_key=key, encryption_alg=algorithm)
+    raw = path.read_bytes()
+    assert is_encrypted_envelope(raw)
+    assert b"stored response" not in raw
+    expected = Cassette.from_bytes(raw, path=path, encryption_key=key)
+    assert Cassette.load(path, encryption_key=key).to_json() == expected.to_json()
+    assert expected.to_json() == cassette.to_json()
+    monkeypatch.setenv("RHINOTAPE_ENCRYPTION_KEY", key)
+    assert Cassette.load(path).to_json() == expected.to_json()
+    monkeypatch.delenv("RHINOTAPE_ENCRYPTION_KEY")
+    with pytest.raises(TapeError, match="Missing encryption key"):
+        Cassette.load(path)
+    with pytest.raises(CorruptCassetteError):
+        Cassette.load(path, encryption_key="wrong-key")
+    assert path.read_bytes() == raw
+
+    envelope = json.loads(raw)
+    tag = bytearray(base64.b64decode(envelope["tag"]))
+    tag[0] ^= 1
+    envelope["tag"] = base64.b64encode(tag).decode("ascii")
+    path.write_text(json.dumps(envelope), encoding="utf-8")
+    with pytest.raises(CorruptCassetteError):
+        Cassette.load(path, encryption_key=key)
+
+
+def test_encrypted_gzip_suffix_preserves_file_and_plaintext_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import rhinotape.cassette as cassette_mod
+
+    path = tmp_path / "bounded.tape.json.gz"
+    cassette = Cassette(path=path, metadata={"padding": "x" * 8192})
+    key = "synthetic-file-encryption-key"
+    cassette.save(encryption_key=key, encryption_alg="stdlib-etm-sha256")
+    raw_size = path.stat().st_size
+    assert raw_size < len(cassette.to_json().encode("utf-8"))
+    monkeypatch.setattr(cassette_mod, "MAX_CASSETTE_BYTES", raw_size - 1)
+    with pytest.raises(CorruptCassetteError, match="safety size limit"):
+        Cassette.load(path, encryption_key=key)
+    monkeypatch.setattr(cassette_mod, "MAX_CASSETTE_BYTES", raw_size + 1)
+    with pytest.raises(CorruptCassetteError, match="maximum allowed size"):
+        Cassette.load(path, encryption_key=key)
+
+
+def test_gzip_suffix_still_rejects_plain_json(tmp_path: Path) -> None:
+    path = tmp_path / "not-compressed.tape.json.gz"
+    path.write_text(Cassette(path=path).to_json(), encoding="utf-8")
+    with pytest.raises(CorruptCassetteError, match="Failed to read cassette"):
+        Cassette.load(path)
+
+
 def test_encrypt_decrypt_bytes_roundtrip_and_tamper_detection() -> None:
     plaintext = b'{"schema_version":2,"interactions":[]}\n'
     ct = encrypt_bytes(plaintext, "super-secret-passphrase", iterations=10_000)
@@ -136,16 +204,16 @@ def test_aes_256_gcm_optional_backend_behavior(monkeypatch: pytest.MonkeyPatch) 
             encrypt_bytes(plaintext, "gcm-key", alg="aes-256-gcm", iterations=10_000)
 
     # Simulate missing cryptography regardless of environment
-    import builtins
+    import rhinotape.crypto as crypto_mod
 
-    real_import = builtins.__import__
+    real_import = crypto_mod.importlib.import_module
 
-    def _block_crypto(name: str, *args: Any, **kwargs: Any) -> Any:
+    def _block_crypto(name: str, package: str | None = None) -> Any:
         if name.startswith("cryptography"):
             raise ImportError("blocked cryptography for test")
-        return real_import(name, *args, **kwargs)
+        return real_import(name, package)
 
-    monkeypatch.setattr(builtins, "__import__", _block_crypto)
+    monkeypatch.setattr(crypto_mod.importlib, "import_module", _block_crypto)
     with pytest.raises(TapeError, match="rhinotape\\[crypto\\]"):
         encrypt_bytes(plaintext, "gcm-key", alg="aes-256-gcm", iterations=10_000)
 
