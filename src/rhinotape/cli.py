@@ -301,7 +301,9 @@ def _cmd_summary(
         print(f"Error: directory not found: {directory}", file=sys.stderr)
         return 1
 
-    files = iter_cassette_files(directory)
+    single_file = directory.is_file()
+    base_directory = directory.parent if single_file else directory
+    files = [directory] if single_file else iter_cassette_files(directory)
     if not files:
         if as_json:
             print(json.dumps({"files": [], "errors": [], "totals": {}}, indent=2))
@@ -316,7 +318,7 @@ def _cmd_summary(
     grand_cost = 0.0
 
     for file_path in files:
-        rel = str(file_path.relative_to(directory))
+        rel = str(file_path.relative_to(base_directory))
         try:
             cassette = Cassette.load(file_path)
         except CorruptCassetteError as exc:
@@ -4142,14 +4144,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     p_summary = sub.add_parser(
-        "summary", help="Summarize all .tape.json cassettes under a directory."
+        "summary", help="Summarize a cassette file or all cassettes under a directory."
     )
     p_summary.add_argument(
         "directory",
         type=Path,
         nargs="?",
         default=Path("."),
-        help="Directory to scan (default: current directory).",
+        help="Cassette file or directory to scan (default: current directory).",
     )
     p_summary.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
     p_summary.add_argument(
