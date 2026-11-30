@@ -663,7 +663,7 @@ def _collect_json_diffs(
     out: list[str],
     max_paths: int,
 ) -> None:
-    if len(out) >= max_paths or recorded == incoming:
+    if len(out) >= max_paths:
         return
     if isinstance(recorded, dict) and isinstance(incoming, dict):
         for key in sorted(set(recorded) | set(incoming)):
@@ -685,7 +685,7 @@ def _collect_json_diffs(
                 return
             path = f"{prefix}[{idx}]" if prefix else f"[{idx}]"
             _collect_json_diffs(a, b, path, out, max_paths)
-    else:
+    elif recorded != incoming or isinstance(recorded, bool) != isinstance(incoming, bool):
         out.append(f"~ {prefix or '$'}")
 
 

@@ -106,3 +106,24 @@ def test_cli_diff_show_text_diff_and_summary_group_by_dir(
     table_out = capsys.readouterr().out
     assert "suite_a" in table_out
     assert "TOTAL (2 dirs)" in table_out
+
+
+@pytest.mark.parametrize(
+    ("recorded", "incoming", "expected"),
+    [
+        ({"stream": True}, {"stream": 1}, ["~ stream"]),
+        ({"stream": False}, {"stream": 0}, ["~ stream"]),
+        (
+            {"outer": {"stream": True}},
+            {"outer": {"stream": 1}},
+            ["~ outer.stream"],
+        ),
+        ({"items": [True]}, {"items": [1]}, ["~ items[0]"]),
+    ],
+)
+def test_json_diff_distinguishes_bool_from_int(
+    recorded: dict,
+    incoming: dict,
+    expected: list[str],
+) -> None:
+    assert summarize_json_diff(recorded, incoming) == expected
