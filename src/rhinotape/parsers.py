@@ -751,7 +751,9 @@ def _parse_openai_sse(
                     )
                 )
             continue
-        if ptype == "response.completed" and isinstance(payload.get("response"), dict):
+        if ptype in {"response.completed", "response.incomplete", "response.failed"} and isinstance(
+            payload.get("response"), dict
+        ):
             response = payload["response"]
             response = {**response, "model": _extract_model_name(response.get("model"), model)}
             summary = _parse_openai_json(url, request_body, response, custom_pricing)

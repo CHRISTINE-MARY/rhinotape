@@ -197,3 +197,77 @@ def test_anthropic_empty_input_delta_preserves_initial_arguments(
     )
     assert summary.tool_calls[0].arguments == expected
     assert summary.tool_calls[0].call_id == "synthetic-tool"
+
+
+@pytest.mark.parametrize(
+    "event_type", ["response.completed", "response.incomplete", "response.failed"]
+)
+@pytest.mark.parametrize("terminal_model", [None, "gpt-4o-mini"])
+def test_responses_terminal_events_preserve_usage_and_output(
+    event_type: str, terminal_model: str | None
+) -> None:
+    response = {
+        "output": [
+            {"type": "message", "content": [{"type": "output_text", "text": "Partial answer"}]},
+            {"type": "function_call", "name": "lookup", "call_id": "call_1", "arguments": "{}"},
+        ],
+        "usage": {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "input_tokens_details": {"cached_tokens": 10},
+            "output_tokens_details": {"reasoning_tokens": 5},
+        },
+    }
+    if terminal_model is not None:
+        response["model"] = terminal_model
+    stream = (
+        'data: {"type":"response.created","response":{"model":"gpt-4o-mini"}}\n\n'
+        'data: {"type":"response.output_text.delta","delta":"Partial answer"}\n\n'
+        f"data: {json.dumps({'type': event_type, 'response': response})}\n\n"
+    )
+    summary = parse_llm_interaction(
+        "https://api.openai.com/v1/responses",
+        None,
+        None,
+        stream_chunks=[stream],
+        content_type="text/event-stream",
+    )
+    assert summary.provider == "openai"
+    assert summary.model == "gpt-4o-mini"
+    assert summary.is_stream
+    assert summary.usage.input_tokens == 100
+    assert summary.usage.output_tokens == 20
+    assert summary.usage.total_tokens == 120
+    assert summary.usage.cached_input_tokens == 10
+    assert summary.usage.reasoning_tokens == 5
+    assert summary.estimated_cost_usd == pytest.approx((90 * 0.15 + 10 * 0.075 + 20 * 0.6) / 1e6)
+    assert summary.text == "Partial answer"
+    assert summary.tool_calls[0].name == "lookup"
+    assert summary.tool_calls[0].call_id == "call_1"
+    assert summary.tool_calls[0].arguments == {}
+
+
+@pytest.mark.parametrize(
+    "event_type", ["response.completed", "response.incomplete", "response.failed"]
+)
+def test_responses_terminal_events_without_usage_keep_streamed_content(event_type: str) -> None:
+    events = [
+        {"type": "response.created", "response": {"model": "gpt-4o-mini"}},
+        {"type": "response.output_text.delta", "delta": "Partial answer"},
+        {"type": "response.reasoning_summary_text.delta", "delta": "Working"},
+        {"type": event_type, "response": {"output": [], "usage": None}},
+    ]
+    stream = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+    summary = parse_llm_interaction(
+        "https://api.openai.com/v1/responses",
+        None,
+        None,
+        stream_chunks=[stream],
+        content_type="text/event-stream",
+    )
+    assert summary.model == "gpt-4o-mini"
+    assert summary.usage.total_tokens == 0
+    assert summary.estimated_cost_usd == 0
+    assert summary.text == "Partial answer"
+    assert summary.thinking == "Working"
+    assert summary.is_stream
