@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import httpx
+import pytest
 
 from rhinotape import (
     MATCH_PATH_AND_BODY,
@@ -115,6 +116,61 @@ def test_composable_matchers_unit() -> None:
     assert not match_any(match_json_subset(["temperature"]))(rec, inc)
 
 
+@pytest.mark.parametrize(
+    "recorded_body,incoming_body,keys,expected",
+    [
+        ("plain text", {"other": 1}, ["model"], False),
+        (None, None, ["model"], False),
+        ({}, {}, ["model"], False),
+        ({"model": None}, {}, ["model"], False),
+        ({}, {"model": None}, ["model"], False),
+        ({"model": None}, {"model": None}, ["model"], True),
+        ({"model": "a"}, {"model": "a"}, ["model"], True),
+        ({"model": "a"}, {"model": "b"}, ["model"], False),
+        ({"model": "a"}, {"model": "a"}, ["model", "missing"], False),
+        ({"nested": {}}, {"nested": {}}, ["nested.value"], False),
+        ({"items": []}, {"items": []}, ["items.0.id"], False),
+        ({"items": [{"id": 1}]}, {"items": []}, ["items.0.id"], False),
+        ({"items": [{"id": None}]}, {"items": [{"id": None}]}, ["items.0.id"], True),
+        ({"item": {"id": 1}}, {"item": {"id": 1, "extra": 2}}, ["item"], False),
+        ({"value": True}, {"value": 1}, ["value"], True),
+        ({}, {}, [], True),
+    ],
+)
+def test_match_json_subset_selected_paths(
+    recorded_body: object, incoming_body: object, keys: list[str], expected: bool
+) -> None:
+    assert match_json_subset(keys)(_req(body=recorded_body), _req(body=incoming_body)) is expected
+
+
+@pytest.mark.parametrize(
+    "recorded_body,incoming_body,expected",
+    [
+        ([{"id": 1}], [{"id": 1, "extra": 2}], True),
+        ({"items": [{"id": 1}]}, {"items": [{"id": 1, "extra": 2}]}, True),
+        ([[{"id": 1}]], [[{"id": 1, "extra": 2}]], True),
+        ([{"item": {"id": 1}}], [{"item": {"id": 1, "extra": 2}}], True),
+        ([{"id": 1}], [{"id": 2, "extra": 2}], False),
+        ([{"id": 1}], [{}], False),
+        ([{"id": 1}, {"id": 2}], [{"id": 2}, {"id": 1}], False),
+        ([{"id": 1}], [{"id": 1}, {"id": 2}], False),
+        ([{"id": 1}, {"id": 2}], [{"id": 1}], False),
+        ([], [], True),
+        ([], [{}], False),
+        ([1, 2], [1, 2], True),
+        ([1, 2], [1, 3], False),
+        ([True], [1], True),
+        ([None], [None], True),
+        ([{"id": 1}], {"id": 1}, False),
+        ([1], "1", False),
+    ],
+)
+def test_match_json_subset_lists_are_recursive_ordered_and_equal_length(
+    recorded_body: object, incoming_body: object, expected: bool
+) -> None:
+    assert match_json_subset()(_req(body=recorded_body), _req(body=incoming_body)) is expected
+
+
 def test_match_json_subset_end_to_end_in_tape_session(tmp_path: Path) -> None:
     cassette_path = tmp_path / "subset_e2e.tape.json"
     transport = httpx.MockTransport(
@@ -131,15 +187,23 @@ def test_match_json_subset_end_to_end_in_tape_session(tmp_path: Path) -> None:
         with httpx.Client(transport=transport) as client:
             client.post(
                 "https://api.openai.com/v1/chat/completions",
-                json={"model": "gpt-4o-mini"},
+                json={
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "hi"}],
+                },
             )
 
-    # Incoming request adds extra fields (trace_id, temperature) not present in recorded subset
+    # Extra fields at the root and inside messages do not change the recorded subset.
     with tape(cassette_path, mode=TapeMode.REPLAY, custom_matcher=match_json_subset()) as session:
         with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500))) as client:
             resp = client.post(
                 "https://api.openai.com/v1/chat/completions",
-                json={"model": "gpt-4o-mini", "trace_id": "abc-123", "temperature": 0.2},
+                json={
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "hi", "name": "caller"}],
+                    "trace_id": "abc-123",
+                    "temperature": 0.2,
+                },
             )
             assert resp.status_code == 200
             assert session.call_count == 1
