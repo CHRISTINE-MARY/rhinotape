@@ -900,7 +900,7 @@ class Cassette:
             with cassette_path.open("rb") as f:
                 magic = f.read(2)
                 f.seek(0)
-                if cassette_path.suffix.lower() == ".gz" or magic == _GZIP_MAGIC:
+                if magic == _GZIP_MAGIC:
                     with gzip.GzipFile(fileobj=f, mode="rb") as gz:
                         decompressed = gz.read(limit + 1)
                     if len(decompressed) > limit:
@@ -931,6 +931,8 @@ class Cassette:
                         text = decrypt_bytes(raw_bytes, encryption_key, max_bytes=limit).decode(
                             "utf-8"
                         )
+                    elif cassette_path.suffix.lower() == ".gz":
+                        text = _decompress_gzip_bounded(raw_bytes, max_bytes=limit).decode("utf-8")
                     else:
                         text = raw_bytes.decode("utf-8")
         except (CorruptCassetteError, TapeError):
