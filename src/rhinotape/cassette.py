@@ -119,6 +119,11 @@ def _meta_values_equal(a: Any, b: Any) -> bool:
     return bool(a == b)
 
 
+def _unsigned_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Shallow-copy metadata without a signature tied to the original cassette."""
+    return {key: value for key, value in metadata.items() if key != "signature"}
+
+
 def _index_interactions(interactions: list[Interaction]) -> dict[tuple[str, int], Interaction]:
     counts: dict[str, int] = {}
     indexed: dict[tuple[str, int], Interaction] = {}
@@ -284,7 +289,11 @@ def _decompress_gzip_bounded(raw_bytes: bytes, *, max_bytes: int | None = None) 
 
 @dataclass
 class Cassette:
-    """In-memory representation of a .tape.json or .tape.json.gz cassette file."""
+    """In-memory representation of a .tape.json or .tape.json.gz cassette file.
+
+    Derived cassettes omit inherited signatures; clone preserves unchanged signed content.
+    Call sign() explicitly to sign derived content.
+    """
 
     path: Path
     interactions: list[Interaction] = field(default_factory=list)
@@ -364,7 +373,7 @@ class Cassette:
         return cls(
             path=Path(output_path),
             interactions=[inter for _, inter in items],
-            metadata=merged_meta,
+            metadata=_unsigned_metadata(merged_meta),
         )
 
     @classmethod
@@ -468,7 +477,7 @@ class Cassette:
         seen_meta: set[str] = set()
         for meta_dict in (base.metadata, ours.metadata, theirs.metadata):
             for mk in meta_dict:
-                if mk not in seen_meta:
+                if mk != "signature" and mk not in seen_meta:
                     seen_meta.add(mk)
                     meta_keys.append(mk)
 
@@ -550,7 +559,7 @@ class Cassette:
             path=self.path,
             interactions=[i for i in self.interactions if predicate(i)],
             recorded_at=self.recorded_at,
-            metadata=dict(self.metadata),
+            metadata=_unsigned_metadata(self.metadata),
         )
 
     def slice(self, start: int | None = None, end: int | None = None) -> Cassette:
@@ -559,7 +568,7 @@ class Cassette:
             path=self.path,
             interactions=list(self.interactions[start:end]),
             recorded_at=self.recorded_at,
-            metadata=dict(self.metadata),
+            metadata=_unsigned_metadata(self.metadata),
         )
 
     def deduplicate(self) -> Cassette:
@@ -574,7 +583,7 @@ class Cassette:
             path=self.path,
             interactions=unique,
             recorded_at=self.recorded_at,
-            metadata=dict(self.metadata),
+            metadata=_unsigned_metadata(self.metadata),
         )
 
     def clone(self, new_path: str | Path) -> Cassette:
@@ -590,7 +599,7 @@ class Cassette:
         """Return a new Cassette at output_path branched from interactions[:fork_at]."""
         idx = _validate_fork_at(fork_at, max_len=len(self.interactions))
         dest = _validate_fork_output_path(output_path, param_name="output_path")
-        forked_meta = copy.deepcopy(self.metadata)
+        forked_meta = copy.deepcopy(_unsigned_metadata(self.metadata))
         forked_meta["forked_from"] = {"source": str(self.path), "fork_at": idx}
         return Cassette(
             path=dest,
@@ -657,7 +666,7 @@ class Cassette:
             path=self.path,
             interactions=sorted(self.interactions, key=sort_key, reverse=reverse),
             recorded_at=self.recorded_at,
-            metadata=dict(self.metadata),
+            metadata=_unsigned_metadata(self.metadata),
         )
 
     def validate(self) -> list[str]:

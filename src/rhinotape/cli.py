@@ -38,6 +38,7 @@ from rhinotape.cassette import (
     MERGE_DUPLICATE_STRATEGIES,
     MERGE_SORT_KEYS,
     Cassette,
+    _unsigned_metadata,
     cassette_json_schema,
     iter_cassette_files,
 )
@@ -2781,7 +2782,7 @@ def _cmd_split(
             path=out_path,
             interactions=[inter],
             recorded_at=cassette.recorded_at,
-            metadata=dict(cassette.metadata),
+            metadata=_unsigned_metadata(cassette.metadata),
         )
         part.save()
     print(f"Split {source} into {len(cassette.interactions)} cassette(s) under {output_dir}.")
