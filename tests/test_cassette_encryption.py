@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from rhinotape import (
     is_encrypted_envelope,
 )
 from rhinotape.cli import main as cli_main
+from rhinotape.models import ToolCall
 
 pytest_plugins = ["pytester"]
 
@@ -216,6 +218,32 @@ def test_aes_256_gcm_optional_backend_behavior(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(crypto_mod.importlib, "import_module", _block_crypto)
     with pytest.raises(TapeError, match="rhinotape\\[crypto\\]"):
         encrypt_bytes(plaintext, "gcm-key", alg="aes-256-gcm", iterations=10_000)
+
+
+def test_legacy_signed_null_tool_arguments_round_trip(tmp_path: Path) -> None:
+    key = "synthetic-legacy-signing-key"
+    cassette = (
+        CassetteBuilder(tmp_path / "legacy.tape.json")
+        .add_openai_chat("sample", reply="done")
+        .build()
+    )
+    interaction = cassette.interactions[0]
+    legacy_arguments: Any = None
+    legacy_call = ToolCall("lookup", legacy_arguments)
+    cassette.interactions[0] = replace(
+        interaction, llm=replace(interaction.llm, tool_calls=(legacy_call,))
+    )
+    signed_json = cassette.sign(key).to_json()
+
+    loaded = Cassette.from_json(signed_json)
+    arguments = loaded.interactions[0].llm.tool_calls[0].arguments
+    assert isinstance(arguments, dict)
+    assert arguments == {}
+    assert loaded.verify_signature(key)
+    assert loaded.to_json() == signed_json
+
+    arguments["limit"] = 2
+    assert not loaded.verify_signature(key)
 
 
 def test_cassette_load_save_signing_and_stores(
