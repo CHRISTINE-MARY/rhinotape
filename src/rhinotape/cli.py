@@ -1262,10 +1262,12 @@ def _cassette_stem(path: Path) -> str:
 def _is_cassette_referenced(stem: str, discovered_names: set[str]) -> bool:
     if stem in discovered_names:
         return True
-    for name in discovered_names:
-        if stem.startswith(f"{name}_"):
-            return True
-    return False
+    # The pytest plugin hashes sanitized names, including parameter IDs.
+    # A plain suffix may instead be the name of a different, deleted test.
+    base, _, digest = stem.rpartition("_")
+    if not re.fullmatch(r"[0-9a-f]{8}", digest):
+        return False
+    return base in discovered_names or any(base.startswith(f"{name}_") for name in discovered_names)
 
 
 def _cassette_timestamp(path: Path) -> datetime:
