@@ -18,6 +18,7 @@ from rhinotape.cassette import CASSETTE_EXTENSIONS, Cassette
 from rhinotape.grounding import verify_grounding
 from rhinotape.jsonschema_validator import load_json_schema, validate_json_schema
 from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeNotFoundError
+from rhinotape.parsers import strip_json_fence as _strip_json_fence
 from rhinotape.pricing import get_deprecation_notice
 
 __all__ = [
@@ -42,7 +43,6 @@ _FLOAT_RE = re.compile(
 )
 _SPECIAL_FLOAT_RE = re.compile(r"^[+-]?(?:inf|nan)$")
 _GLOB_CHARS = frozenset("*?[")
-_SINGLE_LINE_FENCE_RE = re.compile(r"^```[A-Za-z0-9_-]*\s+([\s\S]*?)\s*```$")
 _XML_FORBIDDEN_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
 _ALLOWED_TOP_KEYS = frozenset({"name", "defaults", "cases"})
@@ -841,18 +841,6 @@ def _validate_case_rules(rules: dict[str, Any]) -> dict[str, Any]:
                 f"max_calls ({validated['max_calls']})."
             )
     return validated
-
-
-def _strip_json_fence(raw_text: str) -> str:
-    stripped = raw_text.strip()
-    if stripped.startswith("```"):
-        lines = stripped.splitlines()
-        if len(lines) >= 2 and lines[-1].strip() == "```":
-            return "\n".join(lines[1:-1]).strip()
-        single_m = _SINGLE_LINE_FENCE_RE.match(stripped)
-        if single_m:
-            return single_m.group(1).strip()
-    return stripped
 
 
 def _max_consecutive_tool_run(interactions: list[Interaction]) -> tuple[int, str]:

@@ -29,6 +29,7 @@ from rhinotape.models import (
     TapeError,
 )
 from rhinotape.parsers import parse_llm_interaction, split_sse_chunks
+from rhinotape.parsers import strip_json_fence as _strip_json_fence
 from rhinotape.scrubbing import fingerprint_request, scrub_headers
 
 __all__ = [
@@ -191,15 +192,6 @@ def _encode_request_bytes(body: Any, encoding: str) -> bytes:
     if encoding == "base64" and isinstance(body, str):
         return base64.b64decode(body)
     return str(body).encode("utf-8")
-
-
-def _strip_json_fence(raw_text: str) -> str:
-    stripped = raw_text.strip()
-    if stripped.startswith("```"):
-        lines = stripped.splitlines()
-        if len(lines) >= 2 and lines[-1].strip() == "```":
-            return "\n".join(lines[1:-1]).strip()
-    return stripped
 
 
 def run_shadow_replay(
