@@ -243,7 +243,7 @@ def test_with_marker():
         tapes_dir / "test_agent" / "custom_named_tape.tape.json", recorded_at=old_ts
     )
     orphan_recent = _write_cassette(
-        tapes_dir / "orphan_dir" / "test_deleted_recently.tape.json", recorded_at=recent_ts
+        tapes_dir / "orphan_dir" / "test_keep_me_old.tape.json", recorded_at=recent_ts
     )
     orphan_old = _write_cassette(
         tapes_dir / "orphan_old_dir" / "test_deleted_long_ago.tape.json", recorded_at=old_ts
