@@ -13,7 +13,7 @@ import re
 import tempfile
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -29,6 +29,7 @@ from rhinotape.crypto import (
     verify_canonical_signature,
 )
 from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeNotFoundError
+from rhinotape.pricing import ModelPrice, estimate_cost_usd
 
 SCHEMA_VERSION = 2
 CASSETTE_EXTENSIONS: tuple[str, ...] = (
@@ -582,6 +583,31 @@ class Cassette:
         return Cassette(
             path=self.path,
             interactions=unique,
+            recorded_at=self.recorded_at,
+            metadata=_unsigned_metadata(self.metadata),
+        )
+
+    def reprice(self, custom_pricing: dict[str, ModelPrice] | None = None) -> Cassette:
+        """Return an unsigned copy with costs recomputed from recorded usage."""
+        interactions = []
+        for interaction in self.interactions:
+            llm = interaction.llm
+            if llm.model:
+                usage = llm.usage
+                cost = estimate_cost_usd(
+                    llm.model,
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    custom_pricing,
+                    cached_input_tokens=usage.cached_input_tokens,
+                    cache_creation_tokens=usage.cache_creation_tokens,
+                )
+                interaction = replace(interaction, llm=replace(llm, estimated_cost_usd=cost))
+            interactions.append(interaction)
+
+        return Cassette(
+            path=self.path,
+            interactions=interactions,
             recorded_at=self.recorded_at,
             metadata=_unsigned_metadata(self.metadata),
         )

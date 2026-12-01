@@ -9,6 +9,7 @@ import fnmatch
 import functools
 import hashlib
 import json
+import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
@@ -245,10 +246,24 @@ def decode_body_with_encoding(raw_bytes: bytes) -> tuple[Any, str]:
         return base64.b64encode(raw_bytes).decode("ascii"), "base64"
 
     try:
-        parsed = json.loads(text)
-    except json.JSONDecodeError:
+        parsed = json.loads(text, parse_constant=_reject_nonfinite, parse_float=_finite_float)
+    except ValueError:  # includes json.JSONDecodeError
+        # Not strict JSON (RFC 8259 has no NaN/Infinity, and a float such
+        # as 1e999 overflows to inf): keep the body as text, so the
+        # cassette stays loadable and replays the original bytes.
         return text, "text"
     return parsed, "json"
+
+
+def _reject_nonfinite(constant: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant {constant!r}")
+
+
+def _finite_float(literal: str) -> float:
+    value = float(literal)
+    if not math.isfinite(value):
+        raise ValueError(f"JSON number {literal!r} overflows to a non-finite float")
+    return value
 
 
 def encode_body_with_encoding(body: Any, encoding: str) -> bytes:
