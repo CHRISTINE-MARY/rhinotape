@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Print a clean error and exit 1 for an invalid `--match-on` in `heal` or an unknown `--redact-pii` preset in `mcp-proxy`, `import` and `dataset`, instead of an uncaught `ValueError` traceback (#73).
 - Strip single-line Markdown fences around JSON (```` ```json {"ok": true}``` ```` and ```` ```{"ok": true}``` ````) in `assert_json_output()`, the eval runner, rubric and shadow replay, which now share one helper (#69).
 - Record response bodies that contain `NaN`, `Infinity` or an overflowing number such as `1e999` as text instead of JSON, so the saved cassette loads and replays the original bytes (#67).
 - Return an empty cassette when `import_trace(..., fmt="auto")` or `import_from_jsonl()` gets an empty or whitespace-only trace, instead of reading the current directory as a file (#43).
