@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 from typing import Any
@@ -324,3 +325,84 @@ def test_import_from_jsonl_treats_empty_string_as_content(tmp_path: Path, conten
     cassette = import_from_jsonl(content, output_path=tmp_path / "out.tape.json")
 
     assert cassette.interactions == []
+
+
+def test_import_from_har_parses_base64_sse_and_ndjson_streams() -> None:
+    sse_raw = (
+        'data: {"id":"1","model":"gpt-4o-mini","choices":[{"delta":{"content":"hi"}}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+    ndjson_raw = '{"model":"llama3.2","message":{"content":"ok"},"done":true}\n'
+    har = {
+        "log": {
+            "entries": [
+                {
+                    "request": {
+                        "method": "POST",
+                        "url": "https://api.openai.com/v1/chat/completions",
+                        "headers": [],
+                    },
+                    "response": {
+                        "status": 200,
+                        "headers": [],
+                        "content": {
+                            "mimeType": "text/event-stream",
+                            "text": base64.b64encode(sse_raw.encode("utf-8")).decode("ascii"),
+                            "encoding": "base64",
+                        },
+                    },
+                },
+                {
+                    "request": {
+                        "method": "POST",
+                        "url": "https://ollama.local/api/chat",
+                        "headers": [],
+                    },
+                    "response": {
+                        "status": 200,
+                        "headers": [],
+                        "content": {
+                            "mimeType": "application/x-ndjson",
+                            "text": base64.b64encode(ndjson_raw.encode("utf-8")).decode("ascii"),
+                            "encoding": "base64",
+                        },
+                    },
+                },
+                {
+                    "request": {
+                        "method": "POST",
+                        "url": "https://api.openai.com/v1/chat/completions",
+                        "headers": [],
+                    },
+                    "response": {
+                        "status": 200,
+                        "headers": [],
+                        "content": {
+                            "mimeType": "text/event-stream",
+                            "text": base64.b64encode(b"\xff\xfe").decode("ascii"),
+                            "encoding": "base64",
+                        },
+                    },
+                },
+            ]
+        }
+    }
+
+    cassette = import_from_har(json.dumps(har))
+
+    sse_resp = cassette.interactions[0].response
+    assert sse_resp.body_encoding == "stream"
+    assert sse_resp.body is None
+    assert sse_resp.stream_chunks == (
+        'data: {"id":"1","model":"gpt-4o-mini","choices":[{"delta":{"content":"hi"}}]}\n\n',
+        "data: [DONE]\n\n",
+    )
+
+    ndjson_resp = cassette.interactions[1].response
+    assert ndjson_resp.body_encoding == "stream"
+    assert ndjson_resp.body is None
+    assert ndjson_resp.stream_chunks == (ndjson_raw,)
+
+    invalid_utf8_resp = cassette.interactions[2].response
+    assert invalid_utf8_resp.body_encoding == "base64"
+    assert invalid_utf8_resp.stream_chunks is None

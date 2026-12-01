@@ -252,23 +252,38 @@ def import_from_har(
         resp_encoding = "empty"
         if resp_text is not None and str(resp_text) != "":
             text_str = str(resp_text)
+            raw_resp_bytes: bytes | None = None
+            stream_text: str | None = text_str
             if resp_enc_flag == "base64":
                 try:
                     raw_resp_bytes = base64.b64decode(text_str)
-                    resp_body, resp_encoding = decode_body_with_encoding(raw_resp_bytes)
                 except (ValueError, TypeError):
                     resp_body = text_str
                     resp_encoding = "base64"
-            elif "text/event-stream" in lower_mime:
-                chunks = split_sse_chunks(text_str)
-                stream_chunks = tuple(chunks) if chunks else (text_str,)
-                resp_encoding = "stream"
-            elif "application/x-ndjson" in lower_mime or "application/ndjson" in lower_mime:
-                lines = [ln + "\n" for ln in text_str.splitlines() if ln.strip()]
-                stream_chunks = tuple(lines) if lines else (text_str,)
-                resp_encoding = "stream"
-            else:
-                resp_body, resp_encoding = decode_body_with_encoding(text_str.encode("utf-8"))
+                    stream_text = None
+                else:
+                    try:
+                        stream_text = raw_resp_bytes.decode("utf-8")
+                    except UnicodeDecodeError:
+                        stream_text = None
+                        resp_body, resp_encoding = decode_body_with_encoding(raw_resp_bytes)
+
+            if stream_text is not None:
+                if "text/event-stream" in lower_mime:
+                    chunks = split_sse_chunks(stream_text)
+                    stream_chunks = tuple(chunks) if chunks else (stream_text,)
+                    resp_encoding = "stream"
+                elif "application/x-ndjson" in lower_mime or "application/ndjson" in lower_mime:
+                    lines = [ln + "\n" for ln in stream_text.splitlines() if ln.strip()]
+                    stream_chunks = tuple(lines) if lines else (stream_text,)
+                    resp_encoding = "stream"
+                else:
+                    payload_bytes = (
+                        raw_resp_bytes
+                        if raw_resp_bytes is not None
+                        else stream_text.encode("utf-8")
+                    )
+                    resp_body, resp_encoding = decode_body_with_encoding(payload_bytes)
 
         raw_time = entry.get("time", 0.0)
         latency_ms = float(raw_time) if isinstance(raw_time, (int, float)) else 0.0
