@@ -70,6 +70,23 @@ _BEDROCK_SSE_EVENTS: frozenset[str] = frozenset(
 )
 
 
+# A Markdown code fence around JSON: an optional info string (``json``,
+# ``jsonc``...) that must be followed by whitespace or the start of a JSON
+# object/array, then the body, then the closing fence. Works for single-line
+# fences (```json {"ok": true}```, ```{"ok": true}```) and multi-line ones.
+_JSON_FENCE_RE = re.compile(r"^```(?:[A-Za-z0-9_+.-]+(?=[\s\[{]))?\s*([\s\S]*?)\s*```$")
+
+
+def strip_json_fence(raw_text: str) -> str:
+    """Return ``raw_text`` stripped, without a surrounding Markdown code fence."""
+    stripped = raw_text.strip()
+    if stripped.startswith("```"):
+        m = _JSON_FENCE_RE.match(stripped)
+        if m:
+            return m.group(1).strip()
+    return stripped
+
+
 def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from rhinotape.cassette import Cassette
+from rhinotape.parsers import strip_json_fence as _strip_json_fence
 
 __all__ = [
     "HEDGING_PHRASES",
@@ -30,7 +31,6 @@ HEDGING_PHRASES: tuple[str, ...] = (
     "i cannot fulfill",
     "i'm sorry, but as an ai",
 )
-_SINGLE_FENCE_RE = re.compile(r"^```[A-Za-z0-9_-]*\s+([\s\S]*?)\s*```$")
 
 
 @dataclass(frozen=True)
@@ -103,18 +103,6 @@ class RubricReport:
             "criteria": [c.to_dict() for c in self.criteria],
             "passed": self.passed,
         }
-
-
-def _strip_json_fence(raw_text: str) -> str:
-    stripped = raw_text.strip()
-    if stripped.startswith("```"):
-        lines = stripped.splitlines()
-        if len(lines) >= 2 and lines[-1].strip() == "```":
-            return "\n".join(lines[1:-1]).strip()
-        m = _SINGLE_FENCE_RE.match(stripped)
-        if m:
-            return m.group(1).strip()
-    return stripped
 
 
 def _eval_criterion(

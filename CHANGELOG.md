@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Strip single-line Markdown fences around JSON (```` ```json {"ok": true}``` ```` and ```` ```{"ok": true}``` ````) in `assert_json_output()`, the eval runner, rubric and shadow replay, which now share one helper (#69).
 - Return an empty cassette when `import_trace(..., fmt="auto")` or `import_from_jsonl()` gets an empty or whitespace-only trace, instead of reading the current directory as a file (#43).
 - Preserve initial Anthropic tool arguments when streaming deltas contain only empty JSON fragments.
 

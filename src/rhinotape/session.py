@@ -65,7 +65,7 @@ from rhinotape.models import (
     compute_ttft_from_chunks,
     is_meaningful_stream_chunk,
 )
-from rhinotape.parsers import parse_llm_interaction, redact_stream_chunks
+from rhinotape.parsers import parse_llm_interaction, redact_stream_chunks, strip_json_fence
 from rhinotape.pricing import ModelPrice
 from rhinotape.requests_adapter import acquire_requests_patch, release_requests_patch
 from rhinotape.scrubbing import (
@@ -2939,11 +2939,7 @@ class TapeSession:
                 f"call_index {call_index} out of range for {len(interactions)} interaction(s)."
             ) from exc
 
-        raw_text = target.llm.text.strip()
-        if raw_text.startswith("```"):
-            lines = raw_text.splitlines()
-            if len(lines) >= 2 and lines[-1].strip() == "```":
-                raw_text = "\n".join(lines[1:-1]).strip()
+        raw_text = strip_json_fence(target.llm.text)
         try:
             parsed = json.loads(raw_text)
         except json.JSONDecodeError as exc:
