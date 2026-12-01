@@ -3568,9 +3568,13 @@ def _cmd_heal(
         print(f"Error: path not found: {target}", file=sys.stderr)
         return 1
 
-    eff_match_on = (
-        validate_match_on(_parse_csv_flags(match_on or [])) if match_on else DEFAULT_MATCH_ON
-    )
+    try:
+        eff_match_on = (
+            validate_match_on(_parse_csv_flags(match_on or [])) if match_on else DEFAULT_MATCH_ON
+        )
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     eff_fields = _parse_csv_flags(ignore_fields or [])
     eff_qparams = _parse_csv_flags(ignore_query_params or [])
     eff_headers = _parse_csv_flags(match_headers or [])
@@ -3619,6 +3623,16 @@ def _cmd_heal(
     return 0
 
 
+def _pii_presets_invalid(effective_pii: bool | list[str]) -> bool:
+    """Print an error and return True when --redact-pii names an unknown preset."""
+    try:
+        resolve_pii_patterns(effective_pii)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return True
+    return False
+
+
 def _cmd_mcp_proxy(
     tape_path: Path,
     command: list[str],
@@ -3637,6 +3651,8 @@ def _cmd_mcp_proxy(
     else:
         parsed_pii = [p.strip() for p in redact_pii.split(",") if p.strip()]
         effective_pii = parsed_pii if parsed_pii else True
+    if _pii_presets_invalid(effective_pii):
+        return 1
 
     with MCPStdioProxy(
         tape_path,
@@ -3778,6 +3794,8 @@ def _cmd_import(
     else:
         parsed_pii = [p.strip() for p in redact_pii.split(",") if p.strip()]
         effective_pii = parsed_pii if parsed_pii else True
+    if _pii_presets_invalid(effective_pii):
+        return 1
 
     cassette = import_trace(
         source,
@@ -3821,6 +3839,8 @@ def _cmd_dataset(
 ) -> int:
     """Extract fine-tuning SFT or DPO preference datasets from recorded cassettes."""
     effective_pii = _parse_redact_pii_flag(redact_pii)
+    if _pii_presets_invalid(effective_pii):
+        return 1
     if fmt == "dpo":
         if rejected is None:
             print("Error: --rejected <path> is required when --format dpo.", file=sys.stderr)
