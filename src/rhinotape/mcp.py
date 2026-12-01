@@ -7,7 +7,7 @@ import json
 import subprocess
 import sys
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
@@ -44,7 +44,7 @@ __all__ = [
     "rewrite_mcp_interaction_id",
 ]
 
-ReplayHook = Any
+ReplayHook = Callable[[Interaction, int], Interaction | None]
 
 
 def _ids_equal(a: Any, b: Any) -> bool:
@@ -439,7 +439,12 @@ def _match_arguments_subset(actual: dict[str, Any], expected: dict[str, Any]) ->
 
 
 class MCPStdioProxy:
-    """Record/replay proxy for line-delimited JSON-RPC 2.0 MCP stdio servers."""
+    """Record/replay proxy for line-delimited JSON-RPC 2.0 MCP stdio servers.
+
+    ``on_replay`` can replace each replayed interaction after rewriting its
+    JSON-RPC ID. ``allow_playback_repeats`` reuses the last matching recording
+    once the earlier matches have been played in order.
+    """
 
     def __init__(
         self,
@@ -451,6 +456,8 @@ class MCPStdioProxy:
         cwd: str | Path | None = None,
         redact_pii: bool | str | Iterable[str] = False,
         encryption_key: str | bytes | None = None,
+        on_replay: ReplayHook | None = None,
+        allow_playback_repeats: bool = False,
     ) -> None:
         self.cassette_path = Path(cassette_path)
         self.command: tuple[str, ...] | None = tuple(command) if command is not None else None
@@ -460,6 +467,8 @@ class MCPStdioProxy:
         self.redact_pii = redact_pii
         self._redact_patterns = resolve_pii_patterns(redact_pii)
         self.encryption_key = encryption_key
+        self.on_replay = on_replay
+        self.allow_playback_repeats = allow_playback_repeats
 
         self._prepared = False
         self._closed = False
@@ -473,6 +482,7 @@ class MCPStdioProxy:
         self._recorded: list[Interaction] = []
         self._interactions: list[Interaction] = []
         self._matcher = match_mcp_jsonrpc(ignore_rpc_id=True, match_url=True)
+        self._replay_call_seq = 0
 
     def _prepare(self) -> None:
         if self._prepared:
@@ -542,6 +552,37 @@ class MCPStdioProxy:
     def mcp_tool_calls(self) -> tuple[MCPToolCall, ...]:
         return extract_mcp_tool_calls(self._interactions)
 
+    def _replay_line(self, incoming: RecordedRequest, message: Any) -> str | None:
+        for position, (_, candidate) in enumerate(self._loaded_remaining):
+            if not self._matcher(candidate.request, incoming):
+                continue
+
+            interaction = candidate
+            if isinstance(message, dict) and "id" in message:
+                interaction = rewrite_mcp_interaction_id(candidate, message["id"])
+
+            call_index = self._replay_call_seq
+            self._replay_call_seq += 1
+            if self.on_replay is not None:
+                replacement = self.on_replay(copy.deepcopy(interaction), call_index)
+                if replacement is not None:
+                    if not isinstance(replacement, Interaction):
+                        raise TypeError(
+                            f"on_replay callback must return Interaction or None, "
+                            f"got {type(replacement).__name__}"
+                        )
+                    interaction = replacement
+
+            reply = json.dumps(interaction.response.body, ensure_ascii=False)
+            if not self.allow_playback_repeats or any(
+                self._matcher(later.request, incoming)
+                for _, later in self._loaded_remaining[position + 1 :]
+            ):
+                self._loaded_remaining.pop(position)
+            self._interactions.append(interaction)
+            return reply
+        return None
+
     def handle_line(self, line: str) -> str | None:
         """Process one NDJSON JSON-RPC 2.0 stdio line; return response JSON line or None."""
         self._prepare()
@@ -599,21 +640,9 @@ class MCPStdioProxy:
         )
 
         if self._is_replaying:
-            matched_pos: int | None = None
-            matched_inter: Interaction | None = None
-            for pos, (_, candidate) in enumerate(self._loaded_remaining):
-                if self._matcher(candidate.request, incoming_req):
-                    matched_pos = pos
-                    matched_inter = candidate
-                    break
-            if matched_pos is not None and matched_inter is not None:
-                self._loaded_remaining.pop(matched_pos)
-                if isinstance(msg, dict) and "id" in msg:
-                    replayed = rewrite_mcp_interaction_id(matched_inter, msg["id"])
-                else:
-                    replayed = matched_inter
-                self._interactions.append(replayed)
-                return json.dumps(replayed.response.body, ensure_ascii=False)
+            replayed = self._replay_line(incoming_req, msg)
+            if replayed is not None:
+                return replayed
 
             if not self._is_recording:
                 closest = find_closest_request(incoming_req, self._all_loaded_requests)

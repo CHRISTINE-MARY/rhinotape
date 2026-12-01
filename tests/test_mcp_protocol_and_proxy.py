@@ -379,6 +379,71 @@ def test_mcp_stdio_proxy_record_pii_encryption_and_replay(tmp_path: Path) -> Non
             bad.handle_line(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}))
 
 
+def _stdio_exchange(
+    method: str, result: dict[str, Any], *, params: dict[str, Any] | None = None
+) -> Interaction:
+    request: dict[str, Any] = {"jsonrpc": "2.0", "id": 1, "method": method}
+    if params is not None:
+        request["params"] = params
+    return Interaction(
+        request=RecordedRequest(
+            method="POST",
+            url=f"mcp://stdio/{method}",
+            headers={"content-type": "application/json"},
+            body=request,
+            fingerprint=f"stdio-{method}",
+            body_encoding="json",
+        ),
+        response=RecordedResponse(
+            status_code=200,
+            headers={"content-type": "application/json"},
+            body={"jsonrpc": "2.0", "id": 1, "result": result},
+            body_encoding="json",
+        ),
+    )
+
+
+def test_mcp_stdio_proxy_replays_tool_failure(tmp_path: Path) -> None:
+    path = tmp_path / "tool.tape.json"
+    params = {"name": "lookup", "arguments": {"q": "example"}}
+    recorded = _stdio_exchange("tools/call", {"content": []}, params=params)
+    Cassette(path, interactions=[recorded]).save()
+    original = path.read_bytes()
+
+    hook = fail_mcp_tool("lookup", code=-32099, message="injected failure")
+    with MCPStdioProxy(path, mode="replay", on_replay=hook) as proxy:
+        reply = proxy.handle_line(
+            json.dumps({"jsonrpc": "2.0", "id": "live", "method": "tools/call", "params": params})
+        )
+        assert reply is not None
+        assert json.loads(reply) == {
+            "jsonrpc": "2.0",
+            "id": "live",
+            "error": {"code": -32099, "message": "injected failure"},
+        }
+        assert proxy.mcp_tool_calls[0].is_error
+
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("method", "result"), [("tools/list", {"tools": [{"name": "lookup"}]}), ("ping", {})]
+)
+def test_mcp_stdio_proxy_repeats_playback(
+    tmp_path: Path, method: str, result: dict[str, Any]
+) -> None:
+    path = tmp_path / "repeat.tape.json"
+    Cassette(path, interactions=[_stdio_exchange(method, result)]).save()
+
+    with MCPStdioProxy(path, mode="replay", allow_playback_repeats=True) as proxy:
+        for request_id in ("first", "second", "third"):
+            reply = proxy.handle_line(
+                json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method})
+            )
+            assert reply is not None
+            assert json.loads(reply) == {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+
 def test_mcp_proxy_cli_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     tape_path = tmp_path / "cli_stdio.tape.json"
     stdin_record = io.StringIO(
