@@ -188,11 +188,14 @@ class ToolCall:
     name: str
     arguments: dict[str, Any] | str = field(default_factory=dict)
     call_id: str | None = None
+    _arguments_were_null: bool = field(default=False, repr=False, compare=False, kw_only=True)
 
     def to_dict(self) -> dict[str, Any]:
+        # Preserve the serialized value covered by legacy cassette signatures.
+        arguments = None if self._arguments_were_null and self.arguments == {} else self.arguments
         return {
             "name": self.name,
-            "arguments": self.arguments,
+            "arguments": arguments,
             "call_id": self.call_id,
         }
 
@@ -201,10 +204,12 @@ class ToolCall:
         if not isinstance(data, dict):
             raise TypeError(f"ToolCall must be a dict, got {type(data).__name__}")
         raw_call_id = data.get("call_id")
+        raw_arguments = data.get("arguments", {})
         return cls(
             name=str(data["name"]),
-            arguments=data.get("arguments", {}),
+            arguments={} if raw_arguments is None else raw_arguments,
             call_id=None if raw_call_id is None else str(raw_call_id),
+            _arguments_were_null=raw_arguments is None,
         )
 
 
@@ -348,6 +353,7 @@ class RecordedRequest:
         if not isinstance(data, dict):
             raise TypeError(f"RecordedRequest must be a dict, got {type(data).__name__}")
         body = data.get("body")
+        raw_encoding = data.get("body_encoding")
         default_enc = (
             "empty" if body is None else ("json" if isinstance(body, (dict, list)) else "text")
         )
@@ -357,7 +363,7 @@ class RecordedRequest:
             headers=_validate_headers(data.get("headers")),
             body=body,
             fingerprint=str(data["fingerprint"]),
-            body_encoding=str(data.get("body_encoding", default_enc)),
+            body_encoding=default_enc if raw_encoding is None else str(raw_encoding),
         )
 
 
@@ -390,6 +396,7 @@ class RecordedResponse:
         if not isinstance(data, dict):
             raise TypeError(f"RecordedResponse must be a dict, got {type(data).__name__}")
         body = data.get("body")
+        raw_encoding = data.get("body_encoding")
         raw_chunks = data.get("stream_chunks")
         if raw_chunks is not None and not isinstance(raw_chunks, (list, tuple)):
             raise TypeError("stream_chunks must be a list or None")
@@ -423,7 +430,7 @@ class RecordedResponse:
             status_code=_require_int(data["status_code"], "status_code"),
             headers=_validate_headers(data.get("headers")),
             body=body,
-            body_encoding=str(data.get("body_encoding", default_enc)),
+            body_encoding=default_enc if raw_encoding is None else str(raw_encoding),
             stream_chunks=chunks,
             chunk_delays_ms=chunk_delays_ms,
         )

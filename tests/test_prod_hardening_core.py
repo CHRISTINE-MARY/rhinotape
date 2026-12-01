@@ -43,6 +43,7 @@ from rhinotape.models import (
     LLMCallSummary,
     RecordedRequest,
     RecordedResponse,
+    ToolCall,
     Usage,
 )
 from rhinotape.requests_adapter import _ReplayRequestsRaw
@@ -505,6 +506,62 @@ def test_models_reject_bool_for_int_and_validate_headers() -> None:
     )
     with pytest.raises(CorruptCassetteError):
         Cassette.from_json(bad_cassette_json)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [(None, {}), ("", ""), ({"limit": 2}, {"limit": 2})],
+)
+def test_tool_call_from_dict_defaults_only_null_arguments(
+    arguments: dict[str, Any] | str | None, expected: dict[str, Any] | str
+) -> None:
+    assert ToolCall.from_dict({"name": "lookup", "arguments": arguments}).arguments == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "chunks", "encoding", "request_encoding", "response_encoding"),
+    [
+        (None, None, None, "empty", "empty"),
+        ([], None, None, "json", "json"),
+        ("hello", None, None, "text", "text"),
+        (None, ["data: sample\n\n"], None, "empty", "stream"),
+        ("aGk=", None, "base64", "base64", "base64"),
+    ],
+)
+def test_cassette_defaults_null_body_encodings(
+    body: Any,
+    chunks: list[str] | None,
+    encoding: str | None,
+    request_encoding: str,
+    response_encoding: str,
+) -> None:
+    raw = json.dumps(
+        {
+            "schema_version": 2,
+            "interactions": [
+                {
+                    "request": {
+                        "method": "POST",
+                        "url": "https://x.test",
+                        "fingerprint": "fp",
+                        "body": body,
+                        "body_encoding": encoding,
+                    },
+                    "response": {
+                        "status_code": 200,
+                        "body": body,
+                        "body_encoding": encoding,
+                        "stream_chunks": chunks,
+                    },
+                }
+            ],
+        }
+    )
+    cassette = Cassette.from_json(raw)
+    interaction = cassette.interactions[0]
+    assert interaction.request.body_encoding == request_encoding
+    assert interaction.response.body_encoding == response_encoding
+    assert cassette.validate() == []
 
 
 # ===========================================================================
