@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from rhinotape.models import (
     RecordedResponse,
     Usage,
 )
+from rhinotape.pricing import ModelPrice
 
 
 def _mk_inter(
@@ -59,6 +61,43 @@ def test_wave19_cassette_filter_slice_and_deduplicate(tmp_path: Path) -> None:
     assert [i.request.fingerprint for i in sliced.interactions] == ["a", "b"]
     deduped = c.deduplicate()
     assert [i.request.fingerprint for i in deduped.interactions] == ["a", "b"]
+
+
+def test_cassette_reprice_preserves_recorded_calls(tmp_path: Path) -> None:
+    call = _mk_inter("priced", tokens=1_000_000, cost=9.0)
+    unknown = replace(call, llm=replace(call.llm, model=None))
+    cassette = Cassette(
+        path=tmp_path / "priced.tape.json",
+        interactions=[call, unknown],
+        recorded_at="2025-01-01T00:00:00Z",
+        metadata={"suite": "unit"},
+    )
+
+    repriced = cassette.reprice()
+
+    assert repriced is not cassette
+    assert repriced.path == cassette.path
+    assert repriced.recorded_at == cassette.recorded_at
+    assert repriced.metadata == cassette.metadata
+    assert repriced.interactions == [
+        replace(call, llm=replace(call.llm, estimated_cost_usd=0.15)),
+        unknown,
+    ]
+    assert cassette.interactions == [call, unknown]
+
+
+def test_cassette_reprice_uses_overrides_and_cached_usage(tmp_path: Path) -> None:
+    call = _mk_inter("cached")
+    call = replace(
+        call,
+        llm=replace(call.llm, usage=Usage(1_000_000, 500_000, 200_000, 100_000)),
+    )
+    cassette = Cassette(path=tmp_path / "cached.tape.json", interactions=[call])
+    pricing = {
+        "gpt-4o-mini": ModelPrice(2, 4, cached_input_per_million=1, cache_write_per_million=3)
+    }
+
+    assert cassette.reprice(pricing).interactions[0].llm.estimated_cost_usd == pytest.approx(3.9)
 
 
 def test_wave20_cli_split(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
