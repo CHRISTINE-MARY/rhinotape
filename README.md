@@ -225,6 +225,7 @@ rhinotape pricing --filter claude
 # Auto-generate pytest regression tests & run A/B model migration reports
 rhinotape gen-test tests/tapes/agent.tape.json -o tests/test_agent_generated.py
 rhinotape compare tapes_gpt4o/ tapes_gpt41_mini/ --markdown --min-similarity 0.85 --fail-on-tool-drift
+rhinotape compare tapes_gpt4o/ tapes_gpt41_mini/ --json -o artifacts/comparison.json
 
 # CI verification, secret/PII/staleness/deprecation gates & regression diffs
 rhinotape verify tests/tapes --check-secrets --check-pii --max-age 30d --warn-deprecated-models
