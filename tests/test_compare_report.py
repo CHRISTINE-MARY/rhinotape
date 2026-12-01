@@ -357,6 +357,135 @@ def test_cli_compare_modes_gates_and_invalid_args(
         capsys.readouterr()
 
 
+@pytest.fixture
+def compare_args(tmp_path: Path) -> list[str]:
+    baseline = tmp_path / "base.tape.json"
+    candidate = tmp_path / "candidate.tape.json"
+    Cassette(
+        path=baseline, interactions=[_mk_inter("q1", text="yes", tools=("lookup",), cost=0.01)]
+    ).save()
+    Cassette(path=candidate, interactions=[_mk_inter("q1", text="no", cost=0.02)]).save()
+    return ["compare", str(baseline), str(candidate)]
+
+
+@pytest.mark.parametrize(
+    ("format_args", "output_flag"),
+    [((), "-o"), (("--markdown",), "--output"), (("--json",), "--output")],
+)
+@pytest.mark.parametrize("fail_gates", [False, True])
+def test_cli_compare_output(
+    compare_args: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    format_args: tuple[str, ...],
+    output_flag: str,
+    fail_gates: bool,
+) -> None:
+    args = [*compare_args, *format_args]
+    output = tmp_path / "reports" / "comparison"
+    if fail_gates:
+        args += ["--min-similarity", "1", "--max-cost-increase-pct", "0", "--fail-on-tool-drift"]
+        output.parent.mkdir()
+        output.write_text("previous report", encoding="utf-8")
+
+    expected_code = 1 if fail_gates else 0
+    assert cli_main(args) == expected_code
+    original = capsys.readouterr()
+    assert original.out
+
+    assert cli_main([*args, output_flag, str(output)]) == expected_code
+    written = capsys.readouterr()
+    assert output.read_text(encoding="utf-8") == original.out
+    assert written.out == ""
+    assert written.err == original.err
+
+
+def test_cli_compare_output_replace_failure(
+    compare_args: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    output_dir = tmp_path / "reports"
+    output_dir.mkdir()
+    output = output_dir / "comparison.json"
+    output.write_text("previous report", encoding="utf-8")
+
+    def fail_replace(source: str, destination: Path) -> None:
+        assert Path(source).parent == output_dir
+        assert destination == output
+        raise PermissionError("replacement denied")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    assert cli_main([*compare_args, "--json", "--output", str(output)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "replacement denied" in captured.err
+    assert output.read_text(encoding="utf-8") == "previous report"
+    assert list(output_dir.iterdir()) == [output]
+
+
+@pytest.mark.parametrize("source_index", [1, 2])
+def test_cli_compare_output_preserves_input_files(
+    compare_args: list[str], capsys: pytest.CaptureFixture[str], source_index: int
+) -> None:
+    output = Path(compare_args[source_index])
+    original = output.read_bytes()
+
+    assert cli_main([*compare_args, "-o", str(output)]) == 1
+    assert "output path conflicts with an input cassette" in capsys.readouterr().err
+    assert output.read_bytes() == original
+
+
+@pytest.mark.parametrize("uppercase_alias", [False, True])
+def test_cli_compare_output_preserves_directory_cassettes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], uppercase_alias: bool
+) -> None:
+    baseline = tmp_path / "baseline"
+    candidate = tmp_path / "candidate"
+    baseline.mkdir()
+    candidate.mkdir()
+    output_dir = baseline.with_name("BASELINE") if uppercase_alias else baseline
+    if not output_dir.exists():
+        pytest.skip("Case-sensitive filesystem")
+    source = baseline / "model.tape.json"
+    Cassette(path=source).save()
+    Cassette(path=candidate / source.name).save()
+    original = source.read_bytes()
+    args = ["compare", str(baseline), str(candidate), "--json", "--output"]
+
+    assert cli_main([*args, str(output_dir / source.name)]) == 1
+    assert "output path conflicts with an input cassette" in capsys.readouterr().err
+    assert source.read_bytes() == original
+
+    new_cassette = output_dir / "comparison.tape.json"
+    assert cli_main([*args, str(new_cassette)]) == 1
+    assert "output path conflicts with an input cassette" in capsys.readouterr().err
+    assert not new_cassette.exists()
+
+    report = output_dir / "comparison.json"
+    assert cli_main([*args, str(report)]) == 0
+    assert json.loads(report.read_text(encoding="utf-8"))["passed"] is True
+
+
+def test_cli_compare_output_preserves_symlink_target(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    baseline = tmp_path / "baseline"
+    candidate = tmp_path / "candidate"
+    baseline.mkdir()
+    candidate.mkdir()
+    source = tmp_path / "external.tape.json"
+    Cassette(path=source).save()
+    (baseline / "model.tape.json").symlink_to(source)
+    Cassette(path=candidate / "model.tape.json").save()
+    original = source.read_bytes()
+
+    assert cli_main(["compare", str(baseline), str(candidate), "-o", str(source)]) == 1
+    assert "output path conflicts with an input cassette" in capsys.readouterr().err
+    assert source.read_bytes() == original
+
+
 def test_stem_collision_windows_separators_and_empty_dirs(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

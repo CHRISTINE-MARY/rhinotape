@@ -40,6 +40,7 @@ from rhinotape.cassette import (
     Cassette,
     _unsigned_metadata,
     cassette_json_schema,
+    is_cassette_file,
     iter_cassette_files,
 )
 from rhinotape.codegen import generate_pytest_code
@@ -2870,12 +2871,28 @@ def _cmd_gen_test(
     return 0
 
 
+def _compare_output_overlaps_input(output: Path, source: Path) -> bool:
+    if not source.is_dir():
+        return output.exists() and output.samefile(source)
+
+    if is_cassette_file(output):
+        # Check directory identity so aliases on case-insensitive filesystems also match.
+        parent = Path(os.path.realpath(output.parent))
+        if any(path.exists() and path.samefile(source) for path in (parent, *parent.parents)):
+            return True
+    return output.is_file() and any(
+        cassette.is_symlink() and cassette.exists() and output.samefile(cassette)
+        for cassette in iter_cassette_files(source)
+    )
+
+
 def _cmd_compare(
     baseline: Path,
     candidate: Path,
     *,
     as_markdown: bool = False,
     as_json: bool = False,
+    output: Path | None = None,
     min_similarity: float | None = None,
     max_cost_increase_pct: float | None = None,
     fail_on_tool_drift: bool = False,
@@ -2913,13 +2930,32 @@ def _cmd_compare(
 
     if as_json:
         payload = {**report.to_dict(), "passed": passed, "violations": violations}
-        print(json.dumps(payload, indent=2, allow_nan=False))
-        return 0 if passed else 1
+        rendered = json.dumps(payload, indent=2, allow_nan=False) + "\n"
+    elif as_markdown:
+        rendered = render_compare_markdown(report)
+    else:
+        rendered = render_compare_text(report)
 
-    rendered = render_compare_markdown(report) if as_markdown else render_compare_text(report)
-    sys.stdout.write(rendered)
-    for msg in violations:
-        print(f"Comparison gate failed: {msg}", file=sys.stderr)
+    if output is None:
+        sys.stdout.write(rendered)
+    else:
+        try:
+            if any(
+                _compare_output_overlaps_input(output, source) for source in (baseline, candidate)
+            ):
+                print(
+                    f"Error: output path conflicts with an input cassette: {output}",
+                    file=sys.stderr,
+                )
+                return 1
+            _write_text_atomic(output, rendered)
+        except OSError as exc:
+            print(f"Error: failed to write comparison report to {output}: {exc}", file=sys.stderr)
+            return 1
+
+    if not as_json:
+        for msg in violations:
+            print(f"Comparison gate failed: {msg}", file=sys.stderr)
     return 0 if passed else 1
 
 
@@ -4862,6 +4898,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Render GitHub-Flavored Markdown report.",
     )
     p_compare.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+    p_compare.add_argument(
+        "-o", "--output", type=Path, help="Write the report atomically to a file (default: stdout)."
+    )
     p_compare.add_argument(
         "--min-similarity",
         type=float,
@@ -12294,6 +12333,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.candidate,
                 as_markdown=args.as_markdown,
                 as_json=args.as_json,
+                output=args.output,
                 min_similarity=args.min_similarity,
                 max_cost_increase_pct=args.max_cost_increase_pct,
                 fail_on_tool_drift=args.fail_on_tool_drift,
