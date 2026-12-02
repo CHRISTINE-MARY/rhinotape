@@ -174,3 +174,24 @@ def test_pytest_tape_html_report_flag(pytester: pytest.Pytester) -> None:
     html_text = report_path.read_text(encoding="utf-8")
     assert "<!DOCTYPE html>" in html_text
     assert "gpt-4o-mini" in html_text
+
+
+def test_html_report_renders_non_ascii_tool_args_as_utf8(tmp_path: Path) -> None:
+    inter = Interaction(
+        request=RecordedRequest(
+            method="POST",
+            url="https://api.openai.com/v1/chat/completions",
+            headers={},
+            body={},
+            fingerprint="fp1",
+        ),
+        response=RecordedResponse(status_code=200, headers={}, body={}),
+        llm=LLMCallSummary(
+            provider="openai",
+            model="gpt-4o",
+            tool_calls=(ToolCall(name="fn", arguments={"city": "Hà Nội"}),),
+        ),
+    )
+    html_text = render_html_report([Cassette(path=tmp_path / "t.tape.json", interactions=[inter])])
+    assert "Hà Nội" in html_text
+    assert r"\u00e0" not in html_text
