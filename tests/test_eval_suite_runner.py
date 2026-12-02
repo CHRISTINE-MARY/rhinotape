@@ -513,3 +513,74 @@ expected_calls = 1
 
     assert cli_main(["eval", str(tmp_path / "missing_suite.toml")]) == 1
     _ = capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    ("rule", "constraint"),
+    [
+        ("json_required_keys", ["answer"]),
+        ("json_schema", {"type": "object", "required": ["answer"]}),
+    ],
+    ids=["required-keys", "schema"],
+)
+def test_case_json_constraints_with_json_output_disabled(
+    tmp_path: Path, rule: str, constraint: Any
+) -> None:
+    invalid_path = _save_custom_cassette(tmp_path / "invalid.tape.json", text='{"other": 1}')
+    valid_path = _save_custom_cassette(tmp_path / "valid.tape.json", text='{"answer": 1}')
+    prose_path = _save_custom_cassette(tmp_path / "prose.tape.json", text="Just prose")
+
+    report = run_eval_suite(
+        {
+            "defaults": {"json_output": False},
+            "cases": [
+                {"cassette": invalid_path.name, rule: constraint},
+                {"cassette": valid_path.name, rule: constraint},
+                {"cassette": prose_path.name},
+            ],
+        },
+        base_dir=tmp_path,
+    )
+
+    invalid, valid, prose = report.results
+    assert not invalid.passed
+    assert invalid.checks_total == 2
+    assert invalid.failures[0].startswith(f"{rule}:")
+    assert valid.passed
+    assert valid.checks_passed == 2
+    assert prose.passed
+    assert prose.checks_total == 0
+
+
+@pytest.mark.parametrize(
+    ("calls", "status_code", "reply", "tools"),
+    [
+        (0, 200, "", ()),
+        (1, 503, "Service unavailable", ()),
+        (1, 200, "", (("lookup", {}),)),
+    ],
+    ids=["empty", "error-only", "tool-only"],
+)
+def test_min_grounding_score_requires_checked_turns(
+    tmp_path: Path,
+    calls: int,
+    status_code: int,
+    reply: str,
+    tools: tuple[tuple[str, dict[str, Any]], ...],
+) -> None:
+    cassette = _save_custom_cassette(
+        tmp_path / "no-text.tape.json",
+        calls=calls,
+        status_code=status_code,
+        text=reply,
+        tools=tools,
+    )
+    report = run_eval_suite(
+        {"cases": [{"cassette": cassette.name, "min_grounding_score": 0.8}]},
+        base_dir=tmp_path,
+    )
+
+    (case,) = report.results
+    assert not case.passed
+    assert case.checks_total == 1
+    assert case.failures == ["min_grounding_score: no turns to evaluate"]
