@@ -152,7 +152,7 @@ def _render_interaction_card(
         details.append(f"<strong>Response Text</strong><pre>{html.escape(resp_txt)}</pre>")
     if inter.llm.tool_calls:
         tc_json = _truncate_text(
-            json.dumps([tc.to_dict() for tc in inter.llm.tool_calls], indent=2),
+            json.dumps([tc.to_dict() for tc in inter.llm.tool_calls], indent=2, ensure_ascii=False),
             max_body_chars,
         )
         details.append(f"<strong>Tool Calls</strong><pre>{html.escape(tc_json)}</pre>")
