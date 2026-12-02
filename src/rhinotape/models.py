@@ -78,30 +78,94 @@ def _require_non_neg_finite_float(value: object, field_name: str) -> float:
     return fval
 
 
+def _stream_object(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _nonempty_stream_string(value: object) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def _stream_event_has_content(event_type: str, payload: dict[str, Any]) -> bool | None:
+    """Classify provider events. Unrecognized types use the generic stream heuristic."""
+    if event_type in {
+        "ping",
+        "keepalive",
+        "heartbeat",
+        "error",
+        "message_start",
+        "message_delta",
+        "message_stop",
+        "content_block_stop",
+        "message-start",
+        "message-end",
+        "content-end",
+        "tool-call-end",
+        "citation-start",
+        "citation-end",
+    }:
+        return False
+
+    if event_type.startswith("response."):
+        if event_type == "response.output_item.added":
+            item = _stream_object(payload.get("item"))
+            return item.get("type") in ("function_call", "custom_tool_call") and (
+                _nonempty_stream_string(item.get("name"))
+            )
+        if event_type == "response.image_generation_call.partial_image":
+            return _nonempty_stream_string(payload.get("partial_image_b64"))
+        return event_type.endswith(".delta") and _nonempty_stream_string(payload.get("delta"))
+
+    if event_type == "content_block_start":
+        block = _stream_object(payload.get("content_block"))
+        if block.get("type") in ("tool_use", "server_tool_use"):
+            return _nonempty_stream_string(block.get("name"))
+        return any(_nonempty_stream_string(block.get(key)) for key in ("text", "thinking"))
+    if event_type == "content_block_delta":
+        delta = _stream_object(payload.get("delta"))
+        return any(
+            _nonempty_stream_string(delta.get(key)) for key in ("text", "thinking", "partial_json")
+        )
+
+    if event_type in {
+        "content-start",
+        "content-delta",
+        "tool-plan-delta",
+        "tool-call-start",
+        "tool-call-delta",
+    }:
+        delta = _stream_object(payload.get("delta"))
+        message = _stream_object(delta.get("message"))
+        if event_type in ("content-start", "content-delta"):
+            return _nonempty_stream_string(_stream_object(message.get("content")).get("text"))
+        if event_type == "tool-plan-delta":
+            return _nonempty_stream_string(message.get("tool_plan"))
+        tool_call = _stream_object(message.get("tool_calls"))
+        function = _stream_object(tool_call.get("function"))
+        return any(_nonempty_stream_string(function.get(key)) for key in ("name", "arguments"))
+
+    return None
+
+
 def is_meaningful_stream_chunk(text: str) -> bool:
     """Return True if a streamed chunk carries actual token/content data rather than keepalives."""
-    if not text or not text.strip():
-        return False
-    payloads: list[str] = []
+    event_name = ""
     for raw_line in text.splitlines():
         line = raw_line.strip()
-        if not line or line.startswith(":"):
+        if not line:
+            event_name = ""
             continue
-        low = line.lower()
-        if low.startswith(("id:", "retry:", "event:")):
+        if line.startswith(":"):
             continue
-        if low.startswith("data:"):
-            val = line[5:].strip()
-            if not val or val == "[DONE]":
-                continue
-            payloads.append(val)
-        else:
-            payloads.append(line)
-
-    if not payloads:
-        return False
-
-    for payload in payloads:
+        lower = line.lower()
+        if lower.startswith(("id:", "retry:")):
+            continue
+        if lower.startswith("event:"):
+            event_name = line[6:].strip()
+            continue
+        payload = line[5:].strip() if lower.startswith("data:") else line
+        if not payload or payload == "[DONE]":
+            continue
         if not payload.startswith("{"):
             return True
         try:
@@ -110,15 +174,13 @@ def is_meaningful_stream_chunk(text: str) -> bool:
             return True
         if not isinstance(obj, dict):
             return True
-        ev_type = obj.get("type")
-        if ev_type in {
-            "ping",
-            "keepalive",
-            "heartbeat",
-            "message_start",
-            "message_stop",
-            "content_block_stop",
-        }:
+        event_type = obj.get("type")
+        if not isinstance(event_type, str) or not event_type:
+            event_type = event_name
+        has_content = _stream_event_has_content(event_type, obj)
+        if has_content is not None:
+            if has_content:
+                return True
             continue
         choices = obj.get("choices")
         if isinstance(choices, list):
