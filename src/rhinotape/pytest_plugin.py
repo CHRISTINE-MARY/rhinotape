@@ -798,6 +798,7 @@ def rhinotape(request: pytest.FixtureRequest) -> Generator[TapeSession, None, No
                     i.llm.model,
                     i.llm.usage.input_tokens,
                     i.llm.usage.output_tokens,
+                    custom_pricing=session.custom_pricing,
                     cached_input_tokens=i.llm.usage.cached_input_tokens,
                     cache_creation_tokens=i.llm.usage.cache_creation_tokens,
                 )
