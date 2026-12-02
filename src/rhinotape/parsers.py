@@ -565,6 +565,7 @@ def _parse_bedrock_json(
     )
 
     texts: list[str] = []
+    thinking_parts: list[str] = []
     tool_calls: list[ToolCall] = []
     output_obj = response_body.get("output")
     msg = output_obj.get("message") if isinstance(output_obj, dict) else None
@@ -574,6 +575,10 @@ def _parse_bedrock_json(
                 continue
             if isinstance(block.get("text"), str):
                 texts.append(block["text"])
+            reasoning_content = _as_dict(block.get("reasoningContent"))
+            reasoning_text = _as_dict(reasoning_content.get("reasoningText")).get("text")
+            if isinstance(reasoning_text, str) and reasoning_text:
+                thinking_parts.append(reasoning_text)
             tu = block.get("toolUse")
             if isinstance(tu, dict) and isinstance(tu.get("name"), str) and tu["name"]:
                 tool_calls.append(
@@ -599,6 +604,7 @@ def _parse_bedrock_json(
         estimated_cost_usd=cost,
         tool_calls=tuple(tool_calls),
         text="\n".join(texts),
+        thinking="\n".join(thinking_parts),
     )
 
 

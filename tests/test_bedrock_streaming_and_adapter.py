@@ -104,6 +104,31 @@ def test_eventstream_incremental_decoder_split_chunks() -> None:
         partial.finish()
 
 
+def test_bedrock_converse_json_parser_preserves_reasoning_text() -> None:
+    model = "anthropic.claude-3-7-sonnet-20250219-v1:0"
+    summary = parse_llm_interaction(
+        url=f"https://bedrock-runtime.us-east-1.amazonaws.com/model/{model}/converse",
+        request_body={"modelId": model},
+        response_body={
+            "output": {
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"reasoningContent": {"reasoningText": {"text": "Check the input."}}},
+                        {"reasoningContent": {"redactedContent": "b3BhcXVl"}},
+                        {"reasoningContent": {"reasoningText": {"text": "Then respond."}}},
+                        {"text": "Done."},
+                    ],
+                }
+            },
+            "usage": {"inputTokens": 10, "outputTokens": 5},
+        },
+    )
+
+    assert summary.thinking == "Check the input.\nThen respond."
+    assert summary.text == "Done."
+
+
 def test_bedrock_converse_stream_parser_thinking_tools_and_cache() -> None:
     url = (
         "https://bedrock-runtime.us-east-1.amazonaws.com"
