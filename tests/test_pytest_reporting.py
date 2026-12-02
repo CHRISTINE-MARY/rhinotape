@@ -124,6 +124,63 @@ def test_pytester_report_json_and_budget_gates(pytester: pytest.Pytester) -> Non
     assert res_bad_tokens.ret == pytest.ExitCode.USAGE_ERROR
 
 
+def test_pytester_cache_savings_respect_custom_pricing(pytester: pytest.Pytester) -> None:
+    pytester.makeini("[pytest]\nasyncio_default_fixture_loop_scope = function\n")
+    pytester.makepyfile(
+        """
+        import httpx
+        import pytest
+        from rhinotape import TapeTransport
+        from rhinotape.pricing import ModelPrice
+
+        price = ModelPrice(
+            input_per_million=10.0,
+            output_per_million=20.0,
+            cached_input_per_million=1.0,
+        )
+
+        @pytest.mark.tape(
+            mode="record",
+            custom_pricing={"local-test-model": price, "gpt-4o-mini": price},
+        )
+        @pytest.mark.parametrize("model", ["local-test-model", "gpt-4o-mini"])
+        def test_cached_response(rhinotape, model):
+            upstream = httpx.MockTransport(
+                lambda req: httpx.Response(
+                    200,
+                    json={
+                        "model": model,
+                        "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                        "usage": {
+                            "prompt_tokens": 1000,
+                            "prompt_tokens_details": {"cached_tokens": 400},
+                            "completion_tokens": 200,
+                        },
+                    },
+                )
+            )
+            with httpx.Client(transport=TapeTransport(rhinotape, upstream=upstream)) as client:
+                response = client.post(
+                    "https://api.openai.com/v1/chat/completions", json={"model": model}
+                )
+                assert response.status_code == 200
+        """
+    )
+
+    json_report = pytester.path / "tape-report.json"
+    result = pytester.runpytest("--tape-report", f"--tape-json-report={json_report}")
+    result.assert_outcomes(passed=2)
+
+    data = json.loads(json_report.read_text(encoding="utf-8"))
+    assert len(data["tests"]) == 2
+    for entry in data["tests"]:
+        assert entry["cached_input_tokens"] == 400
+        assert entry["estimated_cost_usd"] == pytest.approx(0.0104)
+        assert entry["cache_savings_usd"] == pytest.approx(0.0036)
+    assert data["totals"]["cache_savings_usd"] == pytest.approx(0.0072)
+    assert "Estimated cache savings: $0.007200" in result.stdout.str()
+
+
 def test_xdist_worker_and_controller_aggregation(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
