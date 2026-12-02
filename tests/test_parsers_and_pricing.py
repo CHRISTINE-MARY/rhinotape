@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
-from rhinotape.parsers import parse_llm_interaction
+from rhinotape.parsers import parse_llm_interaction, redact_stream_chunks
 from rhinotape.pricing import ModelPrice, estimate_cost_usd
+from rhinotape.scrubbing import redact_text
 
 
 def test_parse_openai_chat_completions_with_tools() -> None:
@@ -271,3 +273,17 @@ def test_responses_terminal_events_without_usage_keep_streamed_content(event_typ
     assert summary.text == "Partial answer"
     assert summary.thinking == "Working"
     assert summary.is_stream
+
+
+def test_redact_stream_chunks_keeps_chunk_count_when_match_spans_chunks() -> None:
+    patterns = [re.compile(r"[a-z]+@[a-z]+\.com")]
+    ndjson = ['{"msg":"alice@ex', 'ample.com"}\n', '{"msg":"bob"}\n']
+    redacted = redact_stream_chunks(ndjson, patterns)
+    assert redacted == ['{"msg":"[REDACTED]', '"}\n', '{"msg":"bob"}\n']
+    assert "".join(redacted) == redact_text("".join(ndjson), patterns)
+
+    sse = ["data: alice@ex", "ample.com\n\n", "data: ok\n\n"]
+    assert len(redact_stream_chunks(sse, patterns)) == len(sse)
+
+    contained = ['{"a":"x@y.com"}\n', '{"a":"z"}\n']
+    assert redact_stream_chunks(contained, patterns) == ['{"a":"[REDACTED]"}\n', '{"a":"z"}\n']
