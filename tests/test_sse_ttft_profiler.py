@@ -38,6 +38,7 @@ from rhinotape import (
 )
 from rhinotape.cassette import cassette_json_schema
 from rhinotape.cli import main as cli_main
+from rhinotape.models import compute_ttft_from_chunks, is_meaningful_stream_chunk
 from rhinotape.requests_adapter import _ReplayRequestsRaw
 
 
@@ -61,6 +62,111 @@ class _DelayedAsyncSSEStream(httpx.AsyncByteStream):
             if delay_s > 0.0:
                 await asyncio.sleep(delay_s)
             yield data
+
+
+@pytest.mark.parametrize(
+    ("chunks", "has_content"),
+    [
+        pytest.param(
+            [
+                {"type": "response.created"},
+                {"type": "response.in_progress"},
+                {"type": "response.output_item.added", "item": {"type": "message"}},
+                {"type": "response.output_text.delta", "delta": ""},
+                {"type": "response.output_text.delta", "delta": "Hi"},
+            ],
+            True,
+            id="openai-responses",
+        ),
+        pytest.param(
+            [
+                {"type": "content_block_start", "content_block": {"type": "text", "text": ""}},
+                {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hi"}},
+            ],
+            True,
+            id="anthropic",
+        ),
+        pytest.param(
+            [
+                {"type": "message-start"},
+                {"type": "content-start", "delta": {"message": {"content": {"text": ""}}}},
+                {"type": "content-delta", "delta": {"message": {"content": {"text": "Hi"}}}},
+            ],
+            True,
+            id="cohere",
+        ),
+        pytest.param(
+            [{"type": "response.created"}, {"type": "response.completed"}],
+            False,
+            id="responses-no-content",
+        ),
+        pytest.param(
+            [
+                {"type": "content_block_start", "content_block": {"type": "thinking"}},
+                {
+                    "type": "content_block_delta",
+                    "delta": {"type": "thinking_delta", "thinking": ""},
+                },
+                {
+                    "type": "content_block_delta",
+                    "delta": {"type": "signature_delta", "signature": "test-signature"},
+                },
+                {"type": "message_delta", "usage": {"output_tokens": 1}},
+            ],
+            False,
+            id="anthropic-omitted-thinking",
+        ),
+        pytest.param(
+            ['event: message-start\ndata: {"id":"m1"}\n\n', {"type": "message-end"}],
+            False,
+            id="cohere-no-content",
+        ),
+        pytest.param(
+            [
+                {"choices": [{"delta": {"role": "assistant"}}]},
+                {"choices": [{"delta": {"content": "Hi"}}]},
+            ],
+            True,
+            id="openai-chat",
+        ),
+        pytest.param([": keepalive\n\n", "data: [DONE]\n\n"], False, id="keepalive-and-done"),
+    ],
+)
+def test_ttft_waits_for_generated_content(
+    chunks: list[dict[str, Any] | str], has_content: bool
+) -> None:
+    sse_chunks = [
+        chunk if isinstance(chunk, str) else f"data: {json.dumps(chunk)}\n\n" for chunk in chunks
+    ]
+    delays = [5.0] * (len(sse_chunks) - 1)
+    delays.append(60.0 - sum(delays))
+    assert compute_ttft_from_chunks(sse_chunks, delays) == (60.0 if has_content else None)
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"type": "response.reasoning_summary_text.delta", "delta": " "},
+        {"type": "response.function_call_arguments.delta", "delta": "{"},
+        {"type": "response.output_item.added", "item": {"type": "function_call", "name": "lookup"}},
+        {"type": "response.image_generation_call.partial_image", "partial_image_b64": "dGVzdA=="},
+        {"type": "content_block_start", "content_block": {"type": "text", "text": "Hi"}},
+        {"type": "content_block_start", "content_block": {"type": "tool_use", "name": "lookup"}},
+        {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "Check"}},
+        {"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": "{"}},
+        {"type": "tool-plan-delta", "delta": {"message": {"tool_plan": "Look up"}}},
+        {
+            "type": "tool-call-start",
+            "delta": {"message": {"tool_calls": {"function": {"name": "lookup", "arguments": ""}}}},
+        },
+        {
+            "type": "tool-call-delta",
+            "delta": {"message": {"tool_calls": {"function": {"arguments": "{"}}}},
+        },
+    ],
+)
+def test_generated_stream_events_count_as_content(event: dict[str, Any]) -> None:
+    assert is_meaningful_stream_chunk(f"data: {json.dumps(event)}\n\n")
 
 
 # ---------------------------------------------------------------------------
