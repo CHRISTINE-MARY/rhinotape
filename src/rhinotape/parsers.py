@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 from rhinotape.eventstream import EVENTSTREAM_CONTENT_TYPE, eventstream_bytes_to_sse_chunks
 from rhinotape.models import LLMCallSummary, ToolCall, Usage
 from rhinotape.pricing import ModelPrice, estimate_cost_usd
-from rhinotape.scrubbing import redact_text
+from rhinotape.scrubbing import REDACTED, _combine_patterns, redact_text
 
 _GEMINI_MODEL_RE = re.compile(r"/models/([^/:?]+)")
 _AZURE_DEPLOYMENT_RE = re.compile(r"/openai/deployments/([^/?]+)")
@@ -626,18 +626,41 @@ def split_sse_chunks(text: str) -> list[str]:
     return chunks
 
 
+def _redact_aligned(chunks: Sequence[str], patterns: Sequence[re.Pattern[str]]) -> list[str]:
+    """Redact the joined stream, keeping each replacement in the chunk where its match began."""
+    text = "".join(chunks)
+    owners = [idx for idx, chunk in enumerate(chunks) for _ in chunk]
+    combined = _combine_patterns(tuple(patterns))
+    for pat in (combined,) if combined is not None else patterns:
+        out: list[str] = []
+        out_owners: list[int] = []
+        pos = 0
+        for m in pat.finditer(text):
+            out.append(text[pos : m.start()])
+            out_owners += owners[pos : m.start()]
+            out.append(REDACTED)
+            out_owners += [owners[min(m.start(), len(owners) - 1)]] * len(REDACTED)
+            pos = m.end()
+        out.append(text[pos:])
+        out_owners += owners[pos:]
+        text, owners = "".join(out), out_owners
+    result: list[list[str]] = [[] for _ in chunks]
+    for char, owner in zip(text, owners, strict=True):
+        result[owner].append(char)
+    return ["".join(parts) for parts in result]
+
+
 def redact_stream_chunks(
     chunks: Sequence[str],
     patterns: Sequence[re.Pattern[str]],
 ) -> list[str]:
-    """Redact regex patterns across stream chunks, re-splitting if a match spans chunk edges."""
+    """Redact regex patterns across stream chunks, keeping one output chunk per input chunk."""
     if not patterns:
         return list(chunks)
     per_chunk = [redact_text(c, patterns) for c in chunks]
-    joined_redacted = redact_text("".join(chunks), patterns)
-    if joined_redacted != "".join(per_chunk):
-        return split_sse_chunks(joined_redacted)
-    return per_chunk
+    if redact_text("".join(chunks), patterns) == "".join(per_chunk):
+        return per_chunk
+    return _redact_aligned(chunks, patterns)
 
 
 def _strip_one_leading_space(value: str) -> str:

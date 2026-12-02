@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Keep one output chunk per input chunk in `redact_stream_chunks()` when a redaction match spans chunk boundaries, instead of re-splitting on blank lines, so NDJSON streams are no longer collapsed and `chunk_delays_ms` stays aligned (#72).
 - Rewrite JSON-RPC 2.0 batch request and response ids (JSON bodies and SSE chunks) in `rewrite_mcp_interaction_id()` and in `MCPStdioProxy` replay, instead of replaying the recorded ids (#74).
 - Print a clean error and exit 1 for an invalid `--match-on` in `heal` or an unknown `--redact-pii` preset in `mcp-proxy`, `import` and `dataset`, instead of an uncaught `ValueError` traceback (#73).
 - Strip single-line Markdown fences around JSON (```` ```json {"ok": true}``` ```` and ```` ```{"ok": true}``` ````) in `assert_json_output()`, the eval runner, rubric and shadow replay, which now share one helper (#69).
