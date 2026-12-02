@@ -519,3 +519,17 @@ def test_additional_validation_edge_cases() -> None:
         builder.add_openai_chat("hi", extra_request_body=["bad"])  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="path"):
         CassetteBuilder("   ")
+
+
+def test_builder_save_compress_on_encrypted_path_stays_encrypted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rhinotape.crypto import is_encrypted_envelope
+
+    monkeypatch.setenv("RHINOTAPE_ENCRYPTION_KEY", "builder-compress-key")
+    path = tmp_path / "sec.tape.json.gz.enc"
+    saved = CassetteBuilder(path).add_openai_chat("hi", reply="secret reply").save(compress=True)
+    raw = saved.read_bytes()
+    assert is_encrypted_envelope(raw)
+    assert b"secret reply" not in raw
+    assert Cassette.load(saved).interactions[0].llm.text == "secret reply"

@@ -5,8 +5,6 @@ from __future__ import annotations
 import copy
 import json
 import math
-import os
-import tempfile
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -176,31 +174,6 @@ def _validate_path(path: str | Path) -> Path:
             raise ValueError("path must not be empty")
         return path
     raise ValueError(f"path must be a str or Path, got {type(path).__name__}")
-
-
-def _write_bytes_atomic(target: Path, data: bytes) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=target.parent,
-            prefix=f".{target.stem}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp:
-            tmp_path = tmp.name
-            tmp.write(data)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-        os.replace(tmp_path, target)
-        tmp_path = None
-    finally:
-        if tmp_path is not None:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
 
 
 class CassetteBuilder:
@@ -988,9 +961,5 @@ class CassetteBuilder:
         cassette = self.build()
         if path is not None:
             cassette.path = _validate_path(path)
-        use_gzip = cassette.path.suffix.lower() == ".gz" if compress is None else compress
-        if use_gzip == (cassette.path.suffix.lower() == ".gz"):
-            cassette.save()
-        else:
-            _write_bytes_atomic(cassette.path, cassette.to_bytes(compress=use_gzip))
+        cassette.save(compress=compress)
         return cassette.path
