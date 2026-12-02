@@ -163,6 +163,97 @@ def test_mcp_extract_batch_sse_and_errors() -> None:
     assert '"id": "live-42"' in (rewritten_sse.response.stream_chunks or ("",))[0]
 
 
+def test_rewrite_mcp_interaction_id_batch_arrays() -> None:
+    def rpc(rpc_id: int, **extra: Any) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": rpc_id, **extra}
+
+    request = RecordedRequest(
+        method="POST",
+        url="http://localhost/mcp",
+        headers={},
+        body=[rpc(1, method="ping"), {"jsonrpc": "2.0", "method": "notify"}, rpc(2, method="ping")],
+        fingerprint="fp_batch",
+    )
+    sse_chunk = "data: " + json.dumps([rpc(2, result={"b": 1}), rpc(1, result={"a": 1})]) + "\n\n"
+    json_inter = Interaction(
+        request=request,
+        response=RecordedResponse(
+            status_code=200, headers={}, body=[rpc(2, result={"b": 1}), rpc(1, result={"a": 1})]
+        ),
+    )
+    sse_inter = Interaction(
+        request=request,
+        response=RecordedResponse(
+            status_code=200,
+            headers={},
+            body=None,
+            stream_chunks=(sse_chunk, "data: " + json.dumps(rpc(7, result={})) + "\n\n"),
+        ),
+    )
+    incoming = [
+        rpc(98, method="ping"),
+        {"jsonrpc": "2.0", "method": "notify"},
+        rpc(99, method="ping"),
+    ]
+
+    rewritten = rewrite_mcp_interaction_id(json_inter, incoming)
+    assert [item["id"] for item in rewritten.request.body if "id" in item] == [98, 99]
+    assert rewritten.response.body == [rpc(99, result={"b": 1}), rpc(98, result={"a": 1})]
+    assert json_inter.response.body[0]["id"] == 2
+
+    rewritten_sse = rewrite_mcp_interaction_id(sse_inter, incoming)
+    chunks = rewritten_sse.response.stream_chunks or ()
+    assert json.loads(chunks[0][len("data: ") :]) == [
+        rpc(99, result={"b": 1}),
+        rpc(98, result={"a": 1}),
+    ]
+    assert chunks[1] == sse_inter.response.stream_chunks[1]
+
+
+def test_mcp_stdio_replay_rewrites_batch_ids(tmp_path: Path) -> None:
+    recorded_batch = [
+        {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+    ]
+    cassette = Cassette(
+        path=tmp_path / "batch.tape.json",
+        interactions=[
+            Interaction(
+                request=RecordedRequest(
+                    method="POST",
+                    url="mcp://stdio/batch",
+                    headers={"content-type": "application/json"},
+                    body=recorded_batch,
+                    fingerprint="fp_batch",
+                    body_encoding="json",
+                ),
+                response=RecordedResponse(
+                    status_code=200,
+                    headers={},
+                    body=[
+                        {"jsonrpc": "2.0", "id": 1, "result": {}},
+                        {"jsonrpc": "2.0", "id": 2, "result": {}},
+                    ],
+                    body_encoding="json",
+                ),
+            )
+        ],
+    )
+    cassette.save()
+
+    with MCPStdioProxy(cassette.path, mode="replay") as replay:
+        reply = replay.handle_line(
+            json.dumps(
+                [
+                    {"jsonrpc": "2.0", "id": 10, "method": "ping"},
+                    {"jsonrpc": "2.0", "id": 11, "method": "ping"},
+                ]
+            )
+        )
+    assert reply is not None
+    assert [item["id"] for item in json.loads(reply)] == [10, 11]
+
+
 def test_mcp_http_session_id_rewrite_assertions_and_chaos(tmp_path: Path) -> None:
     tape_path = tmp_path / "mcp_http.tape.json"
     call_counter = {"n": 0}
