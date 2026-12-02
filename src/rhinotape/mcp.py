@@ -250,7 +250,36 @@ def match_mcp_jsonrpc(
     return _matcher
 
 
-def _rewrite_sse_chunk_id(chunk: str, request_id: Any) -> tuple[str, bool]:
+def _batch_id_pairs(recorded_body: Any, request_id: Any) -> list[tuple[Any, Any]] | None:
+    """Pair recorded batch request ids with the incoming batch's ids by position."""
+    if not isinstance(recorded_body, list) or not isinstance(request_id, list):
+        return None
+    return [
+        (old["id"], new["id"])
+        for old, new in zip(recorded_body, request_id, strict=False)
+        if isinstance(old, dict) and isinstance(new, dict) and "id" in old and "id" in new
+    ]
+
+
+def _rewrite_rpc_payload(
+    payload: Any, request_id: Any, id_pairs: list[tuple[Any, Any]] | None
+) -> tuple[Any, bool]:
+    if isinstance(payload, list) and id_pairs is not None:
+        items = [_rewrite_rpc_payload(item, request_id, id_pairs) for item in payload]
+        return [item for item, _ in items], any(changed for _, changed in items)
+    if not isinstance(payload, dict) or payload.get("jsonrpc") != "2.0" or "id" not in payload:
+        return payload, False
+    if id_pairs is None:
+        return {**payload, "id": copy.deepcopy(request_id)}, True
+    for old_id, new_id in id_pairs:
+        if _ids_equal(old_id, payload["id"]):
+            return {**payload, "id": copy.deepcopy(new_id)}, True
+    return payload, False
+
+
+def _rewrite_sse_chunk_id(
+    chunk: str, request_id: Any, id_pairs: list[tuple[Any, Any]] | None = None
+) -> tuple[str, bool]:
     if not chunk:
         return chunk, False
     trailing = ""
@@ -286,10 +315,10 @@ def _rewrite_sse_chunk_id(chunk: str, request_id: Any) -> tuple[str, bool]:
     except json.JSONDecodeError:
         return chunk, False
 
-    if not isinstance(parsed, dict) or parsed.get("jsonrpc") != "2.0" or "id" not in parsed:
+    parsed, changed = _rewrite_rpc_payload(parsed, request_id, id_pairs)
+    if not changed:
         return chunk, False
 
-    parsed["id"] = copy.deepcopy(request_id)
     serialized = json.dumps(parsed, ensure_ascii=False)
     first_data_idx = data_indices[0]
     new_lines: list[str] = []
@@ -303,12 +332,31 @@ def _rewrite_sse_chunk_id(chunk: str, request_id: Any) -> tuple[str, bool]:
 
 
 def rewrite_mcp_interaction_id(interaction: Interaction, request_id: Any) -> Interaction:
-    """Return a copy of `interaction` with JSON-RPC 2.0 `id` rewritten to `request_id`."""
+    """Return a copy of `interaction` with JSON-RPC 2.0 `id` rewritten to `request_id`.
+
+    For a recorded batch request, pass the incoming batch (list of request objects) as
+    `request_id`; ids are paired by position and rewritten in the request and response.
+    """
     req = interaction.request
     resp = interaction.response
+    id_pairs = _batch_id_pairs(req.body, request_id)
 
     new_req = req
-    if isinstance(req.body, dict) and req.body.get("jsonrpc") == "2.0" and "id" in req.body:
+    if id_pairs is not None:
+        copied_batch = list(req.body)
+        for idx, (old, new) in enumerate(zip(req.body, request_id, strict=False)):
+            if isinstance(old, dict) and isinstance(new, dict) and "id" in old and "id" in new:
+                copied_batch[idx] = {**old, "id": copy.deepcopy(new["id"])}
+        if copied_batch != req.body:
+            new_req = RecordedRequest(
+                method=req.method,
+                url=req.url,
+                headers=dict(req.headers),
+                body=copied_batch,
+                fingerprint=req.fingerprint,
+                body_encoding=req.body_encoding,
+            )
+    elif isinstance(req.body, dict) and req.body.get("jsonrpc") == "2.0" and "id" in req.body:
         copied_req_body = copy.deepcopy(req.body)
         copied_req_body["id"] = copy.deepcopy(request_id)
         new_req = RecordedRequest(
@@ -321,27 +369,27 @@ def rewrite_mcp_interaction_id(interaction: Interaction, request_id: Any) -> Int
         )
 
     new_resp = resp
-    if (
-        isinstance(resp.body, dict)
-        and resp.body.get("jsonrpc") == "2.0"
-        and "id" in resp.body
-        and resp.stream_chunks is None
+    if resp.stream_chunks is None and (
+        id_pairs is not None
+        or (isinstance(resp.body, dict) and resp.body.get("jsonrpc") == "2.0" and "id" in resp.body)
     ):
-        copied_resp_body = copy.deepcopy(resp.body)
-        copied_resp_body["id"] = copy.deepcopy(request_id)
-        new_resp = RecordedResponse(
-            status_code=resp.status_code,
-            headers=dict(resp.headers),
-            body=copied_resp_body,
-            body_encoding=resp.body_encoding,
-            stream_chunks=None,
-            chunk_delays_ms=None,
+        copied_resp_body, changed = _rewrite_rpc_payload(
+            copy.deepcopy(resp.body), request_id, id_pairs
         )
+        if changed:
+            new_resp = RecordedResponse(
+                status_code=resp.status_code,
+                headers=dict(resp.headers),
+                body=copied_resp_body,
+                body_encoding=resp.body_encoding,
+                stream_chunks=None,
+                chunk_delays_ms=None,
+            )
     elif resp.stream_chunks is not None:
         updated_chunks: list[str] = []
         any_changed = False
         for chunk in resp.stream_chunks:
-            rewritten_chunk, changed = _rewrite_sse_chunk_id(chunk, request_id)
+            rewritten_chunk, changed = _rewrite_sse_chunk_id(chunk, request_id, id_pairs)
             if changed:
                 any_changed = True
             updated_chunks.append(rewritten_chunk)
@@ -560,6 +608,8 @@ class MCPStdioProxy:
             interaction = candidate
             if isinstance(message, dict) and "id" in message:
                 interaction = rewrite_mcp_interaction_id(candidate, message["id"])
+            elif isinstance(message, list):
+                interaction = rewrite_mcp_interaction_id(candidate, message)
 
             call_index = self._replay_call_seq
             self._replay_call_seq += 1
