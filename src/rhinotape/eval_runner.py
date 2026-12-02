@@ -1004,9 +1004,8 @@ def _evaluate_cassette_case(
 
     req_json_keys: list[str] = rules.get("json_required_keys", [])
     has_schema = "json_schema" in rules
-    check_json = rules.get("json_output") is True or (
-        (bool(req_json_keys) or has_schema) and rules.get("json_output") is not False
-    )
+    # Explicit JSON assertions require parsing even when json_output defaults to false.
+    check_json = rules.get("json_output") is True or bool(req_json_keys) or has_schema
     if check_json:
         if not interactions:
             _record_check(False, "json_output: cassette has no interactions")
@@ -1135,10 +1134,13 @@ def _evaluate_cassette_case(
             phantom = [iss.detail for iss in g_report.issues if iss.kind == "phantom_citation"]
             _record_check(not phantom, f"no_phantom_citations: {'; '.join(phantom[:3])}")
         if has_min_grounding:
-            _record_check(
-                g_report.lexical_grounding_score >= min_gs,
-                f"min_grounding_score: {g_report.lexical_grounding_score:.3f} < {min_gs:.3f}",
-            )
+            if g_report.turns_checked == 0:
+                _record_check(False, "min_grounding_score: no turns to evaluate")
+            else:
+                _record_check(
+                    g_report.lexical_grounding_score >= min_gs,
+                    f"min_grounding_score: {g_report.lexical_grounding_score:.3f} < {min_gs:.3f}",
+                )
 
     return EvalCaseResult(
         name=case_name,
