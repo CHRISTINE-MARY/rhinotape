@@ -28,7 +28,7 @@ from rhinotape.crypto import (
     sign_canonical_payload,
     verify_canonical_signature,
 )
-from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeNotFoundError
+from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeNotFoundError, Usage
 from rhinotape.pricing import ModelPrice, estimate_cost_usd
 
 SCHEMA_VERSION = 2
@@ -640,6 +640,7 @@ class Cassette:
 
     def stats(self) -> dict[str, Any]:
         """Return summary statistics (calls, token breakdown, cost, latency, TTFT, TPS, tools)."""
+        usage = sum((i.llm.usage for i in self.interactions), Usage())
         ttfts = [
             i.llm.ttft_ms
             for i in self.interactions
@@ -654,14 +655,12 @@ class Cassette:
             "path": str(self.path),
             "recorded_at": self.recorded_at,
             "calls": len(self.interactions),
-            "input_tokens": sum(i.llm.usage.input_tokens for i in self.interactions),
-            "cached_input_tokens": sum(i.llm.usage.cached_input_tokens for i in self.interactions),
-            "cache_creation_tokens": sum(
-                i.llm.usage.cache_creation_tokens for i in self.interactions
-            ),
-            "output_tokens": sum(i.llm.usage.output_tokens for i in self.interactions),
-            "reasoning_tokens": sum(i.llm.usage.reasoning_tokens for i in self.interactions),
-            "total_tokens": sum(i.llm.usage.total_tokens for i in self.interactions),
+            "input_tokens": usage.input_tokens,
+            "cached_input_tokens": usage.cached_input_tokens,
+            "cache_creation_tokens": usage.cache_creation_tokens,
+            "output_tokens": usage.output_tokens,
+            "reasoning_tokens": usage.reasoning_tokens,
+            "total_tokens": usage.total_tokens,
             "estimated_cost_usd": round(
                 sum(
                     i.llm.estimated_cost_usd
