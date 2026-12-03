@@ -826,6 +826,19 @@ def _classify_stream_content_type(content_type: str) -> tuple[bool, bool]:
     return is_sse, is_eventstream
 
 
+def _streamed_json_object(content_type: str, chunks: list[str]) -> bytes | None:
+    """Return a streamed (non-SSE) body as bytes if it is one JSON object, else None."""
+    if "json" not in content_type.lower():
+        return None
+    text = "".join(chunks)
+    try:
+        if not isinstance(json.loads(text), dict):
+            return None
+    except (ValueError, RecursionError):
+        return None
+    return text.encode("utf-8")
+
+
 class _ReplayByteStream(httpx.SyncByteStream, httpx.AsyncByteStream):
     """Yields recorded SSE/stream chunks lazily for both sync and async httpx replay."""
 
@@ -2312,6 +2325,12 @@ class TapeSession:
                     ttft_val: float | None,
                 ) -> None:
                     latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
+                    body = None if is_sse else _streamed_json_object(content_type, chunks)
+                    if body is not None:
+                        self._record_interaction(
+                            recorded_req, response, body, latency_ms, release_slot=slot_for_call
+                        )
+                        return
                     self._record_interaction(
                         recorded_req,
                         response,
@@ -2422,6 +2441,12 @@ class TapeSession:
                     ttft_val: float | None,
                 ) -> None:
                     latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
+                    body = None if is_sse else _streamed_json_object(content_type, chunks)
+                    if body is not None:
+                        self._record_interaction(
+                            recorded_req, response, body, latency_ms, release_slot=slot_for_call
+                        )
+                        return
                     self._record_interaction(
                         recorded_req,
                         response,
