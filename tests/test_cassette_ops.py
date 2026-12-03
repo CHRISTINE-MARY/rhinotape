@@ -36,6 +36,39 @@ def _mk_inter(
     )
 
 
+def test_usage_addition_aggregates_all_token_counters() -> None:
+    first = Usage(
+        input_tokens=10,
+        output_tokens=5,
+        cached_input_tokens=3,
+        cache_creation_tokens=2,
+        reasoning_tokens=1,
+    )
+    second = Usage(
+        input_tokens=20,
+        output_tokens=7,
+        cached_input_tokens=4,
+        cache_creation_tokens=6,
+        reasoning_tokens=8,
+    )
+    expected = Usage(
+        input_tokens=30,
+        output_tokens=12,
+        cached_input_tokens=7,
+        cache_creation_tokens=8,
+        reasoning_tokens=9,
+    )
+
+    assert first + second == expected
+    assert sum([first, second], Usage()) == expected
+    assert sum([], Usage()) == Usage()
+
+
+def test_usage_addition_rejects_other_operand_types() -> None:
+    with pytest.raises(TypeError):
+        _ = Usage() + 1
+
+
 def test_wave18_cassette_merge_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     p1 = tmp_path / "a.tape.json"
     p2 = tmp_path / "b.tape.json"
