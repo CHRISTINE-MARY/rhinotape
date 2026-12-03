@@ -3260,6 +3260,7 @@ def _cmd_run(
 def _cmd_eval(
     suite_path: Path,
     *,
+    base_dir: Path | None = None,
     fmt: str = "text",
     output: Path | None = None,
     min_pass_rate: float | None = None,
@@ -3284,7 +3285,7 @@ def _cmd_eval(
         return 1
 
     try:
-        report = run_eval_suite(suite_path)
+        report = run_eval_suite(suite_path, base_dir=base_dir)
     except (TapeError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -4946,6 +4947,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run a declarative .toml or .json evaluation suite across cassettes.",
     )
     p_eval.add_argument("suite", type=Path, help="Path to the .toml or .json eval suite file.")
+    p_eval.add_argument(
+        "--base-dir",
+        type=Path,
+        help="Base for relative cassette and schema paths. Defaults to the suite directory.",
+    )
     p_eval.add_argument(
         "--format",
         choices=["text", "markdown", "json", "junit"],
@@ -12363,6 +12369,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "eval":
             return _cmd_eval(
                 args.suite,
+                base_dir=args.base_dir,
                 fmt=args.fmt,
                 output=args.output,
                 min_pass_rate=args.min_pass_rate,

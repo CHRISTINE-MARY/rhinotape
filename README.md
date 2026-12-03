@@ -261,6 +261,11 @@ rhinotape serve tests/tapes/ --auto-routes --mode once --ui --admin-token secret
 rhinotape run tests/tapes/agent.tape.json --mode replay --max-cost 0.05 -- npm test
 ```
 
+For `rhinotape eval`, `--base-dir` sets the directory used to resolve relative
+cassette and JSON Schema file paths. It defaults to the suite file's directory.
+Set `json_check_formats` to `true` in the suite defaults or in a case to enforce
+the validator's supported JSON Schema formats.
+
 ### Pre-Commit Hook
 
 Block accidental API key or PII leaks in committed cassettes automatically:

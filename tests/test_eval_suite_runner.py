@@ -515,6 +515,127 @@ expected_calls = 1
     _ = capsys.readouterr()
 
 
+def test_cli_eval_base_dir_resolves_cassettes_and_schemas_from_either_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    cassette = _save_custom_cassette(data_dir / "recording.tape.json")
+    schema = data_dir / "output.schema.json"
+    schema.write_text('{"required": ["answer"]}', encoding="utf-8")
+    suite_dir = tmp_path / "suites"
+    suite_dir.mkdir()
+    suite = suite_dir / "eval.json"
+    suite.write_text(
+        json.dumps({"cases": [{"cassette": cassette.name, "json_schema": schema.name}]}),
+        encoding="utf-8",
+    )
+
+    args = ["eval", str(suite), "--base-dir", str(data_dir), "--format", "json"]
+    monkeypatch.chdir(tmp_path)
+    assert cli_main(args) == 0
+    first = capsys.readouterr().out
+    assert json.loads(first)["passed_cases"] == 1
+
+    monkeypatch.chdir(suite_dir)
+    assert cli_main(args) == 0
+    assert capsys.readouterr().out == first
+
+
+def test_json_check_formats_can_be_enabled_in_defaults_and_overridden(tmp_path: Path) -> None:
+    schema = {"type": "string", "format": "uuid"}
+    invalid = _save_custom_cassette(tmp_path / "invalid.tape.json", text='"not-a-uuid"')
+    valid = _save_custom_cassette(
+        tmp_path / "valid.tape.json", text='"00000000-0000-4000-8000-000000000001"'
+    )
+    default_report = run_eval_suite(
+        {"cases": [{"cassette": invalid.name, "json_schema": schema}]}, base_dir=tmp_path
+    )
+    assert default_report.passed_cases == 1
+
+    suite = tmp_path / "formats.toml"
+    suite.write_text(
+        f"""
+[defaults]
+json_schema = '{json.dumps(schema)}'
+json_check_formats = true
+
+[[cases]]
+cassette = "{invalid.name}"
+
+[[cases]]
+cassette = "{invalid.name}"
+json_check_formats = false
+
+[[cases]]
+cassette = "{valid.name}"
+""",
+        encoding="utf-8",
+    )
+    report = run_eval_suite(suite)
+    assert [case.passed for case in report.results] == [False, True, True]
+    assert "uuid" in report.results[0].failures[0]
+
+
+@pytest.mark.parametrize("value", [1, "true"])
+def test_json_check_formats_requires_a_boolean(tmp_path: Path, value: object) -> None:
+    suite = {"cases": [{"cassette": "unused.tape.json", "json_check_formats": value}]}
+    with pytest.raises(ValueError, match=r"Rule 'json_check_formats' must be a boolean"):
+        run_eval_suite(suite, base_dir=tmp_path)
+
+
+def test_schema_file_cache_uses_resolved_paths_and_is_scoped_to_one_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cassette = _save_custom_cassette(tmp_path / "recording.tape.json")
+    schema = tmp_path / "shared.schema.json"
+    schema.write_text('{"required": ["answer"]}', encoding="utf-8")
+    (tmp_path / "subdir").mkdir()
+    schema_reads = 0
+    original_read_text = Path.read_text
+
+    def counted_read_text(path: Path, *args: Any, **kwargs: Any) -> str:
+        nonlocal schema_reads
+        if path.name == schema.name:
+            schema_reads += 1
+        return original_read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counted_read_text)
+    suite = {
+        "defaults": {"json_schema": schema.name},
+        "cases": [
+            *[{"cassette": cassette.name} for _ in range(8)],
+            {"cassette": cassette.name, "json_schema": f"subdir/../{schema.name}"},
+            {"cassette": cassette.name, "json_schema": str(schema)},
+        ],
+    }
+
+    assert run_eval_suite(suite, base_dir=tmp_path).passed_cases == 10
+    assert schema_reads == 1
+
+    schema.write_text("false", encoding="utf-8")
+    assert run_eval_suite(suite, base_dir=tmp_path).failed_cases == 10
+    assert schema_reads == 2
+
+
+def test_schema_file_cache_preserves_missing_path_errors(tmp_path: Path) -> None:
+    cassette = _save_custom_cassette(tmp_path / "recording.tape.json")
+    schema = tmp_path / "shared.schema.json"
+    schema.write_text("true", encoding="utf-8")
+    missing_alias = f"missing/../{schema.name}"
+    if (tmp_path / missing_alias).is_file():
+        pytest.skip("The platform normalizes '..' before checking the missing directory.")
+    suite = {
+        "defaults": {"json_schema": schema.name},
+        "cases": [
+            {"cassette": cassette.name},
+            {"cassette": cassette.name, "json_schema": missing_alias},
+        ],
+    }
+    with pytest.raises(TapeError, match="JSON schema file not found"):
+        run_eval_suite(suite, base_dir=tmp_path)
+
+
 @pytest.mark.parametrize(
     ("rule", "constraint"),
     [
