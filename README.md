@@ -89,6 +89,9 @@ rhinotape run tests/tapes/agent.tape.json \
   --strict-unused -- npm test
 ```
 
+To build a synthetic cassette and replay it without credentials or network access,
+see the [offline CassetteBuilder example](examples/offline_cassette_builder.py).
+
 ### 2. Pytest Fixture & CI Budgets
 
 ```python
