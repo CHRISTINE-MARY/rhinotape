@@ -195,3 +195,35 @@ def test_html_report_renders_non_ascii_tool_args_as_utf8(tmp_path: Path) -> None
     html_text = render_html_report([Cassette(path=tmp_path / "t.tape.json", interactions=[inter])])
     assert "Hà Nội" in html_text
     assert r"\u00e0" not in html_text
+
+
+def test_html_report_hides_negative_latency_and_searches_thinking_and_prompt(
+    tmp_path: Path,
+) -> None:
+    inter = Interaction(
+        request=RecordedRequest(
+            method="POST",
+            url="https://api.openai.com/v1/chat/completions",
+            headers={},
+            body={"prompt": "Secret Prompt"},
+            fingerprint="fp1",
+        ),
+        response=RecordedResponse(status_code=200, headers={}, body={}),
+        latency_ms=-5.0,
+        llm=LLMCallSummary(
+            provider="openai", model="gpt-4o", text="x" * 3000, thinking="Secret Thinking"
+        ),
+    )
+    cassette = Cassette(path=tmp_path / "t.tape.json", interactions=[inter])
+
+    html_text = render_html_report([cassette])
+    search = html_text.split("data-search='", 1)[1].split("'", 1)[0]
+    assert "-5.0ms" not in html_text
+    assert "(n/a |" in html_text
+    assert "secret thinking" in search
+    assert "secret prompt" in search
+
+    omitted = render_html_report([cassette], max_body_chars=0)
+    search = omitted.split("data-search='", 1)[1].split("'", 1)[0]
+    assert "secret prompt" not in search
+    assert "secret thinking" not in search
