@@ -403,6 +403,7 @@ class TapeReplayServer:
         self._save_lock = threading.Lock()
         self._queues: dict[str, deque[tuple[int, Interaction]]] = defaultdict(deque)
         self._initial_interactions: list[Interaction] = []
+        self._recording_source_indices: range | None = None
         self._existing_metadata: dict[str, Any] = {}
         self._recorded: list[Interaction] = []
         self._observed_interactions: list[Interaction] = []
@@ -470,6 +471,7 @@ class TapeReplayServer:
         apply_fork: bool = False,
     ) -> None:
         initial: list[Interaction] = []
+        recording_source_indices: range | None = None
         existing_meta: dict[str, Any] = {}
         active_path: Path | None = None
         is_replaying = False
@@ -602,13 +604,22 @@ class TapeReplayServer:
                     is_replaying = True
                     is_recording = True
                 elif p.is_dir():
-                    for file_path in iter_cassette_files(p):
-                        initial.extend(
-                            Cassette.load(
-                                file_path, encryption_key=self.encryption_key
-                            ).interactions
-                        )
                     active_path = (p / "recorded.tape.json").resolve()
+                    recording_path = p / "recorded.tape.json"
+                    recording_start = 0
+                    recording_count = 0
+                    for file_path in iter_cassette_files(p):
+                        interactions = Cassette.load(
+                            file_path, encryption_key=self.encryption_key
+                        ).interactions
+                        if file_path.resolve() == active_path:
+                            recording_count = len(interactions)
+                        elif file_path < recording_path:
+                            recording_start += len(interactions)
+                        initial.extend(interactions)
+                    recording_source_indices = range(
+                        recording_start, recording_start + recording_count
+                    )
                     is_replaying = True
                     is_recording = True
                 else:
@@ -633,6 +644,7 @@ class TapeReplayServer:
             self.mode = mode
             self._active_cassette_path = active_path
             self._initial_interactions = initial
+            self._recording_source_indices = recording_source_indices
             self._existing_metadata = existing_meta
             self._recorded.clear()
             self._observed_interactions.clear()
@@ -847,6 +859,16 @@ class TapeReplayServer:
                 if dest is None:
                     raise ValueError("No active cassette file path configured to save.")
                 interactions = self._current_cassette_interactions_locked()
+                if (
+                    self._recording_source_indices is not None
+                    and dest.resolve() == self._active_cassette_path
+                ):
+                    # Other directory tapes are replay inputs, not recording output.
+                    interactions = [
+                        interaction
+                        for index, interaction in enumerate(self._initial_interactions)
+                        if index in self._recording_source_indices
+                    ] + self._recorded
                 meta = copy.deepcopy(self._existing_metadata)
                 if self.fork_at is not None:
                     meta["forked_from"] = {
@@ -1078,8 +1100,22 @@ class TapeReplayServer:
                 self._is_replaying = self.fork_at > 0
                 self._is_recording = True
             elif reloaded_cassette is not None:
-                self._initial_interactions = list(reloaded_cassette.interactions)
-                self._existing_metadata = dict(reloaded_cassette.metadata)
+                if self._recording_source_indices is not None:
+                    # Keep the other directory tapes available after resetting replay.
+                    initial = [
+                        interaction
+                        for index, interaction in enumerate(self._initial_interactions)
+                        if index not in self._recording_source_indices
+                    ]
+                    start = self._recording_source_indices.start
+                    initial[start:start] = reloaded_cassette.interactions
+                    self._recording_source_indices = range(
+                        start, start + len(reloaded_cassette.interactions)
+                    )
+                    self._initial_interactions = initial
+                else:
+                    self._initial_interactions = list(reloaded_cassette.interactions)
+                    self._existing_metadata = dict(reloaded_cassette.metadata)
                 self._is_replaying = True
                 self._is_recording = self.mode is TapeMode.NEW_EPISODES
             elif self.mode is TapeMode.RECORD:
