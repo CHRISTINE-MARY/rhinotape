@@ -2768,6 +2768,20 @@ class TapeSession:
                 f"but observed texts: {texts!r}."
             )
 
+    def assert_text_not_contains(self, substring: str, *, case_sensitive: bool = True) -> None:
+        """Assert that no observed LLM response contains the substring."""
+        needle = substring if case_sensitive else substring.lower()
+        if any(needle in (text if case_sensitive else text.lower()) for text in self.all_texts):
+            raise TapeAssertionError(f"Expected no LLM response text to contain {substring!r}.")
+
+    def assert_text_not_matches(self, pattern: str | re.Pattern[str], *, flags: int = 0) -> None:
+        """Assert that no observed response matches the regex. Use flags with string patterns."""
+        regex = re.compile(pattern, flags)
+        if any(regex.search(text) for text in self.all_texts):
+            raise TapeAssertionError(
+                f"Expected no LLM response text to match pattern {regex.pattern!r}."
+            )
+
     def assert_no_tool_called(self, name: str) -> None:
         calls = self.tool_calls
         count = sum(1 for tc in calls if tc.name == name)
@@ -2814,7 +2828,7 @@ class TapeSession:
         *,
         exact: bool = False,
     ) -> None:
-        """Assert at least one call to `name` matches `expected` arguments (subset by default)."""
+        """Assert a call matches the arguments, allowing extra dictionary keys unless exact."""
         matching_calls = [tc for tc in self.tool_calls if tc.name == name]
         if not matching_calls:
             raise TapeAssertionError(
@@ -2824,12 +2838,13 @@ class TapeSession:
         for tc in matching_calls:
             if not isinstance(tc.arguments, dict):
                 continue
-            if exact:
-                if tc.arguments == expected:
-                    return
-            else:
-                if all(k in tc.arguments and tc.arguments[k] == v for k, v in expected.items()):
-                    return
+            matches = (
+                tc.arguments == expected
+                if exact
+                else _match_arguments_subset(tc.arguments, expected)
+            )
+            if matches:
+                return
         observed = [tc.arguments for tc in matching_calls]
         mode_label = "exact" if exact else "subset"
         raise TapeAssertionError(
