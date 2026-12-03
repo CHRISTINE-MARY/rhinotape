@@ -57,6 +57,15 @@ def load_json_schema(
     base_dir: Path | None = None,
 ) -> dict[str, Any] | bool:
     """Load and validate a JSON Schema from a dict/bool, inline JSON string, or file path."""
+    return _load_json_schema(schema, base_dir=base_dir)
+
+
+def _load_json_schema(
+    schema: dict[str, Any] | bool | str | Path,
+    *,
+    base_dir: Path | None,
+    file_cache: dict[Path, dict[str, Any] | bool] | None = None,
+) -> dict[str, Any] | bool:
     if isinstance(schema, bool):
         return schema
     if isinstance(schema, dict):
@@ -84,6 +93,16 @@ def load_json_schema(
         )
 
     target = raw_path if (raw_path.is_absolute() or base_dir is None) else (base_dir / raw_path)
+    cache_key = None
+    if file_cache is not None:
+        try:
+            cache_key = target.resolve(strict=True)
+        except (OSError, RuntimeError, ValueError):
+            # Keep the loader's usual error handling for unresolved paths.
+            pass
+        if cache_key is not None and cache_key in file_cache:
+            return file_cache[cache_key]
+
     if not target.exists() or not target.is_file():
         raise TapeNotFoundError(f"JSON schema file not found: {target}")
     try:
@@ -101,6 +120,8 @@ def load_json_schema(
         raise CorruptCassetteError(f"Malformed JSON schema {target}: {exc}") from exc
     if not isinstance(loaded, (dict, bool)):
         raise ValueError(f"JSON schema {target} must be an object or boolean.")
+    if file_cache is not None and cache_key is not None:
+        file_cache[cache_key] = loaded
     return loaded
 
 

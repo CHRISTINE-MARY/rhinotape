@@ -16,7 +16,7 @@ from typing import Any
 
 from rhinotape.cassette import CASSETTE_EXTENSIONS, Cassette
 from rhinotape.grounding import verify_grounding
-from rhinotape.jsonschema_validator import load_json_schema, validate_json_schema
+from rhinotape.jsonschema_validator import _load_json_schema, validate_json_schema
 from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeNotFoundError
 from rhinotape.parsers import strip_json_fence as _strip_json_fence
 from rhinotape.pricing import get_deprecation_notice
@@ -63,6 +63,7 @@ _ALLOWED_RULE_KEYS = frozenset(
         "json_output",
         "json_required_keys",
         "json_schema",
+        "json_check_formats",
         "expected_tools",
         "required_tools",
         "forbidden_tools",
@@ -795,6 +796,7 @@ def _validate_case_rules(rules: dict[str, Any]) -> dict[str, Any]:
         elif key in {
             "no_errors",
             "json_output",
+            "json_check_formats",
             "streamed",
             "no_deprecated_models",
             "no_phantom_citations",
@@ -1059,7 +1061,11 @@ def _evaluate_cassette_case(
                     if has_schema:
                         schema_obj = rules["json_schema"]
                         try:
-                            schema_issues = validate_json_schema(parsed_json, schema_obj)
+                            schema_issues = validate_json_schema(
+                                parsed_json,
+                                schema_obj,
+                                check_formats=rules.get("json_check_formats", False),
+                            )
                         except (ValueError, TypeError, TapeError) as exc:
                             _record_check(False, f"json_schema: invalid schema ({exc})")
                         else:
@@ -1196,6 +1202,7 @@ def run_eval_suite(
         raise ValueError("Eval suite must define a non-empty 'cases' list.")
 
     prepared_entries: list[tuple[str | None, str, dict[str, Any]]] = []
+    schema_file_cache: dict[Path, dict[str, Any] | bool] = {}
     for idx, entry in enumerate(raw_cases):
         if not isinstance(entry, dict):
             raise ValueError(f"Case at index {idx} must be a dictionary/table.")
@@ -1213,10 +1220,10 @@ def run_eval_suite(
             k: v for k, v in {**raw_defaults, **entry}.items() if k not in {"name", "cassette"}
         }
         validated_rules = _validate_case_rules(merged_rules)
-        if isinstance(validated_rules.get("json_schema"), str):
-            validated_rules["json_schema"] = load_json_schema(
-                validated_rules["json_schema"],
-                base_dir=effective_base,
+        schema = validated_rules.get("json_schema")
+        if isinstance(schema, str):
+            validated_rules["json_schema"] = _load_json_schema(
+                schema, base_dir=effective_base, file_cache=schema_file_cache
             )
         prepared_entries.append((raw_name, raw_cassette.strip(), validated_rules))
 
