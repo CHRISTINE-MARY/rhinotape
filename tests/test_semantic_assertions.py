@@ -28,7 +28,10 @@ def test_semantic_assertions_and_text_thinking_properties(tmp_path: Path) -> Non
                                 {
                                     "id": "call_1",
                                     "type": "function",
-                                    "function": {"name": "read_docs", "arguments": "{}"},
+                                    "function": {
+                                        "name": "read_docs",
+                                        "arguments": '{"filters":{"lang":"en","limit":2}}',
+                                    },
                                 }
                             ],
                         }
@@ -47,6 +50,8 @@ def test_semantic_assertions_and_text_thinking_properties(tmp_path: Path) -> Non
         assert s.last_text == ""
         assert s.last_thinking == ""
         assert s.all_texts == []
+        s.assert_text_not_contains("42")
+        s.assert_text_not_matches(r"\d+")
 
         with httpx.Client(transport=TapeTransport(s, upstream=upstream)) as client:
             client.post("https://api.deepseek.com/chat/completions", json={"q": "hi"})
@@ -59,6 +64,9 @@ def test_semantic_assertions_and_text_thinking_properties(tmp_path: Path) -> Non
         s.assert_text_contains("the answer", case_sensitive=False)
         s.assert_text_matches(r"\b\d{2}\b")
         s.assert_text_matches(re.compile(r"answer is 42"))
+        s.assert_text_not_contains("the answer")
+        s.assert_text_not_matches(re.compile(r"answer is 99"))
+        s.assert_tool_args("read_docs", {"filters": {"lang": "en"}})
         s.assert_no_tool_called("delete_db")
         s.assert_thinking_present()
         s.assert_reasoning_tokens_under(60)
@@ -67,6 +75,16 @@ def test_semantic_assertions_and_text_thinking_properties(tmp_path: Path) -> Non
             s.assert_text_contains("the answer", case_sensitive=True)
         with pytest.raises(TapeAssertionError, match="match pattern"):
             s.assert_text_matches(r"999")
+        with pytest.raises(TapeAssertionError, match="contain"):
+            s.assert_text_not_contains("the answer", case_sensitive=False)
+        with pytest.raises(TapeAssertionError, match="match pattern"):
+            s.assert_text_not_matches(r"the answer", flags=re.IGNORECASE)
+        with pytest.raises(TapeAssertionError, match="match pattern"):
+            s.assert_text_not_matches(re.compile(r"\d{2}"))
+        with pytest.raises(TapeAssertionError, match=r"\(subset\)"):
+            s.assert_tool_args("read_docs", {"filters": {"lang": "fr"}})
+        with pytest.raises(TapeAssertionError, match=r"\(exact\)"):
+            s.assert_tool_args("read_docs", {"filters": {"lang": "en"}}, exact=True)
         with pytest.raises(TapeAssertionError, match="NOT to be called"):
             s.assert_no_tool_called("read_docs")
         with pytest.raises(TapeAssertionError, match="Reasoning token budget"):
