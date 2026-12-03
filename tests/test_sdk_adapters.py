@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -165,3 +166,40 @@ async def test_nested_sync_and_async_sdk_client_and_type_error(tmp_path: Path) -
     with pytest.raises(TypeError):
         with tape(cas_path, mode=TapeMode.REPLAY, patch_httpx=False) as bad_session:
             bad_session.instrument(object())
+
+
+@pytest.mark.parametrize(
+    ("sync_attr", "async_attr"),
+    [
+        ("root_client", "root_async_client"),
+        ("httpx_client", "async_client"),
+        ("sync_client", "async_client"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_public_sdk_client_attributes(
+    tmp_path: Path, sync_attr: str, async_attr: str
+) -> None:
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"path": request.url.path})
+    )
+    with httpx.Client(transport=transport) as sync_client:
+        async with httpx.AsyncClient(transport=transport) as async_client:
+            sdk = SimpleNamespace(
+                **{sync_attr: sync_client, async_attr: SimpleNamespace(_client=async_client)}
+            )
+            sdk._client = sdk
+
+            async with tape(
+                tmp_path / "public-sdk.tape.json", mode=TapeMode.RECORD, patch_httpx=False
+            ) as session:
+                handle = session.instrument(sdk)
+                assert handle.client_count == 2
+                assert sync_client.get("https://example.com/sync").json() == {"path": "/sync"}
+                response = await async_client.get("https://example.com/async")
+                assert response.json() == {"path": "/async"}
+                session.assert_call_count(2)
+
+            assert handle.restored
+            assert sync_client._transport is transport
+            assert async_client._transport is transport
