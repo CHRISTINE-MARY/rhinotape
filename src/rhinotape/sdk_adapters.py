@@ -25,6 +25,11 @@ _SDK_ATTR_CANDIDATES: tuple[str, ...] = (
     "_sync_client",
     "_async_client",
     "http_client",
+    "root_client",
+    "root_async_client",
+    "httpx_client",
+    "sync_client",
+    "async_client",
 )
 
 
