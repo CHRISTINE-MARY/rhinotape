@@ -122,7 +122,11 @@ def _render_interaction_card(
         pct = max(0.0, min(100.0, (safe_lat / max_latency) * 100.0))
     else:
         pct = 0.0
-    lat_label = f"{inter.latency_ms:.1f}ms" if math.isfinite(inter.latency_ms) else "n/a"
+    lat_label = (
+        f"{inter.latency_ms:.1f}ms"
+        if math.isfinite(inter.latency_ms) and inter.latency_ms >= 0.0
+        else "n/a"
+    )
     provider = html.escape(inter.llm.provider)
     model = html.escape(inter.llm.model or "-")
     url = html.escape(inter.request.url)
@@ -172,10 +176,20 @@ def _render_interaction_card(
             resp_body_txt = _truncate_text(resp_str, max_body_chars)
             details.append(f"<strong>Response Body</strong><pre>{html.escape(resp_body_txt)}</pre>")
 
-    raw_search = (
-        f"{cassette_name} {inter.llm.provider} {inter.llm.model or ''} "
-        f"{inter.request.url} {raw_tools} {inter.llm.text[:_MAX_SEARCH_CHARS]}"
-    ).lower()[:_MAX_SEARCH_CHARS]
+    # Capped per field so a long response cannot push thinking or the prompt out of the index.
+    extra_chars = min(max_body_chars, _MAX_SEARCH_CHARS)
+    raw_search = " ".join(
+        (
+            cassette_name,
+            inter.llm.provider,
+            inter.llm.model or "",
+            inter.request.url,
+            raw_tools,
+            inter.llm.text[:_MAX_SEARCH_CHARS],
+            (inter.llm.thinking or "")[:extra_chars],
+            req_str[:extra_chars],
+        )
+    ).lower()
     search_blob = html.escape(raw_search, quote=True)
     cost_val = inter.llm.estimated_cost_usd if math.isfinite(inter.llm.estimated_cost_usd) else 0.0
     return (
