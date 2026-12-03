@@ -56,7 +56,7 @@ def test_parse_cohere_v2_v1_json_and_sse() -> None:
                     }
                 ],
             },
-            "meta": {"tokens": {"input_tokens": 1000, "output_tokens": 200}},
+            "usage": {"tokens": {"input_tokens": 1000, "output_tokens": 200}},
         },
     )
     assert v2.provider == "cohere"

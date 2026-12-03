@@ -1,4 +1,4 @@
-"""Fluent synthetic cassette builder for OpenAI, Anthropic, Gemini, and HTTP error mocks."""
+"""Fluent synthetic cassette builder for LLM APIs and HTTP error mocks."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import quote, urlsplit
 
 from rhinotape.cassette import Cassette
+from rhinotape.eventstream import EVENTSTREAM_CONTENT_TYPE
 from rhinotape.models import Interaction, RecordedRequest, RecordedResponse
 from rhinotape.parsers import parse_llm_interaction
 from rhinotape.scrubbing import (
@@ -163,6 +164,10 @@ def _split_text_for_stream(text: str) -> list[str]:
         return [text]
     mid = len(text) // 2
     return [text[:mid], text[mid:]]
+
+
+def _sse_chunk(event: str, payload: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
 
 def _validate_path(path: str | Path) -> Path:
@@ -693,9 +698,310 @@ class CassetteBuilder:
             latency_ms=lat,
         )
 
+    def _append_json_post(
+        self,
+        url: str,
+        request_body: dict[str, Any],
+        response_body: dict[str, Any] | None = None,
+        *,
+        stream_chunks: tuple[str, ...] | None = None,
+        content_type: str = "application/json",
+        latency_ms: float,
+    ) -> CassetteBuilder:
+        return self._append_interaction(
+            method="POST",
+            url=_require_http_url(url),
+            req_headers={"content-type": "application/json"},
+            req_body=request_body,
+            req_encoding="json",
+            status_code=200,
+            resp_headers={"content-type": content_type},
+            resp_body=response_body,
+            resp_encoding="stream" if stream_chunks is not None else "json",
+            stream_chunks=stream_chunks,
+            latency_ms=_require_latency(latency_ms),
+        )
+
+    def add_openai_responses(
+        self,
+        prompt: str | Sequence[dict[str, Any]],
+        *,
+        reply: str | None = "",
+        model: str = "gpt-4.1-mini",
+        input_tokens: int = 10,
+        output_tokens: int = 5,
+        stream: bool = False,
+        latency_ms: float = 25.0,
+        url: str = "https://api.openai.com/v1/responses",
+        extra_request_body: dict[str, Any] | None = None,
+    ) -> CassetteBuilder:
+        """Append a Responses API text reply, using JSON or Responses API SSE events."""
+        reply_text = _normalize_optional_text(reply, "reply")
+        model_name = _require_non_empty_str(model, "model")
+        in_tok = _require_non_neg_int(input_tokens, "input_tokens")
+        out_tok = _require_non_neg_int(output_tokens, "output_tokens")
+        is_stream = _require_bool(stream, "stream")
+        input_value = prompt if isinstance(prompt, str) else _normalize_messages(prompt)
+        request = {
+            "model": model_name,
+            "input": input_value,
+            **_validate_extra_body(extra_request_body),
+        }
+        if is_stream or "stream" in request:
+            request["stream"] = is_stream
+
+        sequence = len(self._interactions) + 1
+        item_id = f"msg_synth_{sequence}"
+        part = {"type": "output_text", "text": reply_text, "annotations": []}
+        message = {
+            "id": item_id,
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [part],
+        }
+        usage = {
+            "input_tokens": in_tok,
+            "input_tokens_details": {"cached_tokens": 0},
+            "output_tokens": out_tok,
+            "output_tokens_details": {"reasoning_tokens": 0},
+            "total_tokens": in_tok + out_tok,
+        }
+        response = {
+            "id": f"resp_synth_{sequence}",
+            "object": "response",
+            "created_at": 1700000000,
+            "model": model_name,
+            "status": "completed",
+            "output": [message],
+            "usage": usage,
+            "error": None,
+            "incomplete_details": None,
+            "instructions": request.get("instructions"),
+            "metadata": {},
+            "parallel_tool_calls": True,
+            "tool_choice": "auto",
+            "tools": [],
+        }
+        if not is_stream:
+            return self._append_json_post(url, request, response, latency_ms=latency_ms)
+
+        initial = {**response, "status": "in_progress", "output": [], "usage": None}
+        location = {"item_id": item_id, "output_index": 0, "content_index": 0}
+        events: list[tuple[str, dict[str, Any]]] = [
+            ("response.created", {"response": initial}),
+            (
+                "response.output_item.added",
+                {"output_index": 0, "item": {**message, "status": "in_progress", "content": []}},
+            ),
+            ("response.content_part.added", {**location, "part": {**part, "text": ""}}),
+        ]
+        events.extend(
+            ("response.output_text.delta", {**location, "delta": piece, "logprobs": []})
+            for piece in _split_text_for_stream(reply_text)
+        )
+        events.extend(
+            [
+                ("response.output_text.done", {**location, "text": reply_text, "logprobs": []}),
+                ("response.content_part.done", {**location, "part": part}),
+                ("response.output_item.done", {"output_index": 0, "item": message}),
+                ("response.completed", {"response": response}),
+            ]
+        )
+        chunks = tuple(
+            _sse_chunk(name, {"type": name, "sequence_number": index, **data})
+            for index, (name, data) in enumerate(events)
+        )
+        return self._append_json_post(
+            url,
+            request,
+            stream_chunks=chunks,
+            content_type="text/event-stream",
+            latency_ms=latency_ms,
+        )
+
+    def add_cohere_chat(
+        self,
+        prompt: str | Sequence[dict[str, Any]],
+        *,
+        reply: str | None = "",
+        model: str = "command-r",
+        input_tokens: int = 10,
+        output_tokens: int = 5,
+        stream: bool = False,
+        latency_ms: float = 25.0,
+        url: str = "https://api.cohere.com/v2/chat",
+        extra_request_body: dict[str, Any] | None = None,
+    ) -> CassetteBuilder:
+        """Append a Cohere v2 Chat text reply with native JSON or SSE token usage."""
+        reply_text = _normalize_optional_text(reply, "reply")
+        model_name = _require_non_empty_str(model, "model")
+        in_tok = _require_non_neg_int(input_tokens, "input_tokens")
+        out_tok = _require_non_neg_int(output_tokens, "output_tokens")
+        is_stream = _require_bool(stream, "stream")
+        request = {
+            "model": model_name,
+            "messages": _normalize_messages(prompt),
+            **_validate_extra_body(extra_request_body),
+        }
+        if is_stream or "stream" in request:
+            request["stream"] = is_stream
+
+        chat_id = f"cohere_synth_{len(self._interactions) + 1}"
+        usage = {"tokens": {"input_tokens": in_tok, "output_tokens": out_tok}}
+        if not is_stream:
+            response = {
+                "id": chat_id,
+                "finish_reason": "COMPLETE",
+                "message": {"role": "assistant", "content": [{"type": "text", "text": reply_text}]},
+                "usage": usage,
+            }
+            return self._append_json_post(url, request, response, latency_ms=latency_ms)
+
+        events: list[tuple[str, dict[str, Any]]] = [
+            ("message-start", {"id": chat_id, "delta": {"message": {"role": "assistant"}}}),
+            (
+                "content-start",
+                {"index": 0, "delta": {"message": {"content": {"type": "text", "text": ""}}}},
+            ),
+        ]
+        events.extend(
+            ("content-delta", {"index": 0, "delta": {"message": {"content": {"text": piece}}}})
+            for piece in _split_text_for_stream(reply_text)
+        )
+        events.extend(
+            [
+                ("content-end", {"index": 0}),
+                ("message-end", {"delta": {"finish_reason": "COMPLETE", "usage": usage}}),
+            ]
+        )
+        chunks = tuple(_sse_chunk(name, {"type": name, **data}) for name, data in events)
+        return self._append_json_post(
+            url,
+            request,
+            stream_chunks=chunks,
+            content_type="text/event-stream",
+            latency_ms=latency_ms,
+        )
+
+    def add_ollama_chat(
+        self,
+        prompt: str | Sequence[dict[str, Any]],
+        *,
+        reply: str | None = "",
+        model: str = "llama3.2",
+        input_tokens: int = 10,
+        output_tokens: int = 5,
+        stream: bool = False,
+        latency_ms: float = 25.0,
+        url: str = "http://localhost:11434/api/chat",
+        extra_request_body: dict[str, Any] | None = None,
+    ) -> CassetteBuilder:
+        """Append an Ollama Chat text reply as JSON or newline-delimited JSON."""
+        reply_text = _normalize_optional_text(reply, "reply")
+        model_name = _require_non_empty_str(model, "model")
+        in_tok = _require_non_neg_int(input_tokens, "input_tokens")
+        out_tok = _require_non_neg_int(output_tokens, "output_tokens")
+        is_stream = _require_bool(stream, "stream")
+        request = {
+            "model": model_name,
+            "messages": _normalize_messages(prompt),
+            **_validate_extra_body(extra_request_body),
+            "stream": is_stream,
+        }
+        common = {"model": model_name, "created_at": "2023-11-14T22:13:20Z"}
+        final = {
+            **common,
+            "message": {"role": "assistant", "content": "" if is_stream else reply_text},
+            "done": True,
+            "done_reason": "stop",
+            "prompt_eval_count": in_tok,
+            "eval_count": out_tok,
+        }
+        if not is_stream:
+            return self._append_json_post(url, request, final, latency_ms=latency_ms)
+
+        payloads = [
+            {**common, "message": {"role": "assistant", "content": piece}, "done": False}
+            for piece in _split_text_for_stream(reply_text)
+        ]
+        payloads.append(final)
+        chunks = tuple(json.dumps(payload) + "\n" for payload in payloads)
+        return self._append_json_post(
+            url,
+            request,
+            stream_chunks=chunks,
+            content_type="application/x-ndjson",
+            latency_ms=latency_ms,
+        )
+
+    def add_bedrock_converse(
+        self,
+        prompt: str | Sequence[dict[str, Any]],
+        *,
+        reply: str | None = "",
+        model: str = "amazon.nova-lite-v1:0",
+        input_tokens: int = 10,
+        output_tokens: int = 5,
+        stream: bool = False,
+        latency_ms: float = 25.0,
+        url: str | None = None,
+        extra_request_body: dict[str, Any] | None = None,
+    ) -> CassetteBuilder:
+        """Append a Bedrock Converse text reply as JSON or binary AWS EventStream on replay."""
+        reply_text = _normalize_optional_text(reply, "reply")
+        model_name = _require_non_empty_str(model, "model")
+        in_tok = _require_non_neg_int(input_tokens, "input_tokens")
+        out_tok = _require_non_neg_int(output_tokens, "output_tokens")
+        is_stream = _require_bool(stream, "stream")
+        latency = _require_latency(latency_ms)
+        messages = (
+            [{"role": "user", "content": [{"text": prompt}]}]
+            if isinstance(prompt, str)
+            else _normalize_messages(prompt)
+        )
+        request = {"messages": messages, **_validate_extra_body(extra_request_body)}
+        if url is None:
+            model_path = quote(model_name, safe="")
+            endpoint = "converse-stream" if is_stream else "converse"
+            url = f"https://bedrock-runtime.us-east-1.amazonaws.com/model/{model_path}/{endpoint}"
+        usage = {"inputTokens": in_tok, "outputTokens": out_tok, "totalTokens": in_tok + out_tok}
+        metrics = {"latencyMs": int(latency)}
+        if not is_stream:
+            response = {
+                "output": {"message": {"role": "assistant", "content": [{"text": reply_text}]}},
+                "stopReason": "end_turn",
+                "usage": usage,
+                "metrics": metrics,
+            }
+            return self._append_json_post(url, request, response, latency_ms=latency)
+
+        # Cassettes store EventStream frames as event/data text. Replay encodes them as bytes.
+        events: list[tuple[str, dict[str, Any]]] = [("messageStart", {"role": "assistant"})]
+        pieces = _split_text_for_stream(reply_text)
+        if pieces:
+            events.extend(
+                ("contentBlockDelta", {"contentBlockIndex": 0, "delta": {"text": piece}})
+                for piece in pieces
+            )
+            events.append(("contentBlockStop", {"contentBlockIndex": 0}))
+        events.extend(
+            [
+                ("messageStop", {"stopReason": "end_turn"}),
+                ("metadata", {"usage": usage, "metrics": metrics}),
+            ]
+        )
+        return self._append_json_post(
+            url,
+            request,
+            stream_chunks=tuple(_sse_chunk(name, data) for name, data in events),
+            content_type=EVENTSTREAM_CONTENT_TYPE,
+            latency_ms=latency,
+        )
+
     def add_gemini_generate(
         self,
-        prompt: str,
+        prompt: str | Sequence[dict[str, Any]],
         *,
         reply: str | None = "",
         model: str = "gemini-2.5-flash",
@@ -711,9 +1017,12 @@ class CassetteBuilder:
         url: str | None = None,
         extra_request_body: dict[str, Any] | None = None,
     ) -> CassetteBuilder:
-        """Append a synthetic Google Gemini generateContent interaction (JSON or SSE stream)."""
-        if not isinstance(prompt, str):
-            raise ValueError(f"prompt must be a str, got {type(prompt).__name__}")
+        """Append a Gemini generateContent interaction from text or native content turns."""
+        contents = (
+            [{"role": "user", "parts": [{"text": prompt}]}]
+            if isinstance(prompt, str)
+            else _normalize_messages(prompt)
+        )
         reply_text = _normalize_optional_text(reply, "reply")
         thinking_text = _normalize_optional_text(thinking, "thinking")
         model_name = _require_non_empty_str(model, "model")
@@ -743,7 +1052,7 @@ class CassetteBuilder:
             target_url = _require_http_url(url, "url")
 
         req_body: dict[str, Any] = {
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "contents": contents,
             **extra,
         }
 

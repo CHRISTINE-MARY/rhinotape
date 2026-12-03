@@ -1184,8 +1184,14 @@ def _parse_cohere_json(
         response_body.get("model"),
         request_body.get("model") if isinstance(request_body, dict) else None,
     )
+    cohere_usage = _as_dict(response_body.get("usage"))
     meta = _as_dict(response_body.get("meta"))
-    usage_map = _as_dict(meta.get("tokens")) or _as_dict(meta.get("billed_units"))
+    usage_map = (
+        _as_dict(cohere_usage.get("tokens"))
+        or _as_dict(cohere_usage.get("billed_units"))
+        or _as_dict(meta.get("tokens"))
+        or _as_dict(meta.get("billed_units"))
+    )
     input_tokens = _safe_int(usage_map.get("input_tokens"), 0)
     output_tokens = _safe_int(usage_map.get("output_tokens"), 0)
     usage = Usage(input_tokens=input_tokens, output_tokens=output_tokens)
