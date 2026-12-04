@@ -7,17 +7,27 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from rhinotape import (
     Cassette,
     CassetteBuilder,
+    Interaction,
+    LLMCallSummary,
     MinimizeResult,
+    RecordedRequest,
+    RecordedResponse,
     TapeError,
+    TapeMode,
+    ToolCall,
+    Usage,
     compact_stream_chunks,
     minimize_cassette,
+    tape,
 )
 from rhinotape.cli import main as cli_main
+from rhinotape.parsers import parse_llm_interaction
 
 
 def test_ddmin_finds_minimal_two_call_failing_interaction_subset(tmp_path: Path) -> None:
@@ -150,3 +160,285 @@ sys.exit(0)
     compact_only = tmp_path / "compact_only.tape.json"
     assert cli_main(["minimize", str(cas_path), "-o", str(compact_only), "--compact-streams"]) == 0
     assert len(Cassette.load(compact_only).interactions) == 3
+
+
+def test_compact_openai_responses_stream_preserves_cached_and_reasoning_tokens(
+    tmp_path: Path,
+) -> None:
+    sse_frames = [
+        b'data: {"type":"response.created","response":{"model":"o4-mini"}}\n\n',
+        b'data: {"type":"response.reasoning_summary_text.delta","delta":"step 1, "}\n\n',
+        b'data: {"type":"response.reasoning_summary_text.delta","delta":"step 2"}\n\n',
+        b'data: {"type":"response.output_text.delta","delta":"Hello "}\n\n',
+        b'data: {"type":"response.output_text.delta","delta":"Responses "}\n\n',
+        b'data: {"type":"response.output_text.delta","delta":"API!"}\n\n',
+        (
+            b'data: {"type":"response.function_call_arguments.done",'
+            b'"call_id":"fc_1","name":"lookup","arguments":"{\\"id\\": 42}"}\n\n'
+        ),
+        (
+            b'data: {"type":"response.completed","response":{"model":"o4-mini",'
+            b'"output":[{"type":"reasoning","summary":'
+            b'[{"type":"summary_text","text":"step 1, step 2"}]},'
+            b'{"type":"message","role":"assistant","content":'
+            b'[{"type":"output_text","text":"Hello Responses API!"}]},'
+            b'{"type":"function_call","call_id":"fc_1","name":"lookup",'
+            b'"arguments":"{\\"id\\": 42}"}],'
+            b'"usage":{"input_tokens":120,"output_tokens":45,"total_tokens":165,'
+            b'"input_tokens_details":{"cached_tokens":80},'
+            b'"output_tokens_details":{"reasoning_tokens":25}}}}\n\n'
+        ),
+    ]
+
+    class _ResponsesSSE(httpx.SyncByteStream):
+        def __iter__(self) -> Any:
+            yield from sse_frames
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_ResponsesSSE(),
+        )
+
+    cas_path = tmp_path / "responses_stream.tape.json"
+    req_payload = {"model": "o4-mini", "input": "lookup 42", "stream": True}
+    with tape(cas_path, mode=TapeMode.RECORD):
+        with httpx.Client(transport=httpx.MockTransport(_handler)) as client:
+            with client.stream(
+                "POST", "https://api.openai.com/v1/responses", json=req_payload
+            ) as r:
+                _ = r.read()
+
+    cas = Cassette.load(cas_path)
+    orig_inter = cas.interactions[0]
+    expected_usage = Usage(
+        input_tokens=120,
+        output_tokens=45,
+        cached_input_tokens=80,
+        reasoning_tokens=25,
+    )
+    assert orig_inter.llm.usage == expected_usage
+    assert len(orig_inter.response.stream_chunks or ()) == 8
+
+    compacted, saved = compact_stream_chunks(cas)
+    comp_inter = compacted.interactions[0]
+    comp_chunks = comp_inter.response.stream_chunks
+    assert saved > 0
+    assert comp_chunks is not None
+    assert len(comp_chunks) < len(orig_inter.response.stream_chunks or ())
+    assert comp_inter.llm.usage == expected_usage
+
+    joined_compacted = "".join(comp_chunks)
+    assert '"input_tokens_details"' in joined_compacted
+    assert '"output_tokens_details"' in joined_compacted
+    assert '"input_token_details"' not in joined_compacted
+    assert '"output_token_details"' not in joined_compacted
+
+    compacted.save()
+    with tape(cas_path, mode=TapeMode.REPLAY):
+        with httpx.Client() as client:
+            with client.stream(
+                "POST", "https://api.openai.com/v1/responses", json=req_payload
+            ) as r:
+                replayed_text = r.read().decode("utf-8")
+
+    reparsed = parse_llm_interaction(
+        url="https://api.openai.com/v1/responses",
+        request_body=req_payload,
+        response_body=None,
+        stream_chunks=(replayed_text,),
+        content_type="text/event-stream",
+    )
+    assert reparsed.usage == expected_usage
+    assert reparsed.text == "Hello Responses API!"
+    assert reparsed.thinking == "step 1, step 2"
+    assert [(t.name, t.arguments, t.call_id) for t in reparsed.tool_calls] == [
+        ("lookup", {"id": 42}, "fc_1")
+    ]
+
+
+def _stream_inter(
+    url: str,
+    provider: str,
+    model: str,
+    chunks: tuple[str, ...],
+    arg_value: dict[str, Any] | str,
+) -> Interaction:
+    return Interaction(
+        request=RecordedRequest(
+            method="POST",
+            url=url,
+            headers={"content-type": "application/json"},
+            body={"model": model},
+            fingerprint="fp",
+        ),
+        response=RecordedResponse(
+            status_code=200,
+            headers={"content-type": "text/event-stream"},
+            body=None,
+            body_encoding="stream",
+            stream_chunks=chunks,
+        ),
+        llm=LLMCallSummary(
+            provider=provider,
+            model=model,
+            usage=Usage(input_tokens=10, output_tokens=5),
+            tool_calls=(ToolCall(name="fn", arguments=arg_value, call_id="c_0"),),
+            is_stream=True,
+        ),
+    )
+
+
+def test_compact_stream_chunks_preserves_string_tool_call_arguments(tmp_path: Path) -> None:
+    gem_url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        "gemini-2.5-flash:streamGenerateContent"
+    )
+    responses_chunks = (
+        'data: {"type":"response.created","response":{"model":"gpt-4o"}}\n\n',
+        'data: {"type":"response.in_progress","response":{"model":"gpt-4o"}}\n\n',
+        (
+            'data: {"type":"response.output_item.added",'
+            '"item":{"id":"i1","type":"function_call","name":"fn"}}\n\n'
+        ),
+        (
+            'data: {"type":"response.function_call_arguments.done",'
+            '"call_id":"c_0","name":"fn","arguments":"{\\"city\\": \\"Paris"}\n\n'
+        ),
+        (
+            'data: {"type":"response.completed","response":{"model":"gpt-4o",'
+            '"usage":{"input_tokens":10,"output_tokens":5}}}\n\n'
+        ),
+    )
+    chat_chunks = (
+        'data: {"model":"gpt-4o","choices":[{"index":0,"delta":{"role":"assistant"}}]}\n\n',
+        (
+            'data: {"model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":'
+            '[{"index":0,"id":"c_0","type":"function",'
+            '"function":{"name":"fn","arguments":"{\\"city\\": "}}]}}]}\n\n'
+        ),
+        (
+            'data: {"model":"gpt-4o","choices":[{"index":0,"delta":{"tool_calls":'
+            '[{"index":0,"function":{"arguments":"\\"Paris"}}]},"finish_reason":"tool_calls"}]}\n\n'
+        ),
+        (
+            'data: {"model":"gpt-4o","choices":[],'
+            '"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}\n\n'
+        ),
+        "data: [DONE]\n\n",
+    )
+    anth_chunks = (
+        (
+            'event: message_start\ndata: {"type":"message_start","message":'
+            '{"model":"claude-3-5-sonnet-20241022","usage":{"input_tokens":10,"output_tokens":0}}}\n\n'
+        ),
+        (
+            'event: content_block_start\ndata: {"type":"content_block_start","index":0,'
+            '"content_block":{"type":"tool_use","id":"c_0","name":"fn","input":{}}}\n\n'
+        ),
+        (
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,'
+            '"delta":{"type":"input_json_delta","partial_json":"{\\"city\\": "}}\n\n'
+        ),
+        (
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,'
+            '"delta":{"type":"input_json_delta","partial_json":"\\"Paris"}}\n\n'
+        ),
+        (
+            'event: message_delta\ndata: {"type":"message_delta",'
+            '"delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}\n\n'
+        ),
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    )
+    gem_chunks = (
+        'data: {"candidates":[{"content":{"role":"model","parts":[{"text":""}]}}]}\n\n',
+        'data: {"candidates":[{"content":{"role":"model","parts":[{"text":""}]}}]}\n\n',
+        (
+            'data: {"candidates":[{"content":{"role":"model","parts":'
+            '[{"functionCall":{"name":"fn","args":"{\\"city\\": \\"Paris"}}]},'
+            '"finishReason":"STOP"}]}\n\n'
+        ),
+        (
+            'data: {"usageMetadata":{"promptTokenCount":10,'
+            '"candidatesTokenCount":5,"totalTokenCount":15}}\n\n'
+        ),
+    )
+
+    unparsed_arg = '{"city": "Paris'
+    unparsed_cas = Cassette(
+        path=tmp_path / "unparsed_str_args.tape.json",
+        interactions=[
+            _stream_inter(
+                "https://api.openai.com/v1/responses",
+                "openai",
+                "gpt-4o",
+                responses_chunks,
+                unparsed_arg,
+            ),
+            _stream_inter(
+                "https://api.openai.com/v1/chat/completions",
+                "openai",
+                "gpt-4o",
+                chat_chunks,
+                unparsed_arg,
+            ),
+            _stream_inter(
+                "https://api.anthropic.com/v1/messages",
+                "anthropic",
+                "claude-3-5-sonnet-20241022",
+                anth_chunks,
+                unparsed_arg,
+            ),
+            _stream_inter(gem_url, "gemini", "gemini-2.5-flash", gem_chunks, unparsed_arg),
+        ],
+    )
+    comp_unparsed, saved_unparsed = compact_stream_chunks(unparsed_cas)
+    assert saved_unparsed > 0
+    double_encoded_unparsed = json.dumps(json.dumps(unparsed_arg))
+    for orig_i, new_i in zip(unparsed_cas.interactions, comp_unparsed.interactions, strict=True):
+        assert len(new_i.response.stream_chunks or ()) < len(orig_i.response.stream_chunks or ())
+        joined = "".join(new_i.response.stream_chunks or ())
+        assert double_encoded_unparsed not in joined
+        assert new_i.llm.tool_calls[0].arguments == unparsed_arg
+
+    raw_json_arg = '{"city": "Paris"}'
+    raw_json_cas = Cassette(
+        path=tmp_path / "raw_json_str_args.tape.json",
+        interactions=[
+            _stream_inter(
+                "https://api.openai.com/v1/responses",
+                "openai",
+                "gpt-4o",
+                responses_chunks,
+                raw_json_arg,
+            ),
+            _stream_inter(
+                "https://api.openai.com/v1/chat/completions",
+                "openai",
+                "gpt-4o",
+                chat_chunks,
+                raw_json_arg,
+            ),
+            _stream_inter(
+                "https://api.anthropic.com/v1/messages",
+                "anthropic",
+                "claude-3-5-sonnet-20241022",
+                anth_chunks,
+                raw_json_arg,
+            ),
+            _stream_inter(gem_url, "gemini", "gemini-2.5-flash", gem_chunks, raw_json_arg),
+        ],
+    )
+    comp_raw, saved_raw = compact_stream_chunks(raw_json_cas)
+    assert saved_raw > 0
+    double_encoded_raw = json.dumps(json.dumps(raw_json_arg))
+    for orig_i, new_i in zip(raw_json_cas.interactions, comp_raw.interactions, strict=True):
+        assert len(new_i.response.stream_chunks or ()) < len(orig_i.response.stream_chunks or ())
+        joined = "".join(new_i.response.stream_chunks or ())
+        assert double_encoded_raw not in joined
+        assert new_i.llm.tool_calls[0].arguments == {"city": "Paris"}
+    gem_payload = json.loads((comp_raw.interactions[3].response.stream_chunks or ("",))[0][6:])
+    assert gem_payload["candidates"][0]["content"]["parts"][0]["functionCall"]["args"] == {
+        "city": "Paris"
+    }
