@@ -398,6 +398,7 @@ def _with_perf_metrics(
     *,
     latency_ms: float,
     ttft_ms: float | None,
+    stream_chunks: tuple[str, ...] | None = None,
 ) -> LLMCallSummary:
     clean_lat = round(latency_ms, 2) if (math.isfinite(latency_ms) and latency_ms >= 0.0) else None
     clean_ttft: float | None = None
@@ -405,10 +406,12 @@ def _with_perf_metrics(
         capped = min(ttft_ms, clean_lat) if clean_lat is not None else ttft_ms
         clean_ttft = round(capped, 2)
 
+    has_multi_chunk_decode = True if stream_chunks is None else len(stream_chunks) > 1
+
     tps: float | None = None
     out_tokens = summary.usage.output_tokens
     if out_tokens > 0 and clean_lat is not None:
-        if clean_ttft is not None and (clean_lat - clean_ttft) >= 1.0:
+        if has_multi_chunk_decode and clean_ttft is not None and (clean_lat - clean_ttft) >= 1.0:
             decode_s = (clean_lat - clean_ttft) / 1000.0
             tps = round(out_tokens / decode_s, 2)
         elif clean_lat > 0.0:
@@ -498,10 +501,15 @@ def replace_response(
             eff_ttft = interaction.llm.ttft_ms
         else:
             eff_ttft = None
-        new_llm = _with_perf_metrics(parsed_llm, latency_ms=new_latency, ttft_ms=eff_ttft)
+        new_llm = _with_perf_metrics(
+            parsed_llm, latency_ms=new_latency, ttft_ms=eff_ttft, stream_chunks=new_chunks
+        )
     elif latency_ms is not None:
         new_llm = _with_perf_metrics(
-            interaction.llm, latency_ms=new_latency, ttft_ms=interaction.llm.ttft_ms
+            interaction.llm,
+            latency_ms=new_latency,
+            ttft_ms=interaction.llm.ttft_ms,
+            stream_chunks=new_chunks,
         )
     else:
         new_llm = interaction.llm
@@ -2171,7 +2179,10 @@ class TapeSession:
                     )
                 )
                 llm_summary = _with_perf_metrics(
-                    parsed_summary, latency_ms=latency_ms, ttft_ms=eff_ttft
+                    parsed_summary,
+                    latency_ms=latency_ms,
+                    ttft_ms=eff_ttft,
+                    stream_chunks=chunks_tuple,
                 )
             else:
                 decoded_resp_body, resp_encoding = decode_body_with_encoding(response_bytes or b"")

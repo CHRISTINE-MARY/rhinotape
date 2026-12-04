@@ -2532,7 +2532,10 @@ def _cmd_reparse(target: Path, *, dry_run: bool = False) -> int:
                 inter.llm.tokens_per_second is None and reparsed.usage.output_tokens > 0
             ):
                 reparsed = _with_perf_metrics(
-                    reparsed, latency_ms=inter.latency_ms, ttft_ms=eff_ttft
+                    reparsed,
+                    latency_ms=inter.latency_ms,
+                    ttft_ms=eff_ttft,
+                    stream_chunks=inter.response.stream_chunks,
                 )
             elif eff_ttft is not None or inter.llm.tokens_per_second is not None:
                 reparsed = replace(
