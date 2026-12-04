@@ -277,3 +277,292 @@ def test_dpo_pairs_validation_and_cli(tmp_path: Path, capsys: pytest.CaptureFixt
         extract_sft_records(tmp_path / "missing")
     with pytest.raises(TapeError):
         export_dataset_jsonl(123)  # type: ignore[arg-type]
+
+
+def _build_multiturn_tool_cassette(path: Path) -> Cassette:
+    cas = Cassette(path=path)
+    # 1. Anthropic: assistant text + parallel tool_use -> parallel tool_result + user text
+    cas.add_interaction(
+        Interaction(
+            request=RecordedRequest(
+                method="POST",
+                url="https://api.anthropic.com/v1/messages",
+                headers={},
+                body={
+                    "model": "claude-3-5-sonnet-latest",
+                    "system": "Use tools accurately.",
+                    "messages": [
+                        {"role": "user", "content": "Compare weather in Tokyo and Osaka."},
+                        {
+                            "role": "assistant",
+                            "content": [
+                                {"type": "text", "text": "Checking both cities."},
+                                {
+                                    "type": "tool_use",
+                                    "id": "tu_1",
+                                    "name": "get_weather",
+                                    "input": {"city": "Tokyo"},
+                                },
+                                {
+                                    "type": "tool_use",
+                                    "id": "tu_2",
+                                    "name": "get_weather",
+                                    "input": {"city": "Osaka"},
+                                },
+                            ],
+                        },
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "tool_result",
+                                    "tool_use_id": "tu_1",
+                                    "content": '{"temp_c": 18}',
+                                },
+                                {
+                                    "type": "tool_result",
+                                    "tool_use_id": "tu_2",
+                                    "content": '{"temp_c": 21}',
+                                },
+                                {"type": "text", "text": "Summarize in one sentence."},
+                            ],
+                        },
+                    ],
+                },
+                fingerprint="anth_mt_1",
+            ),
+            response=RecordedResponse(status_code=200, headers={}, body={}),
+            llm=LLMCallSummary(
+                provider="anthropic",
+                model="claude-3-5-sonnet-latest",
+                text="Osaka is warmer at 21C compared to Tokyo at 18C.",
+                usage=Usage(input_tokens=50, output_tokens=14),
+            ),
+        )
+    )
+    # 2. Multi-turn OpenAI conversation: tool-only assistant -> parallel tool turns + user follow-up
+    cas.add_interaction(
+        Interaction(
+            request=RecordedRequest(
+                method="POST",
+                url="https://api.openai.com/v1/chat/completions",
+                headers={},
+                body={
+                    "model": "gpt-4o",
+                    "messages": [
+                        {"role": "system", "content": "Be brief."},
+                        {"role": "user", "content": "Fetch quotes for ACME and GLOBEX."},
+                        {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call_a",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "quote",
+                                        "arguments": '{"ticker": "ACME"}',
+                                    },
+                                },
+                                {
+                                    "id": "call_b",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "quote",
+                                        "arguments": '{"ticker": "GLOBEX"}',
+                                    },
+                                },
+                            ],
+                        },
+                        {"role": "tool", "tool_call_id": "call_a", "content": "102.5"},
+                        {"role": "tool", "tool_call_id": "call_b", "content": "88.0"},
+                        {"role": "user", "content": "Which one is higher?"},
+                    ],
+                },
+                fingerprint="oai_mt_1",
+            ),
+            response=RecordedResponse(status_code=200, headers={}, body={}),
+            llm=LLMCallSummary(
+                provider="openai",
+                model="gpt-4o",
+                text="ACME is higher at 102.5 vs GLOBEX at 88.0.",
+                usage=Usage(input_tokens=45, output_tokens=12),
+            ),
+        )
+    )
+    return cas
+
+
+def test_extract_sft_anthropic_multiturn_tool_history_and_coalescing(tmp_path: Path) -> None:
+    cas = _build_multiturn_tool_cassette(tmp_path / "mt_tools.tape.json")
+    recs, stats = extract_sft_records([cas], fmt="anthropic", include_tools=True)
+    assert stats.records_emitted == 2
+    assert len(recs) == 2
+
+    # 1. Anthropic source: text + parallel tool_use preserved, tool_results + user text coalesced
+    rec_anth = recs[0]
+    assert rec_anth["system"] == "Use tools accurately."
+    msgs_anth = rec_anth["messages"]
+    assert [m["role"] for m in msgs_anth] == ["user", "assistant", "user", "assistant"]
+    assert msgs_anth[0] == {"role": "user", "content": "Compare weather in Tokyo and Osaka."}
+    assert msgs_anth[1] == {
+        "role": "assistant",
+        "content": [
+            {"type": "text", "text": "Checking both cities."},
+            {"type": "tool_use", "id": "tu_1", "name": "get_weather", "input": {"city": "Tokyo"}},
+            {"type": "tool_use", "id": "tu_2", "name": "get_weather", "input": {"city": "Osaka"}},
+        ],
+    }
+    assert msgs_anth[2] == {
+        "role": "user",
+        "content": [
+            {"type": "tool_result", "tool_use_id": "tu_1", "content": '{"temp_c": 18}'},
+            {"type": "tool_result", "tool_use_id": "tu_2", "content": '{"temp_c": 21}'},
+            {"type": "text", "text": "Summarize in one sentence."},
+        ],
+    }
+    assert msgs_anth[3] == {
+        "role": "assistant",
+        "content": "Osaka is warmer at 21C compared to Tokyo at 18C.",
+    }
+
+    # 2. OpenAI: tool-only assistant emits tool_use blocks; parallel tools + user coalesce
+    rec_oai = recs[1]
+    assert rec_oai["system"] == "Be brief."
+    msgs_oai = rec_oai["messages"]
+    assert [m["role"] for m in msgs_oai] == ["user", "assistant", "user", "assistant"]
+    assert msgs_oai[0] == {"role": "user", "content": "Fetch quotes for ACME and GLOBEX."}
+    assert msgs_oai[1] == {
+        "role": "assistant",
+        "content": [
+            {"type": "tool_use", "id": "call_a", "name": "quote", "input": {"ticker": "ACME"}},
+            {"type": "tool_use", "id": "call_b", "name": "quote", "input": {"ticker": "GLOBEX"}},
+        ],
+    }
+    assert msgs_oai[2] == {
+        "role": "user",
+        "content": [
+            {"type": "tool_result", "tool_use_id": "call_a", "content": "102.5"},
+            {"type": "tool_result", "tool_use_id": "call_b", "content": "88.0"},
+            {"type": "text", "text": "Which one is higher?"},
+        ],
+    }
+    assert msgs_oai[3] == {
+        "role": "assistant",
+        "content": "ACME is higher at 102.5 vs GLOBEX at 88.0.",
+    }
+
+
+def test_extract_sft_include_tools_false_omits_tool_turns_cleanly(tmp_path: Path) -> None:
+    cas = _build_multiturn_tool_cassette(tmp_path / "mt_no_tools.tape.json")
+    # Add an interaction where tool-only history has no follow-up user text before final reply
+    cas.add_interaction(
+        Interaction(
+            request=RecordedRequest(
+                method="POST",
+                url="https://api.openai.com/v1/chat/completions",
+                headers={},
+                body={
+                    "model": "gpt-4o",
+                    "messages": [
+                        {"role": "user", "content": "Check service health."},
+                        {
+                            "role": "assistant",
+                            "content": "Pinging now.",
+                            "tool_calls": [
+                                {
+                                    "id": "call_h",
+                                    "type": "function",
+                                    "function": {"name": "ping", "arguments": "{}"},
+                                }
+                            ],
+                        },
+                        {"role": "tool", "tool_call_id": "call_h", "content": "healthy"},
+                    ],
+                },
+                fingerprint="oai_mt_2",
+            ),
+            response=RecordedResponse(status_code=200, headers={}, body={}),
+            llm=LLMCallSummary(provider="openai", model="gpt-4o", text="All services healthy."),
+        )
+    )
+    # Interaction with only tool turns and no user text is filtered out when include_tools=False
+    cas.add_interaction(
+        Interaction(
+            request=RecordedRequest(
+                method="POST",
+                url="https://api.anthropic.com/v1/messages",
+                headers={},
+                body={
+                    "model": "claude-3-5-haiku",
+                    "messages": [
+                        {
+                            "role": "assistant",
+                            "content": [
+                                {"type": "tool_use", "id": "tu_x", "name": "noop", "input": {}}
+                            ],
+                        },
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "tool_result", "tool_use_id": "tu_x", "content": "done"}
+                            ],
+                        },
+                    ],
+                },
+                fingerprint="anth_tool_only",
+            ),
+            response=RecordedResponse(status_code=200, headers={}, body={}),
+            llm=LLMCallSummary(provider="anthropic", model="claude-3-5-haiku", text="Complete."),
+        )
+    )
+
+    recs_anth, stats_anth = extract_sft_records([cas], fmt="anthropic", include_tools=False)
+    assert len(recs_anth) == 3
+    assert stats_anth.filtered_skipped == 1
+    serialized_anth = json.dumps(recs_anth)
+    assert "tool_use" not in serialized_anth
+    assert "tool_result" not in serialized_anth
+
+    # Record 0 keeps non-empty assistant text, drops tool_results, alternates user/assistant
+    assert recs_anth[0]["messages"] == [
+        {"role": "user", "content": "Compare weather in Tokyo and Osaka."},
+        {"role": "assistant", "content": "Checking both cities."},
+        {"role": "user", "content": "Summarize in one sentence."},
+        {"role": "assistant", "content": "Osaka is warmer at 21C compared to Tokyo at 18C."},
+    ]
+    # Record 1 drops empty tool-only assistant + tool results and coalesces adjacent user turns
+    assert recs_anth[1]["messages"] == [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Fetch quotes for ACME and GLOBEX."},
+                {"type": "text", "text": "Which one is higher?"},
+            ],
+        },
+        {"role": "assistant", "content": "ACME is higher at 102.5 vs GLOBEX at 88.0."},
+    ]
+    # Record 2 coalesces prior assistant text + final assistant reply once tool turn is dropped
+    assert recs_anth[2]["messages"] == [
+        {"role": "user", "content": "Check service health."},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "text", "text": "Pinging now."},
+                {"type": "text", "text": "All services healthy."},
+            ],
+        },
+    ]
+    for rec in recs_anth:
+        roles = [m["role"] for m in rec["messages"]]
+        assert all(roles[i] != roles[i + 1] for i in range(len(roles) - 1))
+        assert all(m["content"] != "" for m in rec["messages"])
+
+    # OpenAI & ShareGPT with include_tools=False also omit tool turns and empty assistant turns
+    recs_oai, _ = extract_sft_records([cas], fmt="openai", include_tools=False)
+    assert "tool_calls" not in json.dumps(recs_oai)
+    assert all(m["role"] != "tool" and m["content"] != "" for r in recs_oai for m in r["messages"])
+
+    recs_sg, _ = extract_sft_records([cas], fmt="sharegpt", include_tools=False)
+    sg_roles = {c["from"] for r in recs_sg for c in r["conversations"]}
+    assert "function_call" not in sg_roles and "observation" not in sg_roles
