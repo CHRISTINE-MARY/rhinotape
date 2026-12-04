@@ -895,6 +895,7 @@ from rhinotape.pricing import (
     estimate_cost_usd,
     get_deprecation_notice,
     load_pricing_file,
+    resolve_model_price,
 )
 from rhinotape.prompt_shield import (
     ShieldFinding,
@@ -2412,6 +2413,7 @@ __all__ = [
     "require_session",
     "resolve_context_window",
     "resolve_encryption_key",
+    "resolve_model_price",
     "resolve_pii_patterns",
     "resolve_signing_key",
     "rewrite_mcp_interaction_id",

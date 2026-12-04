@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 
+import rhinotape
 from rhinotape.parsers import parse_llm_interaction, redact_stream_chunks
-from rhinotape.pricing import ModelPrice, estimate_cost_usd
+from rhinotape.pricing import (
+    DEFAULT_PRICING,
+    PRICING_FILE_ENV,
+    ModelPrice,
+    _resolve_model_price,
+    estimate_cost_usd,
+    resolve_model_price,
+)
 from rhinotape.scrubbing import redact_text
 
 
@@ -287,3 +296,55 @@ def test_redact_stream_chunks_keeps_chunk_count_when_match_spans_chunks() -> Non
 
     contained = ['{"a":"x@y.com"}\n', '{"a":"z"}\n']
     assert redact_stream_chunks(contained, patterns) == ['{"a":"[REDACTED]"}\n', '{"a":"z"}\n']
+
+
+def test_resolve_model_price_builtin_exact_and_prefix() -> None:
+    assert rhinotape.resolve_model_price is resolve_model_price
+    assert _resolve_model_price is resolve_model_price
+
+    exact = resolve_model_price("gpt-4o-mini")
+    assert exact == DEFAULT_PRICING["gpt-4o-mini"]
+    assert resolve_model_price("  GPT-4O-MINI  ") == exact
+
+    # Boundary-safe prefix match for dated snapshots and provider/Bedrock prefixes.
+    assert resolve_model_price("gpt-4o-mini-2024-07-18") == exact
+    assert resolve_model_price("openai/gpt-4o-mini-2024-07-18") == exact
+    assert (
+        resolve_model_price("us.anthropic.claude-sonnet-4-20250514-v1:0")
+        == DEFAULT_PRICING["claude-sonnet-4"]
+    )
+    # Non-boundary suffix must not match.
+    assert resolve_model_price("gpt-4ox") is None
+
+
+def test_resolve_model_price_custom_and_env_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    custom_price = ModelPrice(input_per_million=1.25, output_per_million=5.0)
+    assert (
+        resolve_model_price("custom-model-v2", custom_pricing={"  Custom-Model  ": custom_price})
+        == custom_price
+    )
+    # custom_pricing overrides built-in pricing.
+    override = ModelPrice(input_per_million=9.99, output_per_million=19.99)
+    assert resolve_model_price("gpt-4o-mini", custom_pricing={"gpt-4o-mini": override}) == override
+
+    pricing_file = tmp_path / "pricing.json"
+    pricing_file.write_text(
+        json.dumps({"acme-llm": {"input_per_million": 2.5, "output_per_million": 7.5}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(PRICING_FILE_ENV, str(pricing_file))
+    assert resolve_model_price("acme-llm-2026") == ModelPrice(
+        input_per_million=2.5, output_per_million=7.5
+    )
+    # Explicit custom_pricing takes precedence over RHINOTAPE_PRICING_FILE.
+    assert (
+        resolve_model_price("acme-llm", custom_pricing={"acme-llm": custom_price}) == custom_price
+    )
+
+
+@pytest.mark.parametrize("model", [None, "", "unknown-model-xyz"])
+def test_resolve_model_price_unknown_or_empty(model: str | None) -> None:
+    assert resolve_model_price(model) is None
+    assert _resolve_model_price(model) is None

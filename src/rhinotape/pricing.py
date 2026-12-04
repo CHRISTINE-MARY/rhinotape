@@ -278,10 +278,16 @@ def _normalize_model_key(model: str) -> tuple[str, str]:
     return raw_normalized, normalized
 
 
-def _resolve_model_price(
+def resolve_model_price(
     model: str | None,
     custom_pricing: dict[str, ModelPrice] | None = None,
 ) -> ModelPrice | None:
+    """Resolve the pricing entry for a model name using exact or boundary-safe prefix matching.
+
+    Applies ``RHINOTAPE_PRICING_FILE`` and ``custom_pricing`` overrides on top of
+    :data:`DEFAULT_PRICING`, normalizing provider/region/vendor prefixes and version suffixes.
+    Returns ``None`` if ``model`` is empty/``None`` or does not match any known model.
+    """
     if not model:
         return None
 
@@ -312,6 +318,9 @@ def _resolve_model_price(
     return None
 
 
+_resolve_model_price = resolve_model_price
+
+
 def estimate_cost_usd(
     model: str | None,
     input_tokens: int,
@@ -324,7 +333,7 @@ def estimate_cost_usd(
     """Estimate USD cost for a model call using exact or boundary-safe longest-prefix match."""
     if not model or (input_tokens == 0 and output_tokens == 0):
         return 0.0
-    price = _resolve_model_price(model, custom_pricing)
+    price = resolve_model_price(model, custom_pricing)
     if price is None:
         return 0.0
     return price.compute(
@@ -347,7 +356,7 @@ def estimate_cache_savings_usd(
     """Estimate net USD saved by prompt caching compared to uncached input pricing."""
     if not model or (cached_input_tokens <= 0 and cache_creation_tokens <= 0):
         return 0.0
-    price = _resolve_model_price(model, custom_pricing)
+    price = resolve_model_price(model, custom_pricing)
     if price is None:
         return 0.0
     uncached = price.compute(input_tokens, output_tokens)
