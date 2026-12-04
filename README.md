@@ -123,6 +123,22 @@ pytest --tape-mode=replay --tape-report \
        --tape-strict-unused
 ```
 
+### Offline eval in CI
+
+From the repository root, after dependencies are installed:
+
+```bash
+uv run --offline --no-sync rhinotape eval examples/offline-eval/suite.toml --min-pass-rate 100
+```
+
+The [suite](examples/offline-eval/suite.toml) checks that the final response
+in a bundled synthetic cassette is a JSON object with a string `answer`.
+It makes no provider calls and needs no API keys. The example reports one
+passing case; invalid or missing output makes this CI command exit nonzero.
+Cassette paths are relative to the suite file. This checks response shape,
+not whether the response is factually correct. Reported calls, usage and cost describe
+the cassette, not live activity or charges. Use `--format json` for a CI artifact.
+
 ### 3. Context Manager, Decorator & Chaos Testing
 
 ```python
