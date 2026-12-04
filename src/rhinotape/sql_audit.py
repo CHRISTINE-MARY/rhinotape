@@ -40,9 +40,11 @@ _SQL_START_RE = re.compile(
     re.IGNORECASE,
 )
 _SQL_FENCE_RE = re.compile(r"```(?:sql|postgresql|mysql|sqlite)\s*\n([\s\S]*?)```", re.IGNORECASE)
-_SQL_COMMENT_LINE_RE = re.compile(r"--[^\n]*")
-_SQL_COMMENT_BLOCK_RE = re.compile(r"/\*[\s\S]*?\*/")
-_SINGLE_QUOTE_RE = re.compile(r"'(?:''|[^'])*'")
+_SQL_LEX_TOKEN_RE = re.compile(
+    r"(?P<str>\b[eE]'(?:''|\\.|[^'\\])*'|'(?:''|[^'])*')"
+    r'|(?P<ident>"(?:""|[^"])*")'
+    r"|(?P<comment>/\*[\s\S]*?\*/|--[^\n]*)"
+)
 
 _DESTRUCTIVE_SQL_RE = re.compile(
     r"\b(?:DROP|TRUNCATE|ALTER|GRANT|REVOKE)\b|\bINTO\s+(?:OUTFILE|DUMPFILE)\b|"
@@ -147,12 +149,14 @@ def _resolve_cassettes(
 
 
 def _mask_comments_and_strings(sql: str) -> str:
-    """Strip SQL comments and normalize string literals with stable tokens."""
-    stripped = _SQL_COMMENT_BLOCK_RE.sub(" ", sql)
-    stripped = _SQL_COMMENT_LINE_RE.sub(" ", stripped)
+    """Strip SQL comments and normalize string literals in a single lexical pass."""
     seen: dict[str, str] = {}
 
     def _repl(match: re.Match[str]) -> str:
+        if match.lastgroup == "comment":
+            return " "
+        if match.lastgroup == "ident":
+            return match.group(0)
         lit = match.group(0)
         token = seen.get(lit)
         if token is None:
@@ -160,7 +164,7 @@ def _mask_comments_and_strings(sql: str) -> str:
             seen[lit] = token
         return token
 
-    return _SINGLE_QUOTE_RE.sub(_repl, stripped).strip()
+    return _SQL_LEX_TOKEN_RE.sub(_repl, sql).strip()
 
 
 def _statement_type(masked_sql: str) -> str:
