@@ -1,0 +1,6 @@
+name = "offline-ci-quickstart"
+
+[[cases]]
+name = "summary-has-an-answer"
+cassette = "summary.tape.json"
+json_schema = { type = "object", required = ["answer"], properties = { answer = { type = "string" } } }
