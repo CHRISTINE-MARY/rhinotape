@@ -213,6 +213,7 @@ async def chat():
 | **MCP (JSON-RPC 2.0)** | Streamable HTTP/SSE & stdio (`MCPStdioProxy`) | Yes | Yes | Yes | — | — |
 
 Custom & private model pricing is supported via `custom_pricing={...}` or `RHINOTAPE_PRICING_FILE=pricing.json`.
+See the [offline custom pricing guide](docs/custom-pricing.md) for a runnable example.
 
 ---
 
