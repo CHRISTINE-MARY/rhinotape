@@ -496,6 +496,8 @@ def _strip_path_cow(node: Any, parts: list[str], mark_list: list[bool]) -> Any:
         return node
     if isinstance(node, list):
         if head == "*":
+            if not rest:
+                return []
             return [_strip_path_cow(item, rest, mark_list) for item in node]
         if head.isdigit():
             idx = int(head)
