@@ -10,10 +10,11 @@ import codecs
 import contextvars
 import http
 import importlib
+import inspect
 import json
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Generator, Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
@@ -103,9 +104,21 @@ class _ReplayAiohttpStreamReader:
         self._idx = 0
         self._buf = bytearray()
         self._eof = False
+        self._exception: BaseException | None = None
 
     def at_eof(self) -> bool:
-        return self._eof and not self._buf
+        return (self._eof or self._idx >= len(self._chunks)) and not self._buf
+
+    def exception(self) -> BaseException | None:
+        return self._exception
+
+    def set_exception(
+        self,
+        exc: BaseException,
+        exc_cause: BaseException | None = None,
+    ) -> None:
+        del exc_cause
+        self._exception = exc
 
     async def _sleep_for(self, idx: int) -> None:
         delay = (
@@ -204,6 +217,13 @@ class _ReplayAiohttpStreamReader:
             yield line
 
 
+class _NoopRelease:
+    """Awaitable no-op so both sync `resp.release()` and `await resp.release()` work."""
+
+    def __await__(self) -> Generator[None, None, None]:
+        yield from ()
+
+
 class _ReplayAiohttpResponse:
     """Lightweight aiohttp.ClientResponse-compatible object for offline replay."""
 
@@ -270,7 +290,6 @@ class _ReplayAiohttpResponse:
 
     async def json(
         self,
-        *,
         encoding: str | None = None,
         loads: Callable[[str], Any] = json.loads,
         content_type: str | None = "application/json",
@@ -300,8 +319,9 @@ class _ReplayAiohttpResponse:
                 headers=self.headers,
             )
 
-    def release(self) -> None:
+    def release(self) -> _NoopRelease:
         self.closed = True
+        return _NoopRelease()
 
     def close(self) -> None:
         self.closed = True
@@ -471,6 +491,22 @@ class _RecordingAiohttpStreamReader:
         return getattr(self._upstream, name)
 
 
+async def _apply_raise_for_status(
+    response: Any,
+    client_session: Any,
+    kwargs: Mapping[str, Any],
+) -> None:
+    rfs = kwargs.get("raise_for_status")
+    if rfs is None:
+        rfs = getattr(client_session, "_raise_for_status", False)
+    if callable(rfs):
+        res = rfs(response)
+        if inspect.isawaitable(res):
+            await res
+    elif rfs:
+        response.raise_for_status()
+
+
 async def _dispatched_aiohttp_request(
     client_session: Any,
     method: str,
@@ -537,21 +573,20 @@ async def _dispatched_aiohttp_request(
             chunk_delay_s=chunk_delay_s,
             chunk_delays_s=chunk_delays_s,
         )
-        rfs = kwargs.get("raise_for_status")
-        if rfs is None:
-            rfs = getattr(client_session, "_raise_for_status", False)
-        if callable(rfs):
-            await rfs(replay_resp)
-        elif rfs:
-            replay_resp.raise_for_status()
+        try:
+            await _apply_raise_for_status(replay_resp, client_session, kwargs)
+        except BaseException:
+            replay_resp.close()
+            raise
         return replay_resp
 
     slot_for_call = slot_owned
     try:
+        orig_kwargs = {**kwargs, "raise_for_status": False}
         start = time.perf_counter()
         token = _in_aiohttp_request.set(True)
         try:
-            response = await orig(client_session, method, str_or_url, **kwargs)
+            response = await orig(client_session, method, str_or_url, **orig_kwargs)
         finally:
             _in_aiohttp_request.reset(token)
 
@@ -619,9 +654,15 @@ async def _dispatched_aiohttp_request(
                 response.close = _wrapped_close
 
             slot_owned = False
+            try:
+                await _apply_raise_for_status(response, client_session, kwargs)
+            except BaseException:
+                response.close()
+                raise
             return response
 
         raw_bytes: bytes = await response.read()
+        response.content = _ReplayAiohttpStreamReader((raw_bytes,) if raw_bytes else ())
         latency_ms = round((time.perf_counter() - start) * 1000.0, 2)
         slot_owned = False
         session._record_interaction_parts(
@@ -632,6 +673,11 @@ async def _dispatched_aiohttp_request(
             latency_ms=latency_ms,
             release_slot=slot_for_call,
         )
+        try:
+            await _apply_raise_for_status(response, client_session, kwargs)
+        except BaseException:
+            response.close()
+            raise
         return response
     finally:
         if slot_owned:
