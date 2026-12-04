@@ -141,6 +141,38 @@ def _extract_canonical_tools(body: dict[str, Any]) -> list[dict[str, Any]]:
     return tools
 
 
+def _extract_openai_tool_calls(
+    raw_tcs: Any,
+    tool_id_to_name: dict[str, str],
+) -> list[dict[str, Any]]:
+    if not isinstance(raw_tcs, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for idx, tc in enumerate(raw_tcs):
+        if not isinstance(tc, dict):
+            continue
+        raw_fn = tc.get("function")
+        fn: dict[str, Any] = raw_fn if isinstance(raw_fn, dict) else {}
+        tc_id = str(tc.get("id") or f"call_{idx + 1}")
+        tc_name = str(fn.get("name") or "tool")
+        tool_id_to_name[tc_id] = tc_name
+        out.append(
+            {
+                "id": tc_id,
+                "name": tc_name,
+                "arguments": _parse_json_args(fn.get("arguments")),
+            }
+        )
+    return out
+
+
+def _as_anthropic_user_blocks(content: Any) -> list[dict[str, Any]]:
+    if isinstance(content, list):
+        return list(content)
+    text = str(content or "")
+    return [{"type": "text", "text": text}] if text else []
+
+
 def _extract_canonical_request(
     body: Any,
 ) -> tuple[list[str], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -155,6 +187,7 @@ def _extract_canonical_request(
                 system_parts.append(txt)
 
     canon_msgs: list[dict[str, Any]] = []
+    tool_id_to_name: dict[str, str] = {}
     raw_msgs = body.get("messages")
     if isinstance(raw_msgs, list):
         for msg in raw_msgs:
@@ -167,12 +200,13 @@ def _extract_canonical_request(
                     system_parts.append(txt)
                 continue
             if role == "tool":
+                tid = str(msg.get("tool_call_id") or "call_1")
                 canon_msgs.append(
                     {
                         "role": "tool",
                         "text": _block_text(msg.get("content")),
-                        "tool_call_id": str(msg.get("tool_call_id") or "call_1"),
-                        "tool_name": str(msg.get("name") or "tool"),
+                        "tool_call_id": tid,
+                        "tool_name": str(msg.get("name") or tool_id_to_name.get(tid, "tool")),
                         "tool_calls": [],
                     }
                 )
@@ -188,20 +222,26 @@ def _extract_canonical_request(
                         continue
                     btype = blk.get("type")
                     if btype == "tool_use":
+                        tc_id = str(blk.get("id") or f"call_{len(tcalls) + 1}")
+                        tc_name = str(blk.get("name") or "tool")
+                        tool_id_to_name[tc_id] = tc_name
                         tcalls.append(
                             {
-                                "id": str(blk.get("id") or "call_1"),
-                                "name": str(blk.get("name") or "tool"),
+                                "id": tc_id,
+                                "name": tc_name,
                                 "arguments": _parse_json_args(blk.get("input")),
                             }
                         )
                     elif btype == "tool_result":
+                        tid = str(blk.get("tool_use_id") or "call_1")
                         tool_results.append(
                             {
                                 "role": "tool",
                                 "text": _block_text(blk.get("content")),
-                                "tool_call_id": str(blk.get("tool_use_id") or "call_1"),
-                                "tool_name": "tool",
+                                "tool_call_id": tid,
+                                "tool_name": str(
+                                    blk.get("name") or tool_id_to_name.get(tid, "tool")
+                                ),
                                 "tool_calls": [],
                             }
                         )
@@ -214,17 +254,7 @@ def _extract_canonical_request(
                             {"role": "user", "text": "\n".join(text_pieces), "tool_calls": []}
                         )
                 else:
-                    msg_tcs = [
-                        {
-                            "id": str(tc.get("id") or f"call_{idx + 1}"),
-                            "name": str((tc.get("function") or {}).get("name") or "tool"),
-                            "arguments": _parse_json_args(
-                                (tc.get("function") or {}).get("arguments")
-                            ),
-                        }
-                        for idx, tc in enumerate(msg.get("tool_calls") or [])
-                        if isinstance(tc, dict)
-                    ]
+                    msg_tcs = _extract_openai_tool_calls(msg.get("tool_calls"), tool_id_to_name)
                     canon_msgs.append(
                         {
                             "role": role,
@@ -234,21 +264,17 @@ def _extract_canonical_request(
                     )
                 continue
 
-            oai_tcs = [
-                {
-                    "id": str(tc.get("id") or f"call_{idx + 1}"),
-                    "name": str((tc.get("function") or {}).get("name") or "tool"),
-                    "arguments": _parse_json_args((tc.get("function") or {}).get("arguments")),
-                }
-                for idx, tc in enumerate(msg.get("tool_calls") or [])
-                if isinstance(tc, dict)
-            ]
+            oai_tcs = _extract_openai_tool_calls(msg.get("tool_calls"), tool_id_to_name)
             canon_msgs.append({"role": role, "text": _block_text(content), "tool_calls": oai_tcs})
     elif isinstance(body.get("contents"), list):
+        call_seq = 0
+        pending_calls: list[tuple[str, str]] = []
         for entry in body["contents"]:
             if not isinstance(entry, dict):
                 continue
             g_role = str(entry.get("role", "user")).lower().strip()
+            if g_role == "model":
+                pending_calls.clear()
             raw_parts = entry.get("parts")
             g_parts: list[Any] = raw_parts if isinstance(raw_parts, list) else []
             text_pieces = []
@@ -260,21 +286,45 @@ def _extract_canonical_request(
                     text_pieces.append(part["text"])
                 elif isinstance(part.get("functionCall"), dict):
                     fc = part["functionCall"]
+                    call_seq += 1
+                    fc_id = str(fc.get("id") or f"call_{call_seq}")
+                    fc_name = str(fc.get("name") or "tool")
                     tcalls.append(
                         {
-                            "id": f"call_{len(tcalls) + 1}",
-                            "name": str(fc.get("name") or "tool"),
+                            "id": fc_id,
+                            "name": fc_name,
                             "arguments": _parse_json_args(fc.get("args")),
                         }
                     )
+                    pending_calls.append((fc_id, fc_name))
                 elif isinstance(part.get("functionResponse"), dict):
                     fr = part["functionResponse"]
+                    fr_name = str(fr.get("name") or "tool")
+                    raw_fr_id = fr.get("id")
+                    if isinstance(raw_fr_id, str) and raw_fr_id:
+                        matched_id = raw_fr_id
+                        for idx_p, (cid, _) in enumerate(pending_calls):
+                            if cid == matched_id:
+                                pending_calls.pop(idx_p)
+                                break
+                    else:
+                        for idx_p, (cid, cname) in enumerate(pending_calls):
+                            if cname == fr_name:
+                                matched_id = cid
+                                pending_calls.pop(idx_p)
+                                break
+                        else:
+                            if pending_calls:
+                                matched_id = pending_calls.pop(0)[0]
+                            else:
+                                call_seq += 1
+                                matched_id = f"call_{call_seq}"
                     canon_msgs.append(
                         {
                             "role": "tool",
                             "text": json.dumps(fr.get("response", {}), ensure_ascii=False),
-                            "tool_call_id": "call_1",
-                            "tool_name": str(fr.get("name") or "tool"),
+                            "tool_call_id": matched_id,
+                            "tool_name": fr_name,
                             "tool_calls": [],
                         }
                     )
@@ -283,6 +333,84 @@ def _extract_canonical_request(
                 canon_msgs.append(
                     {"role": mapped_role, "text": "\n".join(text_pieces), "tool_calls": tcalls}
                 )
+    elif isinstance(body.get("input"), list):
+        call_seq = 0
+        for item in body["input"]:
+            if isinstance(item, str):
+                if item:
+                    canon_msgs.append({"role": "user", "text": item, "tool_calls": []})
+                continue
+            if not isinstance(item, dict):
+                continue
+            itype = item.get("type")
+            if itype == "function_call":
+                call_seq += 1
+                cid = str(item.get("call_id") or item.get("id") or f"call_{call_seq}")
+                cname = str(item.get("name") or "tool")
+                tool_id_to_name[cid] = cname
+                tc_entry = {
+                    "id": cid,
+                    "name": cname,
+                    "arguments": _parse_json_args(item.get("arguments")),
+                }
+                if canon_msgs and canon_msgs[-1]["role"] == "assistant":
+                    canon_msgs[-1]["tool_calls"].append(tc_entry)
+                else:
+                    canon_msgs.append({"role": "assistant", "text": "", "tool_calls": [tc_entry]})
+                continue
+            if itype == "function_call_output":
+                cid = str(item.get("call_id") or item.get("id") or "call_1")
+                raw_out = item.get("output")
+                out_text = (
+                    json.dumps(raw_out, ensure_ascii=False)
+                    if isinstance(raw_out, dict)
+                    and "text" not in raw_out
+                    and "parts" not in raw_out
+                    else _block_text(raw_out)
+                )
+                canon_msgs.append(
+                    {
+                        "role": "tool",
+                        "text": out_text,
+                        "tool_call_id": cid,
+                        "tool_name": str(item.get("name") or tool_id_to_name.get(cid, "tool")),
+                        "tool_calls": [],
+                    }
+                )
+                continue
+            if itype in {"input_text", "text"} and isinstance(item.get("text"), str):
+                canon_msgs.append({"role": "user", "text": item["text"], "tool_calls": []})
+                continue
+            if itype is not None and itype != "message" and "role" not in item:
+                continue
+            role = str(item.get("role", "user")).lower().strip()
+            if role in {"system", "developer"}:
+                txt = _block_text(item.get("content")).strip()
+                if txt:
+                    system_parts.append(txt)
+                continue
+            if role == "tool":
+                tid = str(item.get("tool_call_id") or item.get("call_id") or "call_1")
+                canon_msgs.append(
+                    {
+                        "role": "tool",
+                        "text": _block_text(item.get("content")),
+                        "tool_call_id": tid,
+                        "tool_name": str(item.get("name") or tool_id_to_name.get(tid, "tool")),
+                        "tool_calls": [],
+                    }
+                )
+                continue
+            mapped_role = "assistant" if role == "assistant" else "user"
+            msg_text = _block_text(item.get("content"))
+            item_tcs = _extract_openai_tool_calls(item.get("tool_calls"), tool_id_to_name)
+            if mapped_role == "assistant" and canon_msgs and canon_msgs[-1]["role"] == "assistant":
+                if msg_text:
+                    prev_text = canon_msgs[-1]["text"]
+                    canon_msgs[-1]["text"] = f"{prev_text}\n{msg_text}" if prev_text else msg_text
+                canon_msgs[-1]["tool_calls"].extend(item_tcs)
+            else:
+                canon_msgs.append({"role": mapped_role, "text": msg_text, "tool_calls": item_tcs})
     else:
         raw_prompt = body.get("prompt") or body.get("input") or "Hello"
         canon_msgs.append({"role": "user", "text": _block_text(raw_prompt), "tool_calls": []})
@@ -359,18 +487,16 @@ def _encode_target_request(
         for m in canon_msgs:
             role = m["role"]
             if role == "tool":
-                ant_msgs.append(
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": m.get("tool_call_id") or "call_1",
-                                "content": m.get("text", ""),
-                            }
-                        ],
-                    }
-                )
+                entry: dict[str, Any] = {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": m.get("tool_call_id") or "call_1",
+                            "content": m.get("text", ""),
+                        }
+                    ],
+                }
             elif m.get("tool_calls"):
                 blocks: list[dict[str, Any]] = []
                 if m.get("text"):
@@ -384,14 +510,19 @@ def _encode_target_request(
                             "input": tc["arguments"],
                         }
                     )
-                ant_msgs.append({"role": "assistant", "content": blocks})
+                entry = {"role": "assistant", "content": blocks}
             else:
-                ant_msgs.append(
-                    {
-                        "role": "assistant" if role == "assistant" else "user",
-                        "content": m.get("text", ""),
-                    }
-                )
+                entry = {
+                    "role": "assistant" if role == "assistant" else "user",
+                    "content": m.get("text", ""),
+                }
+            if entry["role"] == "user" and ant_msgs and ant_msgs[-1]["role"] == "user":
+                merged = _as_anthropic_user_blocks(
+                    ant_msgs[-1]["content"]
+                ) + _as_anthropic_user_blocks(entry["content"])
+                ant_msgs[-1]["content"] = merged or [{"type": "text", "text": ""}]
+            else:
+                ant_msgs.append(entry)
         body = {"model": model_name, "max_tokens": 1024, "messages": ant_msgs}
         if system_parts:
             body["system"] = "\n\n".join(system_parts)
@@ -411,33 +542,33 @@ def _encode_target_request(
     for m in canon_msgs:
         role = m["role"]
         if role == "tool":
-            contents.append(
-                {
-                    "role": "user",
-                    "parts": [
-                        {
-                            "functionResponse": {
-                                "name": m.get("tool_name") or "tool",
-                                "response": {"content": m.get("text", "")},
-                            }
+            g_entry: dict[str, Any] = {
+                "role": "user",
+                "parts": [
+                    {
+                        "functionResponse": {
+                            "name": m.get("tool_name") or "tool",
+                            "response": {"content": m.get("text", "")},
                         }
-                    ],
-                }
-            )
+                    }
+                ],
+            }
         elif m.get("tool_calls"):
             parts: list[dict[str, Any]] = []
             if m.get("text"):
                 parts.append({"text": m["text"]})
             for tc in m["tool_calls"]:
                 parts.append({"functionCall": {"name": tc["name"], "args": tc["arguments"]}})
-            contents.append({"role": "model", "parts": parts})
+            g_entry = {"role": "model", "parts": parts}
         else:
-            contents.append(
-                {
-                    "role": "model" if role == "assistant" else "user",
-                    "parts": [{"text": m.get("text", "")}],
-                }
-            )
+            g_entry = {
+                "role": "model" if role == "assistant" else "user",
+                "parts": [{"text": m.get("text", "")}],
+            }
+        if g_entry["role"] == "user" and contents and contents[-1]["role"] == "user":
+            contents[-1]["parts"].extend(g_entry["parts"])
+        else:
+            contents.append(g_entry)
     body = {"contents": contents}
     if system_parts:
         body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
