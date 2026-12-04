@@ -236,7 +236,7 @@ def stamp_cassette_lineage(
     final_hop = replace(draft, hop_digest=draft.compute_digest())
     updated_hops = [*hops, final_hop]
 
-    new_meta = copy.deepcopy(cassette.metadata)
+    new_meta = {k: copy.deepcopy(v) for k, v in cassette.metadata.items() if k != "signature"}
     new_meta[LINEAGE_METADATA_KEY] = {
         "schema_version": 1,
         "hops": [h.to_dict() for h in updated_hops],
