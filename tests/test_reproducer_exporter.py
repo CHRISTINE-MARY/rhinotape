@@ -7,6 +7,7 @@ import json
 import re
 import shlex
 import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -141,19 +142,20 @@ def test_export_curl_prevents_newline_comment_breakout_and_shell_injection() -> 
     tokens = shlex.split(curl_script, comments=True)
     assert tokens[:3] == ["set", "-euo", "pipefail"]
     assert tokens[3] == "curl"
-    subprocess.run(["bash", "-n"], input=curl_script, text=True, check=True)
+    if sys.platform != "win32":
+        subprocess.run(["bash", "-n"], input=curl_script, text=True, check=True)
 
-    harness = 'curl() { printf "%s\\n" "$@"; }\n' + curl_script
-    proc = subprocess.run(
-        ["/bin/bash", "-c", harness],
-        env={"OPENAI_API_KEY": "stub-env-val"},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    argv_lines = proc.stdout.splitlines()
-    assert "Authorization: Bearer stub-env-val" in argv_lines
-    assert "line1'$(echo INJECTED_BODY)'" in argv_lines
+        harness = 'curl() { printf "%s\\n" "$@"; }\n' + curl_script
+        proc = subprocess.run(
+            ["/bin/bash", "-c", harness],
+            env={"OPENAI_API_KEY": "stub-env-val"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        argv_lines = proc.stdout.splitlines()
+        assert "Authorization: Bearer stub-env-val" in argv_lines
+        assert "line1'$(echo INJECTED_BODY)'" in argv_lines
 
 
 def test_export_httpx_prevents_comment_code_injection_and_nul_bytes() -> None:

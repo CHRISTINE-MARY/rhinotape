@@ -235,7 +235,7 @@ def instrument_sdk_client(client: Any, session: TapeSession) -> InstrumentedClie
         mounts = getattr(hc, "_mounts", None)
         if isinstance(hc, httpx.AsyncClient):
             assert isinstance(orig_transport, httpx.AsyncBaseTransport)
-            async_wrapped = AsyncTapeTransport(session, orig_transport, owns_upstream=False)
+            async_wrapped = AsyncTapeTransport(session, orig_transport, owns_upstream=True)
             hc._transport = async_wrapped
             entries.append((hc, orig_transport, async_wrapped))
             if isinstance(mounts, dict):
@@ -243,12 +243,12 @@ def instrument_sdk_client(client: Any, session: TapeSession) -> InstrumentedClie
                     if mount_transport is None:
                         continue
                     assert isinstance(mount_transport, httpx.AsyncBaseTransport)
-                    async_mount = AsyncTapeTransport(session, mount_transport, owns_upstream=False)
+                    async_mount = AsyncTapeTransport(session, mount_transport, owns_upstream=True)
                     mounts[pattern] = async_mount
                     mount_entries.append((hc, pattern, async_mount))
         else:
             assert isinstance(orig_transport, httpx.BaseTransport)
-            sync_wrapped = TapeTransport(session, orig_transport, owns_upstream=False)
+            sync_wrapped = TapeTransport(session, orig_transport, owns_upstream=True)
             hc._transport = sync_wrapped
             entries.append((hc, orig_transport, sync_wrapped))
             if isinstance(mounts, dict):
@@ -256,7 +256,7 @@ def instrument_sdk_client(client: Any, session: TapeSession) -> InstrumentedClie
                     if mount_transport is None:
                         continue
                     assert isinstance(mount_transport, httpx.BaseTransport)
-                    sync_mount = TapeTransport(session, mount_transport, owns_upstream=False)
+                    sync_mount = TapeTransport(session, mount_transport, owns_upstream=True)
                     mounts[pattern] = sync_mount
                     mount_entries.append((hc, pattern, sync_mount))
 

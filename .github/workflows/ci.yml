@@ -5,7 +5,38 @@ on:
     branches: [master, main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --locked --python 3.12 --extra dev
+
+      - name: Lint & format check with ruff
+        run: |
+          uv run --no-sync --python 3.12 ruff check src tests examples
+          uv run --no-sync --python 3.12 ruff format --check src tests examples
+
+      - name: Type-check with mypy
+        run: uv run --no-sync --python 3.12 mypy
+
+      - name: Dogfood rhinotape verify (secrets & PII)
+        run: uv run --no-sync --python 3.12 rhinotape verify . --check-secrets --check-pii
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -28,29 +59,30 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
 
       - name: Set up Python ${{ matrix.python-version }}
         run: uv python install ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: uv sync --python ${{ matrix.python-version }} --extra dev
-
-      - name: Lint & format check with ruff
-        run: |
-          uv run --python ${{ matrix.python-version }} ruff check src tests examples
-          uv run --python ${{ matrix.python-version }} ruff format --check src tests examples
-
-      - name: Type-check with mypy
-        run: uv run --python ${{ matrix.python-version }} mypy
+        run: uv sync --locked --python ${{ matrix.python-version }} --extra dev
 
       - name: Run pytest with coverage
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          COVERAGE_CORE: ${{ (matrix.python-version == '3.12' || matrix.python-version == '3.13') && 'sysmon' || 'ctrace' }}
         run: |
-          uv run --python ${{ matrix.python-version }} coverage run --source=rhinotape -m pytest -v -W error
-          uv run --python ${{ matrix.python-version }} coverage report -m --fail-under=93
+          uv run --no-sync --python ${{ matrix.python-version }} coverage run --source=rhinotape -m pytest -q -W error
+          uv run --no-sync --python ${{ matrix.python-version }} coverage report -m --fail-under=93
 
-      - name: Dogfood rhinotape verify (secrets & PII)
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
-        run: uv run --python ${{ matrix.python-version }} rhinotape verify . --check-secrets --check-pii
+      - name: Run pytest in parallel with xdist (macOS)
+        if: matrix.os == 'macos-latest'
+        run: uv run --no-sync --python ${{ matrix.python-version }} pytest -n auto --dist loadscope -q -W error
+
+      - name: Run pytest (Windows)
+        if: matrix.os == 'windows-latest'
+        run: uv run --no-sync --python ${{ matrix.python-version }} pytest -q -W error
 
       - name: Build package
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
