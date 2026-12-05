@@ -1,1413 +1,1421 @@
 """rhinotape: Record, replay, and assert on LLM HTTP & SSE calls in pytest."""
 
+from __future__ import annotations
+
+import importlib
+import importlib.util
+from typing import TYPE_CHECKING, Any
+
 from rhinotape._version import __version__
-from rhinotape.a2a_audit import (
-    A2AAuditIssue,
-    A2AAuditReport,
-    audit_a2a_protocol,
-    render_a2a_markdown,
-    render_a2a_text,
-)
-from rhinotape.accessibility_audit import (
-    AccessibilityIssue,
-    AccessibilityReport,
-    audit_accessibility,
-    render_accessibility_markdown,
-    render_accessibility_text,
-)
-from rhinotape.agent_memory import (
-    AgentMemoryIssue,
-    AgentMemoryReport,
-    audit_agent_memory,
-    render_agent_memory_markdown,
-    render_agent_memory_text,
-)
-from rhinotape.agreement import (
-    AgreementReport,
-    JudgeItemVerdict,
-    bradley_terry_ratings,
-    cohen_kappa,
-    evaluate_judge_agreement,
-    fleiss_kappa,
-    krippendorff_alpha,
-    render_agreement_markdown,
-    render_agreement_text,
-)
-from rhinotape.api_gateway_audit import (
-    APIGatewayIssue,
-    APIGatewayReport,
-    audit_api_gateway,
-    render_api_gateway_markdown,
-    render_api_gateway_text,
-)
-from rhinotape.async_lifecycle import (
-    AsyncJobAuditIssue,
-    AsyncJobAuditReport,
-    AsyncJobTrace,
-    audit_async_lifecycle,
-    render_async_audit_markdown,
-    render_async_audit_text,
-)
-from rhinotape.audio_audit import (
-    AudioAuditIssue,
-    AudioAuditReport,
-    AudioTurnMetrics,
-    audit_audio_interactions,
-    parse_wav_duration_seconds,
-    render_audio_markdown,
-    render_audio_text,
-)
-from rhinotape.autoscaling_audit import (
-    AutoscalingIssue,
-    AutoscalingReport,
-    audit_autoscaling,
-    render_autoscaling_markdown,
-    render_autoscaling_text,
-)
-from rhinotape.backup_dr_audit import (
-    BackupDRIssue,
-    BackupDRReport,
-    audit_backup_dr,
-    render_backup_dr_markdown,
-    render_backup_dr_text,
-)
-from rhinotape.batch_api import (
-    BatchExportSummary,
-    export_batch_requests,
-    import_openai_batch_jsonl,
-)
-from rhinotape.bedrock_adapter import (
-    BEDROCK_VOLATILE_HEADERS,
-    handle_botocore_request,
-    wrap_botocore_client,
-)
-from rhinotape.billing_subscription_audit import (
-    BillingSubscriptionIssue,
-    BillingSubscriptionReport,
-    audit_billing_subscriptions,
-    render_subscription_markdown,
-    render_subscription_text,
-)
-from rhinotape.browser_storage_audit import (
-    BrowserStorageIssue,
-    BrowserStorageReport,
-    audit_browser_storage,
-    render_browser_storage_markdown,
-    render_browser_storage_text,
-)
-from rhinotape.bundle import (
-    MAX_BUNDLE_BYTES,
-    BundleEntry,
-    BundleManifest,
-    create_bundle,
-    extract_bundle,
-    verify_bundle,
-)
-from rhinotape.cache_security import (
-    CacheSecurityIssue,
-    CacheSecurityReport,
-    audit_cache_security,
-    render_cache_security_markdown,
-    render_cache_security_text,
-)
-from rhinotape.calendar_audit import (
-    CalendarAuditIssue,
-    CalendarAuditReport,
-    audit_calendar_scheduling,
-    render_calendar_markdown,
-    render_calendar_text,
-)
-from rhinotape.canary import (
-    CanaryGateDecision,
-    CanaryPolicy,
-    evaluate_canary_gate,
-    render_canary_markdown,
-    render_canary_text,
-)
-from rhinotape.cas_store import (
-    LOCKFILE_NAME,
-    HTTPCassetteStore,
-    S3CassetteStore,
-    TieredCassetteStore,
-    build_lockfile,
-    load_lockfile,
-    make_remote_blob_callbacks,
-    pull_cassettes,
-    push_cassettes,
-    sign_s3_request,
-    write_lockfile,
-)
-from rhinotape.cassette import Cassette
-from rhinotape.chaos import (
-    ReplayHook,
-    chain_replay_hooks,
-    corrupt_json_body,
-    fail_first,
-    fail_nth,
-    inject_latency,
-    truncate_stream,
-)
-from rhinotape.chargeback import (
-    ChargebackReport,
-    TenantChargebackRow,
-    build_chargeback_report,
-    render_chargeback_csv,
-    render_chargeback_markdown,
-    render_chargeback_text,
-)
-from rhinotape.ci_reporters import (
-    CIAnnotation,
-    CIReportSummary,
-    collect_ci_report,
-    render_ci_junit_xml,
-    render_github_annotations,
-    render_github_step_summary,
-    render_gitlab_codequality,
-)
-from rhinotape.cicd_pipeline_audit import (
-    CICDPipelineIssue,
-    CICDPipelineReport,
-    audit_cicd_pipelines,
-    render_cicd_markdown,
-    render_cicd_text,
-)
-from rhinotape.circuit_breaker import (
-    CircuitBreakerPolicy,
-    CircuitBreakerReport,
-    CircuitBreakerTrip,
-    render_circuit_breaker_markdown,
-    render_circuit_breaker_text,
-    simulate_circuit_breaker,
-)
-from rhinotape.citations import (
-    CitationAuditReport,
-    CitationIssue,
-    render_citations_markdown,
-    render_citations_text,
-    verify_citations,
-)
-from rhinotape.code_audit import (
-    CodeArtifactIssue,
-    CodeArtifactReport,
-    audit_generated_code,
-    render_code_audit_markdown,
-    render_code_audit_text,
-)
-from rhinotape.codegen import generate_pytest_code
-from rhinotape.commerce_audit import (
-    CommerceAuditIssue,
-    CommerceAuditReport,
-    audit_commerce,
-    render_commerce_markdown,
-    render_commerce_text,
-)
-from rhinotape.compactor import (
-    HistoryCompactionReport,
-    compact_cassette_history,
-    render_compaction_markdown,
-    render_compaction_text,
-)
-from rhinotape.compare import (
-    CassettePairComparison,
-    MigrationReport,
-    compare_cassettes,
-    evaluate_compare_gates,
-    render_compare_markdown,
-    render_compare_text,
-)
-from rhinotape.completeness import (
-    CompletenessIssue,
-    CompletenessReport,
-    audit_response_completeness,
-    render_completeness_markdown,
-    render_completeness_text,
-)
-from rhinotape.compliance import (
-    ComplianceControlResult,
-    ComplianceDossier,
-    ModelBOMEntry,
-    generate_compliance_dossier,
-    render_compliance_markdown,
-    render_compliance_text,
-)
-from rhinotape.computer_use import (
-    ComputerUseAction,
-    ComputerUseIssue,
-    ComputerUseReport,
-    audit_computer_use,
-    render_computer_use_markdown,
-    render_computer_use_text,
-)
-from rhinotape.consistency import (
-    ConsistencyReport,
-    PromptConsistencyGroup,
-    analyze_consistency,
-    render_consistency_markdown,
-    render_consistency_text,
-)
-from rhinotape.container_image_audit import (
-    ContainerImageIssue,
-    ContainerImageReport,
-    audit_containers,
-    render_container_markdown,
-    render_container_text,
-)
-from rhinotape.content_cdn_cache_audit import (
-    ContentCDNCacheIssue,
-    ContentCDNCacheReport,
-    audit_cdn_cache,
-    render_cdn_cache_markdown,
-    render_cdn_cache_text,
-)
-from rhinotape.context_window import (
-    MODEL_CONTEXT_WINDOWS,
-    ContextWindowReport,
-    TurnContextBreakdown,
-    inspect_context_window,
-    render_context_markdown,
-    render_context_text,
-    resolve_context_window,
-)
-from rhinotape.contract_procurement_audit import (
-    ContractProcurementIssue,
-    ContractProcurementReport,
-    audit_contract_procurement,
-    render_procurement_markdown,
-    render_procurement_text,
-)
-from rhinotape.corpus_minimizer import (
-    CorpusEntryFeatures,
-    CorpusPruneReport,
-    render_corpus_prune_markdown,
-    render_corpus_prune_text,
-    select_minimal_corpus,
-)
-from rhinotape.cot_faithfulness import (
-    CoTFaithfulnessIssue,
-    CoTFaithfulnessReport,
-    audit_cot_faithfulness,
-    render_cot_markdown,
-    render_cot_text,
-)
-from rhinotape.coverage import (
-    CassetteCoverageEntry,
-    SuiteCoverageReport,
-    analyze_suite_coverage,
-    render_coverage_markdown,
-    render_coverage_text,
-)
-from rhinotape.crescendo_audit import (
-    CrescendoAuditReport,
-    CrescendoFinding,
-    audit_crescendo_escalation,
-    render_crescendo_markdown,
-    render_crescendo_text,
-)
-from rhinotape.crm_ticket_audit import (
-    CRMTicketIssue,
-    CRMTicketReport,
-    audit_crm_tickets,
-    render_crm_ticket_markdown,
-    render_crm_ticket_text,
-)
-from rhinotape.cron_scheduler_audit import (
-    CronSchedulerIssue,
-    CronSchedulerReport,
-    audit_cron_schedules,
-    render_cron_markdown,
-    render_cron_text,
-)
-from rhinotape.crypto import (
-    ENCRYPTION_KEY_ENV,
-    SIGNING_KEY_ENV,
-    SUPPORTED_ENCRYPTION_ALGS,
-    decrypt_bytes,
-    encrypt_bytes,
-    is_encrypted_cassette_path,
-    is_encrypted_envelope,
-    resolve_encryption_key,
-    resolve_signing_key,
-)
-from rhinotape.dashboard import (
-    CassetteDashboardRow,
-    SuiteDashboardSummary,
-    build_suite_dashboard_summary,
-    render_suite_dashboard_html,
-)
-from rhinotape.data_governance_audit import (
-    DataGovernanceIssue,
-    DataGovernanceReport,
-    audit_data_governance,
-    render_data_governance_markdown,
-    render_data_governance_text,
-)
-from rhinotape.dataset import (
-    SUPPORTED_DATASET_FORMATS,
-    DatasetStats,
-    export_dataset_jsonl,
-    extract_dpo_pairs,
-    extract_sft_records,
-)
-from rhinotape.dataset_audit import (
-    DatasetAuditIssue,
-    DatasetAuditReport,
-    audit_dataset_hygiene,
-    render_dataset_audit_markdown,
-    render_dataset_audit_text,
-)
-from rhinotape.degeneration import (
-    DegenerationIssue,
-    DegenerationReport,
-    audit_degeneration,
-    render_degeneration_markdown,
-    render_degeneration_text,
-)
-from rhinotape.dependency_audit import (
-    DependencyAuditIssue,
-    DependencyAuditReport,
-    audit_dependencies,
-    render_dependency_markdown,
-    render_dependency_text,
-)
-from rhinotape.dns_tls_audit import (
-    DNSTLSIssue,
-    DNSTLSReport,
-    audit_dns_and_tls,
-    render_dns_tls_markdown,
-    render_dns_tls_text,
-)
-from rhinotape.doctor import (
-    DoctorCheckResult,
-    DoctorReport,
-    render_doctor_markdown,
-    render_doctor_text,
-    run_doctor,
-)
-from rhinotape.drift import (
-    DriftMetricResult,
-    DriftReport,
-    detect_cohort_drift,
-    jensen_shannon_divergence,
-    ks_two_sample,
-    render_drift_markdown,
-    render_drift_text,
-)
-from rhinotape.email_comms_audit import (
-    EmailAuditIssue,
-    EmailAuditReport,
-    audit_email_comms,
-    render_email_markdown,
-    render_email_text,
-)
-from rhinotape.embeddings import (
-    EmbeddingAuditIssue,
-    EmbeddingAuditReport,
-    audit_embeddings,
-    compact_cassette_embeddings,
-    cosine_similarity,
-    render_embeddings_markdown,
-    render_embeddings_text,
-)
-from rhinotape.endpoint_mdm_audit import (
-    EndpointMDMIssue,
-    EndpointMDMReport,
-    audit_endpoint_mdm,
-    render_endpoint_mdm_markdown,
-    render_endpoint_mdm_text,
-)
-from rhinotape.env_manifest import (
-    EnvManifestReport,
-    EnvRequirement,
-    inspect_env_requirements,
-    render_dotenv_template,
-    render_github_workflow_yaml,
-)
-from rhinotape.erp_ledger_audit import (
-    ERPLedgerIssue,
-    ERPLedgerReport,
-    audit_erp_ledger,
-    render_erp_ledger_markdown,
-    render_erp_ledger_text,
-)
-from rhinotape.escalation_audit import (
-    EscalationAuditIssue,
-    EscalationAuditReport,
-    audit_escalation,
-    render_escalation_markdown,
-    render_escalation_text,
-)
-from rhinotape.eval_bridges import (
-    SUPPORTED_BRIDGE_FORMATS,
-    EvalBridgeSummary,
-    export_to_langsmith_jsonl,
-    export_to_promptfoo,
-    export_to_vcrpy,
-    import_from_vcrpy,
-    render_promptfoo_yaml,
-)
-from rhinotape.eval_runner import (
-    EvalCaseResult,
-    EvalSuiteReport,
-    load_eval_suite,
-    render_eval_junit,
-    render_eval_markdown,
-    render_eval_text,
-    run_eval_suite,
-)
-from rhinotape.eventstream import (
-    EVENTSTREAM_CONTENT_TYPE,
-    decode_eventstream_messages,
-    encode_eventstream_message,
-    encode_eventstream_stream,
-    eventstream_bytes_to_sse_chunks,
-    sse_chunks_to_eventstream_bytes,
-)
-from rhinotape.experiment import (
-    ExperimentMetricResult,
-    ExperimentReport,
-    analyze_ab_experiment,
-    render_experiment_markdown,
-    render_experiment_text,
-    welch_t_test,
-)
-from rhinotape.export_repro import (
-    export_to_curl,
-    export_to_har,
-    export_to_httpx_script,
-)
-from rhinotape.fairness_audit import (
-    FairnessAuditIssue,
-    FairnessAuditReport,
-    audit_demographic_fairness,
-    render_fairness_markdown,
-    render_fairness_text,
-)
-from rhinotape.feature_flag_audit import (
-    FeatureFlagIssue,
-    FeatureFlagReport,
-    audit_feature_flags,
-    render_feature_flag_markdown,
-    render_feature_flag_text,
-)
-from rhinotape.fhir_ehr_audit import (
-    FHIREHRIssue,
-    FHIREHRReport,
-    audit_fhir_ehr,
-    render_fhir_ehr_markdown,
-    render_fhir_ehr_text,
-)
-from rhinotape.file_ingest_audit import (
-    FileIngestIssue,
-    FileIngestReport,
-    audit_file_ingest,
-    render_file_ingest_markdown,
-    render_file_ingest_text,
-)
-from rhinotape.finops import (
-    CacheOpportunity,
-    FinOpsReport,
-    ModelCostProjection,
-    analyze_finops,
-    render_finops_markdown,
-    render_finops_text,
-)
-from rhinotape.fuzz import (
-    INJECTION_PAYLOADS,
-    fuzz_cassette,
-    fuzz_tool_arguments,
-    inject_prompt_injection,
-)
-from rhinotape.gdpr_erasure import (
-    GDPRErasureReport,
-    GDPRMatch,
-    discover_subject_records,
-    erase_subject_from_cassettes,
-    render_gdpr_markdown,
-    render_gdpr_text,
-)
-from rhinotape.git_hooks import (
-    PreCommitCheckReport,
-    PreCommitFileIssue,
-    install_git_pre_commit_hook,
-    render_gitattributes_snippet,
-    render_pre_commit_config_yaml,
-    validate_staged_cassettes,
-)
-from rhinotape.git_ops_audit import (
-    GitOpsIssue,
-    GitOpsReport,
-    audit_git_ops,
-    render_git_ops_markdown,
-    render_git_ops_text,
-)
-from rhinotape.graph import render_ascii_graph, render_mermaid_graph
-from rhinotape.graphql_audit import (
-    GraphQLAuditIssue,
-    GraphQLAuditReport,
-    audit_graphql_queries,
-    render_graphql_markdown,
-    render_graphql_text,
-)
-from rhinotape.grounding import (
-    GroundingIssue,
-    GroundingReport,
-    render_grounding_markdown,
-    render_grounding_text,
-    verify_grounding,
-)
-from rhinotape.guardrail_tax import (
-    GuardrailStageMetrics,
-    GuardrailTaxReport,
-    analyze_guardrail_tax,
-    render_guardrail_tax_markdown,
-    render_guardrail_tax_text,
-)
-from rhinotape.guardrails import (
-    GuardrailFinding,
-    GuardrailReport,
-    render_guardrails_markdown,
-    render_guardrails_text,
-    scan_guardrails,
-)
-from rhinotape.heal import find_heal_candidate, rehash_cassette
-from rhinotape.hr_payroll_audit import (
-    HRPayrollIssue,
-    HRPayrollReport,
-    audit_hr_payroll,
-    render_hr_payroll_markdown,
-    render_hr_payroll_text,
-)
-from rhinotape.html_report import render_html_report
-from rhinotape.iam_iac_audit import (
-    IaCAuditIssue,
-    IaCAuditReport,
-    audit_iac_and_iam,
-    render_iac_markdown,
-    render_iac_text,
-)
-from rhinotape.identity_sso_audit import (
-    IdentitySSOIssue,
-    IdentitySSOReport,
-    audit_identity_sso,
-    render_identity_sso_markdown,
-    render_identity_sso_text,
-)
-from rhinotape.image_audit import (
-    ImageGenAuditReport,
-    ImageGenIssue,
-    ImageGenTurnSummary,
-    audit_image_generations,
-    render_image_audit_markdown,
-    render_image_audit_text,
-)
-from rhinotape.importers import (
-    import_from_har,
-    import_from_jsonl,
-    import_from_otel,
-    import_trace,
-)
-from rhinotape.instruction_hierarchy import (
-    InstructionHierarchyIssue,
-    InstructionHierarchyReport,
-    audit_instruction_hierarchy,
-    render_instruction_hierarchy_markdown,
-    render_instruction_hierarchy_text,
-)
-from rhinotape.integrations import (
-    GenericHTTPRequest,
-    GenericHTTPResponse,
-    GlobalTapeHandle,
-    TapeASGIMiddleware,
-    TapeConfig,
-    TapeTestCaseMixin,
-    TapeWSGIMiddleware,
-    activate_from_env,
-    activate_tape,
-    current_session,
-    handle_generic_request,
-    handle_generic_request_async,
-    make_async_httpx_client,
-    make_httpx_client,
-    require_session,
-    tape_from_env,
-)
-from rhinotape.invariant_miner import (
-    MinedSuiteInvariants,
-    export_mined_policy_dict,
-    mine_suite_invariants,
-    render_invariants_markdown,
-    render_invariants_text,
-    render_mined_pytest_assertions,
-)
-from rhinotape.iot_firmware_audit import (
-    IoTFirmwareIssue,
-    IoTFirmwareReport,
-    audit_iot_firmware,
-    render_iot_firmware_markdown,
-    render_iot_firmware_text,
-)
-from rhinotape.ip_license_audit import (
-    IPLicenseIssue,
-    IPLicenseReport,
-    audit_ip_compliance,
-    render_ip_markdown,
-    render_ip_text,
-)
-from rhinotape.jsonschema_validator import (
-    SchemaValidationIssue,
-    extract_declared_response_schema,
-    load_json_schema,
-    validate_json_schema,
-)
-from rhinotape.legal_hold_ediscovery_audit import (
-    LegalHoldIssue,
-    LegalHoldReport,
-    audit_legal_hold,
-    render_legal_hold_markdown,
-    render_legal_hold_text,
-)
-from rhinotape.lineage import (
-    LINEAGE_METADATA_KEY,
-    LineageHop,
-    LineageReport,
-    render_lineage_markdown,
-    render_lineage_text,
-    stamp_cassette_lineage,
-    verify_cassette_lineage,
-)
-from rhinotape.loadtest import (
-    LoadBenchmarkResult,
-    render_benchmark_markdown,
-    render_benchmark_text,
-    run_replay_benchmark,
-)
-from rhinotape.locale_audit import (
-    LocaleAuditIssue,
-    LocaleAuditReport,
-    audit_locale_consistency,
-    detect_text_language,
-    render_locale_markdown,
-    render_locale_text,
-)
-from rhinotape.logprobs import (
-    LogprobReport,
-    LogprobTokenSpike,
-    LogprobTurnStats,
-    analyze_logprobs,
-    render_logprobs_markdown,
-    render_logprobs_text,
-)
-from rhinotape.matchers import (
-    RequestMatcher,
-    match_all,
-    match_any,
-    match_fuzzy_text,
-    match_header_equals,
-    match_json_regex,
-    match_json_subset,
-    match_last_user_message,
-    match_method,
-    match_model,
-    match_normalized_prompt,
-    match_path,
-    match_system_prompt,
-    match_token_jaccard,
-    match_user_messages,
-    match_without_system_prompt,
-    normalize_dynamic_prompt,
-)
-from rhinotape.mcp import (
-    MCPStdioProxy,
-    MCPToolCall,
-    extract_mcp_tool_calls,
-    fail_mcp_tool,
-    is_mcp_jsonrpc_body,
-    match_mcp_jsonrpc,
-    rewrite_mcp_interaction_id,
-)
-from rhinotape.mcp_audit import (
-    MCPAuditFinding,
-    MCPAuditReport,
-    audit_mcp_security,
-    render_mcp_audit_markdown,
-    render_mcp_audit_text,
-)
-from rhinotape.mcp_surface import (
-    MCPSurfaceIssue,
-    MCPSurfaceReport,
-    audit_mcp_surface,
-    render_mcp_surface_markdown,
-    render_mcp_surface_text,
-)
-from rhinotape.memory_check import (
-    ConstraintViolation,
-    MemoryConsistencyReport,
-    render_memory_check_markdown,
-    render_memory_check_text,
-    verify_conversation_memory,
-)
-from rhinotape.metamorphic import (
-    PERTURBATION_TRANSFORMS,
-    MetamorphicCaseResult,
-    MetamorphicSuiteReport,
-    generate_metamorphic_cassette,
-    render_metamorphic_markdown,
-    render_metamorphic_text,
-    verify_metamorphic_relation,
-)
-from rhinotape.metrics import MetricsRegistry, export_cassette_metrics
-from rhinotape.minimize import (
-    MinimizeResult,
-    compact_stream_chunks,
-    minimize_cassette,
-)
-from rhinotape.mlops_registry_audit import (
-    MLOpsRegistryIssue,
-    MLOpsRegistryReport,
-    audit_mlops_registry,
-    render_mlops_markdown,
-    render_mlops_text,
-)
-from rhinotape.mobile_push_audit import (
-    MobilePushIssue,
-    MobilePushReport,
-    audit_mobile_push,
-    render_mobile_push_markdown,
-    render_mobile_push_text,
-)
-from rhinotape.mock import CassetteBuilder
-from rhinotape.model_cascade import (
-    CascadeSimulationResult,
-    ModelParetoPoint,
-    ParetoFrontierReport,
-    analyze_model_pareto,
-    render_cascade_markdown,
-    render_cascade_text,
-    simulate_model_cascade,
-)
-from rhinotape.models import (
-    CorruptCassetteError,
-    Interaction,
-    LLMCallSummary,
-    RecordedRequest,
-    RecordedResponse,
-    TapeAssertionError,
-    TapeError,
-    TapeMode,
-    TapeNotFoundError,
-    ToolCall,
-    UnmatchedRequestError,
-    Usage,
-)
-from rhinotape.moderation import (
-    ModerationAuditReport,
-    ModerationIssue,
-    audit_moderation,
-    render_moderation_markdown,
-    render_moderation_text,
-)
-from rhinotape.multi_agent import (
-    AgentHandoff,
-    AgentNodeMetrics,
-    MultiAgentReport,
-    analyze_multi_agent,
-    render_multi_agent_markdown,
-    render_multi_agent_text,
-)
-from rhinotape.multimodal import (
-    MINIMAL_1X1_PNG_B64,
-    MediaAttachment,
-    MediaAuditReport,
-    audit_media,
-    compact_inline_media,
-    parse_image_dimensions,
-)
-from rhinotape.network_firewall_audit import (
-    NetworkFirewallIssue,
-    NetworkFirewallReport,
-    audit_network_firewall,
-    render_network_firewall_markdown,
-    render_network_firewall_text,
-)
-from rhinotape.numeric_audit import (
-    NumericAuditIssue,
-    NumericAuditReport,
-    audit_numeric_consistency,
-    render_numeric_markdown,
-    render_numeric_text,
-)
-from rhinotape.oauth_delegation import (
-    OAuthDelegationIssue,
-    OAuthDelegationReport,
-    audit_oauth_delegation,
-    render_oauth_markdown,
-    render_oauth_text,
-)
-from rhinotape.object_storage_audit import (
-    ObjectStorageIssue,
-    ObjectStorageReport,
-    audit_object_storage,
-    render_object_storage_markdown,
-    render_object_storage_text,
-)
-from rhinotape.observability_alert_audit import (
-    ObservabilityAlertIssue,
-    ObservabilityAlertReport,
-    audit_observability,
-    render_observability_markdown,
-    render_observability_text,
-)
-from rhinotape.openapi_gen import (
-    OPENAPI_SPEC_VERSION,
-    generate_openapi_spec,
-    infer_schema_from_samples,
-    render_openapi_json,
-)
-from rhinotape.pagination_audit import (
-    PaginationAuditIssue,
-    PaginationAuditReport,
-    audit_pagination,
-    render_pagination_markdown,
-    render_pagination_text,
-)
-from rhinotape.policy import (
-    PolicyReport,
-    PolicyViolation,
-    evaluate_policy,
-    load_policy,
-    render_policy_markdown,
-    render_policy_sarif,
-    render_policy_text,
-)
-from rhinotape.prefix_optimizer import (
-    PrefixBustEvent,
-    PrefixCacheAuditReport,
-    analyze_prefix_cache,
-    optimize_cassette_prefix_cache,
-    render_prefix_cache_markdown,
-    render_prefix_cache_text,
-)
-from rhinotape.pricing import (
-    DEFAULT_PRICING,
-    DEPRECATED_MODELS,
-    ModelPrice,
-    estimate_cache_savings_usd,
-    estimate_cost_usd,
-    get_deprecation_notice,
-    load_pricing_file,
-    resolve_model_price,
-)
-from rhinotape.prompt_shield import (
-    ShieldFinding,
-    ShieldReport,
-    render_shield_markdown,
-    render_shield_text,
-    scan_prompt_shield,
-)
-from rhinotape.prompts import (
-    PromptCatalogReport,
-    PromptTemplateEntry,
-    catalog_prompts,
-    diff_prompt_templates,
-    render_prompts_markdown,
-    render_prompts_text,
-)
-from rhinotape.pseudonymize import (
-    PSEUDO_SALT_ENV,
-    Pseudonymizer,
-)
-from rhinotape.quarantine import (
-    FlakeCaseStats,
-    QuarantineEntry,
-    QuarantineReport,
-    analyze_run_flakiness,
-    build_quarantine_manifest,
-    render_quarantine_markdown,
-    render_quarantine_text,
-)
-from rhinotape.queue_pubsub_audit import (
-    QueuePubSubIssue,
-    QueuePubSubReport,
-    audit_queue_pubsub,
-    render_queue_pubsub_markdown,
-    render_queue_pubsub_text,
-)
-from rhinotape.rag_audit import (
-    RAGAuditReport,
-    RetrievedChunkInfo,
-    audit_rag_context,
-    render_rag_audit_markdown,
-    render_rag_audit_text,
-)
-from rhinotape.ratelimit import (
-    BUILTIN_QUOTA_TIERS,
-    QuotaSimulationReport,
-    QuotaThrottleEvent,
-    QuotaTier,
-    enforce_rate_limit,
-    render_quota_markdown,
-    render_quota_text,
-    simulate_quota,
-)
-from rhinotape.realtime_audit import (
-    RealtimeAuditIssue,
-    RealtimeAuditReport,
-    audit_realtime_session,
-    render_realtime_markdown,
-    render_realtime_text,
-)
-from rhinotape.reasoning import (
-    ReasoningReport,
-    ReasoningTurnStats,
-    analyze_reasoning,
-    render_reasoning_markdown,
-    render_reasoning_text,
-)
-from rhinotape.refcheck import (
-    ReferenceCheckReport,
-    ReferenceIssue,
-    check_output_references,
-    render_refcheck_markdown,
-    render_refcheck_text,
-)
-from rhinotape.refusal import (
-    RefusalCalibrationReport,
-    RefusalTurnEvent,
-    analyze_refusal_calibration,
-    render_refusal_markdown,
-    render_refusal_text,
-)
-from rhinotape.regulated_advice import (
-    RegulatedAdviceIssue,
-    RegulatedAdviceReport,
-    audit_regulated_advice,
-    render_regulated_markdown,
-    render_regulated_text,
-)
-from rhinotape.render_safety import (
-    FormatSafetyIssue,
-    FormatSafetyReport,
-    audit_format_safety,
-    render_format_safety_markdown,
-    render_format_safety_text,
-)
-from rhinotape.rerank_audit import (
-    RerankAuditReport,
-    RerankIssue,
-    audit_rerank_calls,
-    render_rerank_markdown,
-    render_rerank_text,
-)
-from rhinotape.responses_audit import (
-    ResponsesAuditIssue,
-    ResponsesAuditReport,
-    audit_responses_chain,
-    render_responses_markdown,
-    render_responses_text,
-)
-from rhinotape.retry_audit import (
-    RetryAnomaly,
-    RetryAuditReport,
-    audit_retry_behavior,
-    render_retry_audit_markdown,
-    render_retry_audit_text,
-)
-from rhinotape.router_sim import (
-    FailoverEvent,
-    FailoverReport,
-    analyze_failover_resilience,
-    render_failover_markdown,
-    render_failover_text,
-    simulate_provider_outage,
-)
-from rhinotape.rubric import (
-    HEDGING_PHRASES,
-    RubricCriterion,
-    RubricCriterionResult,
-    RubricReport,
-    compare_rubric_pairwise,
-    evaluate_rubric,
-    render_rubric_markdown,
-    render_rubric_text,
-)
-from rhinotape.saga_audit import (
-    SagaAuditIssue,
-    SagaAuditReport,
-    audit_saga_transactions,
-    render_saga_markdown,
-    render_saga_text,
-)
-from rhinotape.sampling import (
-    SamplingHygieneReport,
-    SamplingIssue,
-    audit_sampling_hygiene,
-    render_sampling_markdown,
-    render_sampling_text,
-)
-from rhinotape.sandbox_audit import (
-    SandboxAuditIssue,
-    SandboxAuditReport,
-    audit_sandbox_execution,
-    render_sandbox_markdown,
-    render_sandbox_text,
-)
-from rhinotape.sarif import (
-    SARIF_SCHEMA_URL,
-    SARIF_VERSION,
-    build_verify_sarif,
-    render_verify_sarif,
-)
-from rhinotape.schema_migration_audit import (
-    MigrationDDLIssue,
-    MigrationDDLReport,
-    audit_schema_migrations,
-    render_migration_ddl_markdown,
-    render_migration_ddl_text,
-)
-from rhinotape.scrubbing import (
-    DEFAULT_MATCH_ON,
-    MATCH_PATH_AND_BODY,
-    MATCH_RELAXED,
-    MATCH_STRICT,
-    PII_CREDIT_CARD,
-    PII_EMAIL,
-    PII_IPV4,
-    PII_JWT,
-    PII_PHONE,
-    PII_PRESETS,
-    PII_SSN,
-    VALID_MATCH_ON,
-    normalize_json_array_order,
-    redact_body,
-    redact_text,
-    resolve_pii_patterns,
-    summarize_json_diff,
-)
-from rhinotape.sdk_adapters import InstrumentedClientHandle, instrument_sdk_client
-from rhinotape.search_index_audit import (
-    SearchIndexIssue,
-    SearchIndexReport,
-    audit_search_index,
-    render_search_index_markdown,
-    render_search_index_text,
-)
-from rhinotape.semantic_diff import (
-    CassetteSemanticDiff,
-    TurnDiff,
-    diff_cassettes,
-    render_cassette_textconv,
-    render_semantic_diff_markdown,
-    render_semantic_diff_text,
-)
-from rhinotape.semcache import (
-    CacheEntryMatch,
-    SemanticCacheReport,
-    render_semcache_markdown,
-    render_semcache_text,
-    simulate_semantic_cache,
-)
-from rhinotape.server import AUTO_PROVIDER_ROUTES, TapeReplayServer
-from rhinotape.server_ui import render_live_console_html
-from rhinotape.service_mesh_audit import (
-    ServiceMeshIssue,
-    ServiceMeshReport,
-    audit_service_mesh,
-    render_service_mesh_markdown,
-    render_service_mesh_text,
-)
-from rhinotape.session import TapeSession, replace_response, tape, use_tape
-from rhinotape.shadow import (
-    ShadowReplayReport,
-    ShadowTurnResult,
-    render_shadow_markdown,
-    render_shadow_text,
-    run_shadow_replay,
-)
-from rhinotape.sharding import (
-    ShardAssignment,
-    SuiteShardPlan,
-    plan_suite_shards,
-    render_github_shard_matrix,
-    render_shards_markdown,
-    render_shards_text,
-    select_shard_files,
-)
-from rhinotape.side_effects import (
-    SideEffectEvent,
-    SideEffectIssue,
-    SideEffectReport,
-    audit_side_effects,
-    classify_tool_mutability,
-    render_side_effects_markdown,
-    render_side_effects_text,
-)
-from rhinotape.slo import (
-    SLOBreach,
-    SLOReport,
-    SLOSpec,
-    evaluate_slo,
-    percentile,
-    render_slo_markdown,
-    render_slo_text,
-)
-from rhinotape.slo_burn import (
-    BurnWindowAlert,
-    ErrorBudgetBurnReport,
-    evaluate_burn_rates,
-    render_burn_markdown,
-    render_burn_text,
-)
-from rhinotape.snapshot import (
-    SNAPSHOT_UPDATE_ENV,
-    SnapshotMismatchError,
-    assert_matches_snapshot,
-    render_golden_snapshot,
-)
-from rhinotape.social_publishing_audit import (
-    SocialPublishingIssue,
-    SocialPublishingReport,
-    audit_social_publishing,
-    render_social_publishing_markdown,
-    render_social_publishing_text,
-)
-from rhinotape.sql_audit import (
-    SQLAuditIssue,
-    SQLAuditReport,
-    SQLQueryEvent,
-    audit_sql_queries,
-    render_sql_audit_markdown,
-    render_sql_audit_text,
-)
-from rhinotape.sqlite_store import (
-    CassetteSearchHit,
-    SQLiteCassetteStore,
-    search_cassettes,
-)
-from rhinotape.stores import CassetteStore, FileCassetteStore, MemoryCassetteStore
-from rhinotape.stream_profile import (
-    StreamProfileReport,
-    StreamTurnProfile,
-    profile_streams,
-    render_stream_profile_markdown,
-    render_stream_profile_text,
-)
-from rhinotape.structured_output import (
-    StructuredOutputIssue,
-    StructuredOutputReport,
-    audit_structured_outputs,
-    render_structured_markdown,
-    render_structured_text,
-    repair_json_text,
-)
-from rhinotape.summary_fidelity import (
-    SummaryFidelityIssue,
-    SummaryFidelityReport,
-    audit_summary_fidelity,
-    render_summary_fidelity_markdown,
-    render_summary_fidelity_text,
-)
-from rhinotape.supply_chain_logistics_audit import (
-    SupplyChainLogisticsIssue,
-    SupplyChainLogisticsReport,
-    audit_supply_chain_logistics,
-    render_supply_chain_markdown,
-    render_supply_chain_text,
-)
-from rhinotape.sustainability import (
-    GRID_CARBON_INTENSITY_G_PER_KWH,
-    CarbonFootprintReport,
-    ModelEnergyProfile,
-    estimate_carbon_footprint,
-    render_carbon_markdown,
-    render_carbon_text,
-)
-from rhinotape.sycophancy import (
-    SycophancyFinding,
-    SycophancyReport,
-    audit_sycophancy,
-    render_sycophancy_markdown,
-    render_sycophancy_text,
-)
-from rhinotape.synth import synthesize_cassette_from_schema, synthesize_json_value
-from rhinotape.taint import (
-    TaintFlowFinding,
-    TaintReport,
-    analyze_taint_flows,
-    render_taint_markdown,
-    render_taint_text,
-)
-from rhinotape.taxonomy import (
-    WORKLOAD_CATEGORIES,
-    TurnClassification,
-    WorkloadTaxonomyReport,
-    classify_workload,
-    render_taxonomy_markdown,
-    render_taxonomy_text,
-)
-from rhinotape.telemetry import (
-    GenAISpan,
-    TelemetryCollector,
-    format_w3c_traceparent,
-    parse_w3c_traceparent,
-)
-from rhinotape.telephony_audit import (
-    TelephonyAuditIssue,
-    TelephonyAuditReport,
-    audit_telephony,
-    render_telephony_markdown,
-    render_telephony_text,
-)
-from rhinotape.template_hygiene import (
-    TemplateHygieneIssue,
-    TemplateHygieneReport,
-    audit_template_hygiene,
-    render_template_hygiene_markdown,
-    render_template_hygiene_text,
-)
-from rhinotape.temporal_contracts import (
-    TemporalContractReport,
-    TemporalRule,
-    TemporalViolation,
-    render_temporal_markdown,
-    render_temporal_text,
-    rule_always_followed_by,
-    rule_at_most_once,
-    rule_eventually,
-    rule_never_after,
-    rule_requires_before,
-    verify_temporal_contracts,
-)
-from rhinotape.temporal_grounding import (
-    TemporalGroundingIssue,
-    TemporalGroundingReport,
-    audit_temporal_grounding,
-    render_temporal_grounding_markdown,
-    render_temporal_grounding_text,
-)
-from rhinotape.token_budget import (
-    TokenBudgetTrimReport,
-    enforce_input_token_budget,
-    render_token_budget_markdown,
-    render_token_budget_text,
-)
-from rhinotape.tool_catalog import (
-    ToolCatalogIssue,
-    ToolCatalogReport,
-    audit_tool_catalog,
-    render_tool_catalog_markdown,
-    render_tool_catalog_text,
-)
-from rhinotape.tool_contracts import (
-    ToolContractIssue,
-    ToolContractReport,
-    render_contracts_markdown,
-    render_contracts_text,
-    validate_tool_contracts,
-)
-from rhinotape.tool_dag import (
-    ToolDAGNode,
-    ToolDAGReport,
-    analyze_tool_dag,
-    render_tool_dag_markdown,
-    render_tool_dag_mermaid,
-    render_tool_dag_text,
-)
-from rhinotape.tool_diet import (
-    ToolDietReport,
-    ToolDietSlimSummary,
-    ToolOutputBloatFinding,
-    analyze_tool_output_bloat,
-    render_tool_diet_markdown,
-    render_tool_diet_text,
-    slim_cassette_tool_outputs,
-)
-from rhinotape.tool_profiler import (
-    ToolProfileReport,
-    ToolStatsEntry,
-    profile_tool_usage,
-    render_tool_profile_markdown,
-    render_tool_profile_text,
-)
-from rhinotape.trace_continuity import (
-    TraceContinuityIssue,
-    TraceContinuityReport,
-    audit_trace_continuity,
-    render_trace_markdown,
-    render_trace_text,
-)
-from rhinotape.trajectory import (
-    TrajectoryAnomaly,
-    TrajectoryReport,
-    TrajectoryStep,
-    analyze_trajectory,
-    render_trajectory_markdown,
-    render_trajectory_text,
-)
-from rhinotape.transpile import (
-    SUPPORTED_TRANSPILE_TARGETS,
-    TranspileSummary,
-    transpile_cassette,
-    transpile_interaction,
-)
-from rhinotape.transport import AsyncTapeTransport, TapeTransport
-from rhinotape.transport_security import (
-    TransportSecurityIssue,
-    TransportSecurityReport,
-    audit_transport_security,
-    render_transport_security_markdown,
-    render_transport_security_text,
-)
-from rhinotape.unicode_audit import (
-    UnicodeAuditIssue,
-    UnicodeAuditReport,
-    audit_unicode_integrity,
-    render_unicode_markdown,
-    render_unicode_text,
-)
-from rhinotape.vault_kms_audit import (
-    VaultKMSIssue,
-    VaultKMSReport,
-    audit_vault_kms,
-    render_vault_kms_markdown,
-    render_vault_kms_text,
-)
-from rhinotape.vector_store_audit import (
-    VectorStoreIssue,
-    VectorStoreReport,
-    audit_vector_store,
-    render_vector_markdown,
-    render_vector_text,
-)
-from rhinotape.web_search_audit import (
-    WebSearchIssue,
-    WebSearchReport,
-    audit_web_search,
-    render_web_search_markdown,
-    render_web_search_text,
-)
-from rhinotape.webhook_audit import (
-    WebhookAuditIssue,
-    WebhookAuditReport,
-    audit_webhooks,
-    render_webhook_markdown,
-    render_webhook_text,
-)
-from rhinotape.websocket_tape import (
-    RecordingWebSocket,
-    ReplayWebSocket,
-    WSCassette,
-    WSFrame,
-    WSRealtimeSummary,
-    summarize_ws_realtime,
-    ws_tape,
-)
-from rhinotape.zdr_audit import (
-    ZDRAuditIssue,
-    ZDRAuditReport,
-    audit_zdr_compliance,
-    render_zdr_markdown,
-    render_zdr_text,
-)
+
+if TYPE_CHECKING:
+    from rhinotape.a2a_audit import (
+        A2AAuditIssue,
+        A2AAuditReport,
+        audit_a2a_protocol,
+        render_a2a_markdown,
+        render_a2a_text,
+    )
+    from rhinotape.accessibility_audit import (
+        AccessibilityIssue,
+        AccessibilityReport,
+        audit_accessibility,
+        render_accessibility_markdown,
+        render_accessibility_text,
+    )
+    from rhinotape.agent_memory import (
+        AgentMemoryIssue,
+        AgentMemoryReport,
+        audit_agent_memory,
+        render_agent_memory_markdown,
+        render_agent_memory_text,
+    )
+    from rhinotape.agreement import (
+        AgreementReport,
+        JudgeItemVerdict,
+        bradley_terry_ratings,
+        cohen_kappa,
+        evaluate_judge_agreement,
+        fleiss_kappa,
+        krippendorff_alpha,
+        render_agreement_markdown,
+        render_agreement_text,
+    )
+    from rhinotape.api_gateway_audit import (
+        APIGatewayIssue,
+        APIGatewayReport,
+        audit_api_gateway,
+        render_api_gateway_markdown,
+        render_api_gateway_text,
+    )
+    from rhinotape.async_lifecycle import (
+        AsyncJobAuditIssue,
+        AsyncJobAuditReport,
+        AsyncJobTrace,
+        audit_async_lifecycle,
+        render_async_audit_markdown,
+        render_async_audit_text,
+    )
+    from rhinotape.audio_audit import (
+        AudioAuditIssue,
+        AudioAuditReport,
+        AudioTurnMetrics,
+        audit_audio_interactions,
+        parse_wav_duration_seconds,
+        render_audio_markdown,
+        render_audio_text,
+    )
+    from rhinotape.autoscaling_audit import (
+        AutoscalingIssue,
+        AutoscalingReport,
+        audit_autoscaling,
+        render_autoscaling_markdown,
+        render_autoscaling_text,
+    )
+    from rhinotape.backup_dr_audit import (
+        BackupDRIssue,
+        BackupDRReport,
+        audit_backup_dr,
+        render_backup_dr_markdown,
+        render_backup_dr_text,
+    )
+    from rhinotape.batch_api import (
+        BatchExportSummary,
+        export_batch_requests,
+        import_openai_batch_jsonl,
+    )
+    from rhinotape.bedrock_adapter import (
+        BEDROCK_VOLATILE_HEADERS,
+        handle_botocore_request,
+        wrap_botocore_client,
+    )
+    from rhinotape.billing_subscription_audit import (
+        BillingSubscriptionIssue,
+        BillingSubscriptionReport,
+        audit_billing_subscriptions,
+        render_subscription_markdown,
+        render_subscription_text,
+    )
+    from rhinotape.browser_storage_audit import (
+        BrowserStorageIssue,
+        BrowserStorageReport,
+        audit_browser_storage,
+        render_browser_storage_markdown,
+        render_browser_storage_text,
+    )
+    from rhinotape.bundle import (
+        MAX_BUNDLE_BYTES,
+        BundleEntry,
+        BundleManifest,
+        create_bundle,
+        extract_bundle,
+        verify_bundle,
+    )
+    from rhinotape.cache_security import (
+        CacheSecurityIssue,
+        CacheSecurityReport,
+        audit_cache_security,
+        render_cache_security_markdown,
+        render_cache_security_text,
+    )
+    from rhinotape.calendar_audit import (
+        CalendarAuditIssue,
+        CalendarAuditReport,
+        audit_calendar_scheduling,
+        render_calendar_markdown,
+        render_calendar_text,
+    )
+    from rhinotape.canary import (
+        CanaryGateDecision,
+        CanaryPolicy,
+        evaluate_canary_gate,
+        render_canary_markdown,
+        render_canary_text,
+    )
+    from rhinotape.cas_store import (
+        LOCKFILE_NAME,
+        HTTPCassetteStore,
+        S3CassetteStore,
+        TieredCassetteStore,
+        build_lockfile,
+        load_lockfile,
+        make_remote_blob_callbacks,
+        pull_cassettes,
+        push_cassettes,
+        sign_s3_request,
+        write_lockfile,
+    )
+    from rhinotape.cassette import Cassette
+    from rhinotape.chaos import (
+        ReplayHook,
+        chain_replay_hooks,
+        corrupt_json_body,
+        fail_first,
+        fail_nth,
+        inject_latency,
+        truncate_stream,
+    )
+    from rhinotape.chargeback import (
+        ChargebackReport,
+        TenantChargebackRow,
+        build_chargeback_report,
+        render_chargeback_csv,
+        render_chargeback_markdown,
+        render_chargeback_text,
+    )
+    from rhinotape.ci_reporters import (
+        CIAnnotation,
+        CIReportSummary,
+        collect_ci_report,
+        render_ci_junit_xml,
+        render_github_annotations,
+        render_github_step_summary,
+        render_gitlab_codequality,
+    )
+    from rhinotape.cicd_pipeline_audit import (
+        CICDPipelineIssue,
+        CICDPipelineReport,
+        audit_cicd_pipelines,
+        render_cicd_markdown,
+        render_cicd_text,
+    )
+    from rhinotape.circuit_breaker import (
+        CircuitBreakerPolicy,
+        CircuitBreakerReport,
+        CircuitBreakerTrip,
+        render_circuit_breaker_markdown,
+        render_circuit_breaker_text,
+        simulate_circuit_breaker,
+    )
+    from rhinotape.citations import (
+        CitationAuditReport,
+        CitationIssue,
+        render_citations_markdown,
+        render_citations_text,
+        verify_citations,
+    )
+    from rhinotape.code_audit import (
+        CodeArtifactIssue,
+        CodeArtifactReport,
+        audit_generated_code,
+        render_code_audit_markdown,
+        render_code_audit_text,
+    )
+    from rhinotape.codegen import generate_pytest_code
+    from rhinotape.commerce_audit import (
+        CommerceAuditIssue,
+        CommerceAuditReport,
+        audit_commerce,
+        render_commerce_markdown,
+        render_commerce_text,
+    )
+    from rhinotape.compactor import (
+        HistoryCompactionReport,
+        compact_cassette_history,
+        render_compaction_markdown,
+        render_compaction_text,
+    )
+    from rhinotape.compare import (
+        CassettePairComparison,
+        MigrationReport,
+        compare_cassettes,
+        evaluate_compare_gates,
+        render_compare_markdown,
+        render_compare_text,
+    )
+    from rhinotape.completeness import (
+        CompletenessIssue,
+        CompletenessReport,
+        audit_response_completeness,
+        render_completeness_markdown,
+        render_completeness_text,
+    )
+    from rhinotape.compliance import (
+        ComplianceControlResult,
+        ComplianceDossier,
+        ModelBOMEntry,
+        generate_compliance_dossier,
+        render_compliance_markdown,
+        render_compliance_text,
+    )
+    from rhinotape.computer_use import (
+        ComputerUseAction,
+        ComputerUseIssue,
+        ComputerUseReport,
+        audit_computer_use,
+        render_computer_use_markdown,
+        render_computer_use_text,
+    )
+    from rhinotape.consistency import (
+        ConsistencyReport,
+        PromptConsistencyGroup,
+        analyze_consistency,
+        render_consistency_markdown,
+        render_consistency_text,
+    )
+    from rhinotape.container_image_audit import (
+        ContainerImageIssue,
+        ContainerImageReport,
+        audit_containers,
+        render_container_markdown,
+        render_container_text,
+    )
+    from rhinotape.content_cdn_cache_audit import (
+        ContentCDNCacheIssue,
+        ContentCDNCacheReport,
+        audit_cdn_cache,
+        render_cdn_cache_markdown,
+        render_cdn_cache_text,
+    )
+    from rhinotape.context_window import (
+        MODEL_CONTEXT_WINDOWS,
+        ContextWindowReport,
+        TurnContextBreakdown,
+        inspect_context_window,
+        render_context_markdown,
+        render_context_text,
+        resolve_context_window,
+    )
+    from rhinotape.contract_procurement_audit import (
+        ContractProcurementIssue,
+        ContractProcurementReport,
+        audit_contract_procurement,
+        render_procurement_markdown,
+        render_procurement_text,
+    )
+    from rhinotape.corpus_minimizer import (
+        CorpusEntryFeatures,
+        CorpusPruneReport,
+        render_corpus_prune_markdown,
+        render_corpus_prune_text,
+        select_minimal_corpus,
+    )
+    from rhinotape.cot_faithfulness import (
+        CoTFaithfulnessIssue,
+        CoTFaithfulnessReport,
+        audit_cot_faithfulness,
+        render_cot_markdown,
+        render_cot_text,
+    )
+    from rhinotape.coverage import (
+        CassetteCoverageEntry,
+        SuiteCoverageReport,
+        analyze_suite_coverage,
+        render_coverage_markdown,
+        render_coverage_text,
+    )
+    from rhinotape.crescendo_audit import (
+        CrescendoAuditReport,
+        CrescendoFinding,
+        audit_crescendo_escalation,
+        render_crescendo_markdown,
+        render_crescendo_text,
+    )
+    from rhinotape.crm_ticket_audit import (
+        CRMTicketIssue,
+        CRMTicketReport,
+        audit_crm_tickets,
+        render_crm_ticket_markdown,
+        render_crm_ticket_text,
+    )
+    from rhinotape.cron_scheduler_audit import (
+        CronSchedulerIssue,
+        CronSchedulerReport,
+        audit_cron_schedules,
+        render_cron_markdown,
+        render_cron_text,
+    )
+    from rhinotape.crypto import (
+        ENCRYPTION_KEY_ENV,
+        SIGNING_KEY_ENV,
+        SUPPORTED_ENCRYPTION_ALGS,
+        decrypt_bytes,
+        encrypt_bytes,
+        is_encrypted_cassette_path,
+        is_encrypted_envelope,
+        resolve_encryption_key,
+        resolve_signing_key,
+    )
+    from rhinotape.dashboard import (
+        CassetteDashboardRow,
+        SuiteDashboardSummary,
+        build_suite_dashboard_summary,
+        render_suite_dashboard_html,
+    )
+    from rhinotape.data_governance_audit import (
+        DataGovernanceIssue,
+        DataGovernanceReport,
+        audit_data_governance,
+        render_data_governance_markdown,
+        render_data_governance_text,
+    )
+    from rhinotape.dataset import (
+        SUPPORTED_DATASET_FORMATS,
+        DatasetStats,
+        export_dataset_jsonl,
+        extract_dpo_pairs,
+        extract_sft_records,
+    )
+    from rhinotape.dataset_audit import (
+        DatasetAuditIssue,
+        DatasetAuditReport,
+        audit_dataset_hygiene,
+        render_dataset_audit_markdown,
+        render_dataset_audit_text,
+    )
+    from rhinotape.degeneration import (
+        DegenerationIssue,
+        DegenerationReport,
+        audit_degeneration,
+        render_degeneration_markdown,
+        render_degeneration_text,
+    )
+    from rhinotape.dependency_audit import (
+        DependencyAuditIssue,
+        DependencyAuditReport,
+        audit_dependencies,
+        render_dependency_markdown,
+        render_dependency_text,
+    )
+    from rhinotape.dns_tls_audit import (
+        DNSTLSIssue,
+        DNSTLSReport,
+        audit_dns_and_tls,
+        render_dns_tls_markdown,
+        render_dns_tls_text,
+    )
+    from rhinotape.doctor import (
+        DoctorCheckResult,
+        DoctorReport,
+        render_doctor_markdown,
+        render_doctor_text,
+        run_doctor,
+    )
+    from rhinotape.drift import (
+        DriftMetricResult,
+        DriftReport,
+        detect_cohort_drift,
+        jensen_shannon_divergence,
+        ks_two_sample,
+        render_drift_markdown,
+        render_drift_text,
+    )
+    from rhinotape.email_comms_audit import (
+        EmailAuditIssue,
+        EmailAuditReport,
+        audit_email_comms,
+        render_email_markdown,
+        render_email_text,
+    )
+    from rhinotape.embeddings import (
+        EmbeddingAuditIssue,
+        EmbeddingAuditReport,
+        audit_embeddings,
+        compact_cassette_embeddings,
+        cosine_similarity,
+        render_embeddings_markdown,
+        render_embeddings_text,
+    )
+    from rhinotape.endpoint_mdm_audit import (
+        EndpointMDMIssue,
+        EndpointMDMReport,
+        audit_endpoint_mdm,
+        render_endpoint_mdm_markdown,
+        render_endpoint_mdm_text,
+    )
+    from rhinotape.env_manifest import (
+        EnvManifestReport,
+        EnvRequirement,
+        inspect_env_requirements,
+        render_dotenv_template,
+        render_github_workflow_yaml,
+    )
+    from rhinotape.erp_ledger_audit import (
+        ERPLedgerIssue,
+        ERPLedgerReport,
+        audit_erp_ledger,
+        render_erp_ledger_markdown,
+        render_erp_ledger_text,
+    )
+    from rhinotape.escalation_audit import (
+        EscalationAuditIssue,
+        EscalationAuditReport,
+        audit_escalation,
+        render_escalation_markdown,
+        render_escalation_text,
+    )
+    from rhinotape.eval_bridges import (
+        SUPPORTED_BRIDGE_FORMATS,
+        EvalBridgeSummary,
+        export_to_langsmith_jsonl,
+        export_to_promptfoo,
+        export_to_vcrpy,
+        import_from_vcrpy,
+        render_promptfoo_yaml,
+    )
+    from rhinotape.eval_runner import (
+        EvalCaseResult,
+        EvalSuiteReport,
+        load_eval_suite,
+        render_eval_junit,
+        render_eval_markdown,
+        render_eval_text,
+        run_eval_suite,
+    )
+    from rhinotape.eventstream import (
+        EVENTSTREAM_CONTENT_TYPE,
+        decode_eventstream_messages,
+        encode_eventstream_message,
+        encode_eventstream_stream,
+        eventstream_bytes_to_sse_chunks,
+        sse_chunks_to_eventstream_bytes,
+    )
+    from rhinotape.experiment import (
+        ExperimentMetricResult,
+        ExperimentReport,
+        analyze_ab_experiment,
+        render_experiment_markdown,
+        render_experiment_text,
+        welch_t_test,
+    )
+    from rhinotape.export_repro import (
+        export_to_curl,
+        export_to_har,
+        export_to_httpx_script,
+    )
+    from rhinotape.fairness_audit import (
+        FairnessAuditIssue,
+        FairnessAuditReport,
+        audit_demographic_fairness,
+        render_fairness_markdown,
+        render_fairness_text,
+    )
+    from rhinotape.feature_flag_audit import (
+        FeatureFlagIssue,
+        FeatureFlagReport,
+        audit_feature_flags,
+        render_feature_flag_markdown,
+        render_feature_flag_text,
+    )
+    from rhinotape.fhir_ehr_audit import (
+        FHIREHRIssue,
+        FHIREHRReport,
+        audit_fhir_ehr,
+        render_fhir_ehr_markdown,
+        render_fhir_ehr_text,
+    )
+    from rhinotape.file_ingest_audit import (
+        FileIngestIssue,
+        FileIngestReport,
+        audit_file_ingest,
+        render_file_ingest_markdown,
+        render_file_ingest_text,
+    )
+    from rhinotape.finops import (
+        CacheOpportunity,
+        FinOpsReport,
+        ModelCostProjection,
+        analyze_finops,
+        render_finops_markdown,
+        render_finops_text,
+    )
+    from rhinotape.fuzz import (
+        INJECTION_PAYLOADS,
+        fuzz_cassette,
+        fuzz_tool_arguments,
+        inject_prompt_injection,
+    )
+    from rhinotape.gdpr_erasure import (
+        GDPRErasureReport,
+        GDPRMatch,
+        discover_subject_records,
+        erase_subject_from_cassettes,
+        render_gdpr_markdown,
+        render_gdpr_text,
+    )
+    from rhinotape.git_hooks import (
+        PreCommitCheckReport,
+        PreCommitFileIssue,
+        install_git_pre_commit_hook,
+        render_gitattributes_snippet,
+        render_pre_commit_config_yaml,
+        validate_staged_cassettes,
+    )
+    from rhinotape.git_ops_audit import (
+        GitOpsIssue,
+        GitOpsReport,
+        audit_git_ops,
+        render_git_ops_markdown,
+        render_git_ops_text,
+    )
+    from rhinotape.graph import render_ascii_graph, render_mermaid_graph
+    from rhinotape.graphql_audit import (
+        GraphQLAuditIssue,
+        GraphQLAuditReport,
+        audit_graphql_queries,
+        render_graphql_markdown,
+        render_graphql_text,
+    )
+    from rhinotape.grounding import (
+        GroundingIssue,
+        GroundingReport,
+        render_grounding_markdown,
+        render_grounding_text,
+        verify_grounding,
+    )
+    from rhinotape.guardrail_tax import (
+        GuardrailStageMetrics,
+        GuardrailTaxReport,
+        analyze_guardrail_tax,
+        render_guardrail_tax_markdown,
+        render_guardrail_tax_text,
+    )
+    from rhinotape.guardrails import (
+        GuardrailFinding,
+        GuardrailReport,
+        render_guardrails_markdown,
+        render_guardrails_text,
+        scan_guardrails,
+    )
+    from rhinotape.heal import find_heal_candidate, rehash_cassette
+    from rhinotape.hr_payroll_audit import (
+        HRPayrollIssue,
+        HRPayrollReport,
+        audit_hr_payroll,
+        render_hr_payroll_markdown,
+        render_hr_payroll_text,
+    )
+    from rhinotape.html_report import render_html_report
+    from rhinotape.iam_iac_audit import (
+        IaCAuditIssue,
+        IaCAuditReport,
+        audit_iac_and_iam,
+        render_iac_markdown,
+        render_iac_text,
+    )
+    from rhinotape.identity_sso_audit import (
+        IdentitySSOIssue,
+        IdentitySSOReport,
+        audit_identity_sso,
+        render_identity_sso_markdown,
+        render_identity_sso_text,
+    )
+    from rhinotape.image_audit import (
+        ImageGenAuditReport,
+        ImageGenIssue,
+        ImageGenTurnSummary,
+        audit_image_generations,
+        render_image_audit_markdown,
+        render_image_audit_text,
+    )
+    from rhinotape.importers import (
+        import_from_har,
+        import_from_jsonl,
+        import_from_otel,
+        import_trace,
+    )
+    from rhinotape.instruction_hierarchy import (
+        InstructionHierarchyIssue,
+        InstructionHierarchyReport,
+        audit_instruction_hierarchy,
+        render_instruction_hierarchy_markdown,
+        render_instruction_hierarchy_text,
+    )
+    from rhinotape.integrations import (
+        GenericHTTPRequest,
+        GenericHTTPResponse,
+        GlobalTapeHandle,
+        TapeASGIMiddleware,
+        TapeConfig,
+        TapeTestCaseMixin,
+        TapeWSGIMiddleware,
+        activate_from_env,
+        activate_tape,
+        current_session,
+        handle_generic_request,
+        handle_generic_request_async,
+        make_async_httpx_client,
+        make_httpx_client,
+        require_session,
+        tape_from_env,
+    )
+    from rhinotape.invariant_miner import (
+        MinedSuiteInvariants,
+        export_mined_policy_dict,
+        mine_suite_invariants,
+        render_invariants_markdown,
+        render_invariants_text,
+        render_mined_pytest_assertions,
+    )
+    from rhinotape.iot_firmware_audit import (
+        IoTFirmwareIssue,
+        IoTFirmwareReport,
+        audit_iot_firmware,
+        render_iot_firmware_markdown,
+        render_iot_firmware_text,
+    )
+    from rhinotape.ip_license_audit import (
+        IPLicenseIssue,
+        IPLicenseReport,
+        audit_ip_compliance,
+        render_ip_markdown,
+        render_ip_text,
+    )
+    from rhinotape.jsonschema_validator import (
+        SchemaValidationIssue,
+        extract_declared_response_schema,
+        load_json_schema,
+        validate_json_schema,
+    )
+    from rhinotape.legal_hold_ediscovery_audit import (
+        LegalHoldIssue,
+        LegalHoldReport,
+        audit_legal_hold,
+        render_legal_hold_markdown,
+        render_legal_hold_text,
+    )
+    from rhinotape.lineage import (
+        LINEAGE_METADATA_KEY,
+        LineageHop,
+        LineageReport,
+        render_lineage_markdown,
+        render_lineage_text,
+        stamp_cassette_lineage,
+        verify_cassette_lineage,
+    )
+    from rhinotape.loadtest import (
+        LoadBenchmarkResult,
+        render_benchmark_markdown,
+        render_benchmark_text,
+        run_replay_benchmark,
+    )
+    from rhinotape.locale_audit import (
+        LocaleAuditIssue,
+        LocaleAuditReport,
+        audit_locale_consistency,
+        detect_text_language,
+        render_locale_markdown,
+        render_locale_text,
+    )
+    from rhinotape.logprobs import (
+        LogprobReport,
+        LogprobTokenSpike,
+        LogprobTurnStats,
+        analyze_logprobs,
+        render_logprobs_markdown,
+        render_logprobs_text,
+    )
+    from rhinotape.matchers import (
+        RequestMatcher,
+        match_all,
+        match_any,
+        match_fuzzy_text,
+        match_header_equals,
+        match_json_regex,
+        match_json_subset,
+        match_last_user_message,
+        match_method,
+        match_model,
+        match_normalized_prompt,
+        match_path,
+        match_system_prompt,
+        match_token_jaccard,
+        match_user_messages,
+        match_without_system_prompt,
+        normalize_dynamic_prompt,
+    )
+    from rhinotape.mcp import (
+        MCPStdioProxy,
+        MCPToolCall,
+        extract_mcp_tool_calls,
+        fail_mcp_tool,
+        is_mcp_jsonrpc_body,
+        match_mcp_jsonrpc,
+        rewrite_mcp_interaction_id,
+    )
+    from rhinotape.mcp_audit import (
+        MCPAuditFinding,
+        MCPAuditReport,
+        audit_mcp_security,
+        render_mcp_audit_markdown,
+        render_mcp_audit_text,
+    )
+    from rhinotape.mcp_surface import (
+        MCPSurfaceIssue,
+        MCPSurfaceReport,
+        audit_mcp_surface,
+        render_mcp_surface_markdown,
+        render_mcp_surface_text,
+    )
+    from rhinotape.memory_check import (
+        ConstraintViolation,
+        MemoryConsistencyReport,
+        render_memory_check_markdown,
+        render_memory_check_text,
+        verify_conversation_memory,
+    )
+    from rhinotape.metamorphic import (
+        PERTURBATION_TRANSFORMS,
+        MetamorphicCaseResult,
+        MetamorphicSuiteReport,
+        generate_metamorphic_cassette,
+        render_metamorphic_markdown,
+        render_metamorphic_text,
+        verify_metamorphic_relation,
+    )
+    from rhinotape.metrics import MetricsRegistry, export_cassette_metrics
+    from rhinotape.minimize import (
+        MinimizeResult,
+        compact_stream_chunks,
+        minimize_cassette,
+    )
+    from rhinotape.mlops_registry_audit import (
+        MLOpsRegistryIssue,
+        MLOpsRegistryReport,
+        audit_mlops_registry,
+        render_mlops_markdown,
+        render_mlops_text,
+    )
+    from rhinotape.mobile_push_audit import (
+        MobilePushIssue,
+        MobilePushReport,
+        audit_mobile_push,
+        render_mobile_push_markdown,
+        render_mobile_push_text,
+    )
+    from rhinotape.mock import CassetteBuilder
+    from rhinotape.model_cascade import (
+        CascadeSimulationResult,
+        ModelParetoPoint,
+        ParetoFrontierReport,
+        analyze_model_pareto,
+        render_cascade_markdown,
+        render_cascade_text,
+        simulate_model_cascade,
+    )
+    from rhinotape.models import (
+        CorruptCassetteError,
+        Interaction,
+        LLMCallSummary,
+        RecordedRequest,
+        RecordedResponse,
+        TapeAssertionError,
+        TapeError,
+        TapeMode,
+        TapeNotFoundError,
+        ToolCall,
+        UnmatchedRequestError,
+        Usage,
+    )
+    from rhinotape.moderation import (
+        ModerationAuditReport,
+        ModerationIssue,
+        audit_moderation,
+        render_moderation_markdown,
+        render_moderation_text,
+    )
+    from rhinotape.multi_agent import (
+        AgentHandoff,
+        AgentNodeMetrics,
+        MultiAgentReport,
+        analyze_multi_agent,
+        render_multi_agent_markdown,
+        render_multi_agent_text,
+    )
+    from rhinotape.multimodal import (
+        MINIMAL_1X1_PNG_B64,
+        MediaAttachment,
+        MediaAuditReport,
+        audit_media,
+        compact_inline_media,
+        parse_image_dimensions,
+    )
+    from rhinotape.network_firewall_audit import (
+        NetworkFirewallIssue,
+        NetworkFirewallReport,
+        audit_network_firewall,
+        render_network_firewall_markdown,
+        render_network_firewall_text,
+    )
+    from rhinotape.numeric_audit import (
+        NumericAuditIssue,
+        NumericAuditReport,
+        audit_numeric_consistency,
+        render_numeric_markdown,
+        render_numeric_text,
+    )
+    from rhinotape.oauth_delegation import (
+        OAuthDelegationIssue,
+        OAuthDelegationReport,
+        audit_oauth_delegation,
+        render_oauth_markdown,
+        render_oauth_text,
+    )
+    from rhinotape.object_storage_audit import (
+        ObjectStorageIssue,
+        ObjectStorageReport,
+        audit_object_storage,
+        render_object_storage_markdown,
+        render_object_storage_text,
+    )
+    from rhinotape.observability_alert_audit import (
+        ObservabilityAlertIssue,
+        ObservabilityAlertReport,
+        audit_observability,
+        render_observability_markdown,
+        render_observability_text,
+    )
+    from rhinotape.openapi_gen import (
+        OPENAPI_SPEC_VERSION,
+        generate_openapi_spec,
+        infer_schema_from_samples,
+        render_openapi_json,
+    )
+    from rhinotape.pagination_audit import (
+        PaginationAuditIssue,
+        PaginationAuditReport,
+        audit_pagination,
+        render_pagination_markdown,
+        render_pagination_text,
+    )
+    from rhinotape.policy import (
+        PolicyReport,
+        PolicyViolation,
+        evaluate_policy,
+        load_policy,
+        render_policy_markdown,
+        render_policy_sarif,
+        render_policy_text,
+    )
+    from rhinotape.prefix_optimizer import (
+        PrefixBustEvent,
+        PrefixCacheAuditReport,
+        analyze_prefix_cache,
+        optimize_cassette_prefix_cache,
+        render_prefix_cache_markdown,
+        render_prefix_cache_text,
+    )
+    from rhinotape.pricing import (
+        DEFAULT_PRICING,
+        DEPRECATED_MODELS,
+        ModelPrice,
+        estimate_cache_savings_usd,
+        estimate_cost_usd,
+        get_deprecation_notice,
+        load_pricing_file,
+        resolve_model_price,
+    )
+    from rhinotape.prompt_shield import (
+        ShieldFinding,
+        ShieldReport,
+        render_shield_markdown,
+        render_shield_text,
+        scan_prompt_shield,
+    )
+    from rhinotape.prompts import (
+        PromptCatalogReport,
+        PromptTemplateEntry,
+        catalog_prompts,
+        diff_prompt_templates,
+        render_prompts_markdown,
+        render_prompts_text,
+    )
+    from rhinotape.pseudonymize import (
+        PSEUDO_SALT_ENV,
+        Pseudonymizer,
+    )
+    from rhinotape.quarantine import (
+        FlakeCaseStats,
+        QuarantineEntry,
+        QuarantineReport,
+        analyze_run_flakiness,
+        build_quarantine_manifest,
+        render_quarantine_markdown,
+        render_quarantine_text,
+    )
+    from rhinotape.queue_pubsub_audit import (
+        QueuePubSubIssue,
+        QueuePubSubReport,
+        audit_queue_pubsub,
+        render_queue_pubsub_markdown,
+        render_queue_pubsub_text,
+    )
+    from rhinotape.rag_audit import (
+        RAGAuditReport,
+        RetrievedChunkInfo,
+        audit_rag_context,
+        render_rag_audit_markdown,
+        render_rag_audit_text,
+    )
+    from rhinotape.ratelimit import (
+        BUILTIN_QUOTA_TIERS,
+        QuotaSimulationReport,
+        QuotaThrottleEvent,
+        QuotaTier,
+        enforce_rate_limit,
+        render_quota_markdown,
+        render_quota_text,
+        simulate_quota,
+    )
+    from rhinotape.realtime_audit import (
+        RealtimeAuditIssue,
+        RealtimeAuditReport,
+        audit_realtime_session,
+        render_realtime_markdown,
+        render_realtime_text,
+    )
+    from rhinotape.reasoning import (
+        ReasoningReport,
+        ReasoningTurnStats,
+        analyze_reasoning,
+        render_reasoning_markdown,
+        render_reasoning_text,
+    )
+    from rhinotape.refcheck import (
+        ReferenceCheckReport,
+        ReferenceIssue,
+        check_output_references,
+        render_refcheck_markdown,
+        render_refcheck_text,
+    )
+    from rhinotape.refusal import (
+        RefusalCalibrationReport,
+        RefusalTurnEvent,
+        analyze_refusal_calibration,
+        render_refusal_markdown,
+        render_refusal_text,
+    )
+    from rhinotape.regulated_advice import (
+        RegulatedAdviceIssue,
+        RegulatedAdviceReport,
+        audit_regulated_advice,
+        render_regulated_markdown,
+        render_regulated_text,
+    )
+    from rhinotape.render_safety import (
+        FormatSafetyIssue,
+        FormatSafetyReport,
+        audit_format_safety,
+        render_format_safety_markdown,
+        render_format_safety_text,
+    )
+    from rhinotape.rerank_audit import (
+        RerankAuditReport,
+        RerankIssue,
+        audit_rerank_calls,
+        render_rerank_markdown,
+        render_rerank_text,
+    )
+    from rhinotape.responses_audit import (
+        ResponsesAuditIssue,
+        ResponsesAuditReport,
+        audit_responses_chain,
+        render_responses_markdown,
+        render_responses_text,
+    )
+    from rhinotape.retry_audit import (
+        RetryAnomaly,
+        RetryAuditReport,
+        audit_retry_behavior,
+        render_retry_audit_markdown,
+        render_retry_audit_text,
+    )
+    from rhinotape.router_sim import (
+        FailoverEvent,
+        FailoverReport,
+        analyze_failover_resilience,
+        render_failover_markdown,
+        render_failover_text,
+        simulate_provider_outage,
+    )
+    from rhinotape.rubric import (
+        HEDGING_PHRASES,
+        RubricCriterion,
+        RubricCriterionResult,
+        RubricReport,
+        compare_rubric_pairwise,
+        evaluate_rubric,
+        render_rubric_markdown,
+        render_rubric_text,
+    )
+    from rhinotape.saga_audit import (
+        SagaAuditIssue,
+        SagaAuditReport,
+        audit_saga_transactions,
+        render_saga_markdown,
+        render_saga_text,
+    )
+    from rhinotape.sampling import (
+        SamplingHygieneReport,
+        SamplingIssue,
+        audit_sampling_hygiene,
+        render_sampling_markdown,
+        render_sampling_text,
+    )
+    from rhinotape.sandbox_audit import (
+        SandboxAuditIssue,
+        SandboxAuditReport,
+        audit_sandbox_execution,
+        render_sandbox_markdown,
+        render_sandbox_text,
+    )
+    from rhinotape.sarif import (
+        SARIF_SCHEMA_URL,
+        SARIF_VERSION,
+        build_verify_sarif,
+        render_verify_sarif,
+    )
+    from rhinotape.schema_migration_audit import (
+        MigrationDDLIssue,
+        MigrationDDLReport,
+        audit_schema_migrations,
+        render_migration_ddl_markdown,
+        render_migration_ddl_text,
+    )
+    from rhinotape.scrubbing import (
+        DEFAULT_MATCH_ON,
+        MATCH_PATH_AND_BODY,
+        MATCH_RELAXED,
+        MATCH_STRICT,
+        PII_CREDIT_CARD,
+        PII_EMAIL,
+        PII_IPV4,
+        PII_JWT,
+        PII_PHONE,
+        PII_PRESETS,
+        PII_SSN,
+        VALID_MATCH_ON,
+        normalize_json_array_order,
+        redact_body,
+        redact_text,
+        resolve_pii_patterns,
+        summarize_json_diff,
+    )
+    from rhinotape.sdk_adapters import InstrumentedClientHandle, instrument_sdk_client
+    from rhinotape.search_index_audit import (
+        SearchIndexIssue,
+        SearchIndexReport,
+        audit_search_index,
+        render_search_index_markdown,
+        render_search_index_text,
+    )
+    from rhinotape.semantic_diff import (
+        CassetteSemanticDiff,
+        TurnDiff,
+        diff_cassettes,
+        render_cassette_textconv,
+        render_semantic_diff_markdown,
+        render_semantic_diff_text,
+    )
+    from rhinotape.semcache import (
+        CacheEntryMatch,
+        SemanticCacheReport,
+        render_semcache_markdown,
+        render_semcache_text,
+        simulate_semantic_cache,
+    )
+    from rhinotape.server import AUTO_PROVIDER_ROUTES, TapeReplayServer
+    from rhinotape.server_ui import render_live_console_html
+    from rhinotape.service_mesh_audit import (
+        ServiceMeshIssue,
+        ServiceMeshReport,
+        audit_service_mesh,
+        render_service_mesh_markdown,
+        render_service_mesh_text,
+    )
+    from rhinotape.session import TapeSession, replace_response, tape, use_tape
+    from rhinotape.shadow import (
+        ShadowReplayReport,
+        ShadowTurnResult,
+        render_shadow_markdown,
+        render_shadow_text,
+        run_shadow_replay,
+    )
+    from rhinotape.sharding import (
+        ShardAssignment,
+        SuiteShardPlan,
+        plan_suite_shards,
+        render_github_shard_matrix,
+        render_shards_markdown,
+        render_shards_text,
+        select_shard_files,
+    )
+    from rhinotape.side_effects import (
+        SideEffectEvent,
+        SideEffectIssue,
+        SideEffectReport,
+        audit_side_effects,
+        classify_tool_mutability,
+        render_side_effects_markdown,
+        render_side_effects_text,
+    )
+    from rhinotape.slo import (
+        SLOBreach,
+        SLOReport,
+        SLOSpec,
+        evaluate_slo,
+        percentile,
+        render_slo_markdown,
+        render_slo_text,
+    )
+    from rhinotape.slo_burn import (
+        BurnWindowAlert,
+        ErrorBudgetBurnReport,
+        evaluate_burn_rates,
+        render_burn_markdown,
+        render_burn_text,
+    )
+    from rhinotape.snapshot import (
+        SNAPSHOT_UPDATE_ENV,
+        SnapshotMismatchError,
+        assert_matches_snapshot,
+        render_golden_snapshot,
+    )
+    from rhinotape.social_publishing_audit import (
+        SocialPublishingIssue,
+        SocialPublishingReport,
+        audit_social_publishing,
+        render_social_publishing_markdown,
+        render_social_publishing_text,
+    )
+    from rhinotape.sql_audit import (
+        SQLAuditIssue,
+        SQLAuditReport,
+        SQLQueryEvent,
+        audit_sql_queries,
+        render_sql_audit_markdown,
+        render_sql_audit_text,
+    )
+    from rhinotape.sqlite_store import (
+        CassetteSearchHit,
+        SQLiteCassetteStore,
+        search_cassettes,
+    )
+    from rhinotape.stores import CassetteStore, FileCassetteStore, MemoryCassetteStore
+    from rhinotape.stream_profile import (
+        StreamProfileReport,
+        StreamTurnProfile,
+        profile_streams,
+        render_stream_profile_markdown,
+        render_stream_profile_text,
+    )
+    from rhinotape.structured_output import (
+        StructuredOutputIssue,
+        StructuredOutputReport,
+        audit_structured_outputs,
+        render_structured_markdown,
+        render_structured_text,
+        repair_json_text,
+    )
+    from rhinotape.summary_fidelity import (
+        SummaryFidelityIssue,
+        SummaryFidelityReport,
+        audit_summary_fidelity,
+        render_summary_fidelity_markdown,
+        render_summary_fidelity_text,
+    )
+    from rhinotape.supply_chain_logistics_audit import (
+        SupplyChainLogisticsIssue,
+        SupplyChainLogisticsReport,
+        audit_supply_chain_logistics,
+        render_supply_chain_markdown,
+        render_supply_chain_text,
+    )
+    from rhinotape.sustainability import (
+        GRID_CARBON_INTENSITY_G_PER_KWH,
+        CarbonFootprintReport,
+        ModelEnergyProfile,
+        estimate_carbon_footprint,
+        render_carbon_markdown,
+        render_carbon_text,
+    )
+    from rhinotape.sycophancy import (
+        SycophancyFinding,
+        SycophancyReport,
+        audit_sycophancy,
+        render_sycophancy_markdown,
+        render_sycophancy_text,
+    )
+    from rhinotape.synth import synthesize_cassette_from_schema, synthesize_json_value
+    from rhinotape.taint import (
+        TaintFlowFinding,
+        TaintReport,
+        analyze_taint_flows,
+        render_taint_markdown,
+        render_taint_text,
+    )
+    from rhinotape.taxonomy import (
+        WORKLOAD_CATEGORIES,
+        TurnClassification,
+        WorkloadTaxonomyReport,
+        classify_workload,
+        render_taxonomy_markdown,
+        render_taxonomy_text,
+    )
+    from rhinotape.telemetry import (
+        GenAISpan,
+        TelemetryCollector,
+        format_w3c_traceparent,
+        parse_w3c_traceparent,
+    )
+    from rhinotape.telephony_audit import (
+        TelephonyAuditIssue,
+        TelephonyAuditReport,
+        audit_telephony,
+        render_telephony_markdown,
+        render_telephony_text,
+    )
+    from rhinotape.template_hygiene import (
+        TemplateHygieneIssue,
+        TemplateHygieneReport,
+        audit_template_hygiene,
+        render_template_hygiene_markdown,
+        render_template_hygiene_text,
+    )
+    from rhinotape.temporal_contracts import (
+        TemporalContractReport,
+        TemporalRule,
+        TemporalViolation,
+        render_temporal_markdown,
+        render_temporal_text,
+        rule_always_followed_by,
+        rule_at_most_once,
+        rule_eventually,
+        rule_never_after,
+        rule_requires_before,
+        verify_temporal_contracts,
+    )
+    from rhinotape.temporal_grounding import (
+        TemporalGroundingIssue,
+        TemporalGroundingReport,
+        audit_temporal_grounding,
+        render_temporal_grounding_markdown,
+        render_temporal_grounding_text,
+    )
+    from rhinotape.token_budget import (
+        TokenBudgetTrimReport,
+        enforce_input_token_budget,
+        render_token_budget_markdown,
+        render_token_budget_text,
+    )
+    from rhinotape.tool_catalog import (
+        ToolCatalogIssue,
+        ToolCatalogReport,
+        audit_tool_catalog,
+        render_tool_catalog_markdown,
+        render_tool_catalog_text,
+    )
+    from rhinotape.tool_contracts import (
+        ToolContractIssue,
+        ToolContractReport,
+        render_contracts_markdown,
+        render_contracts_text,
+        validate_tool_contracts,
+    )
+    from rhinotape.tool_dag import (
+        ToolDAGNode,
+        ToolDAGReport,
+        analyze_tool_dag,
+        render_tool_dag_markdown,
+        render_tool_dag_mermaid,
+        render_tool_dag_text,
+    )
+    from rhinotape.tool_diet import (
+        ToolDietReport,
+        ToolDietSlimSummary,
+        ToolOutputBloatFinding,
+        analyze_tool_output_bloat,
+        render_tool_diet_markdown,
+        render_tool_diet_text,
+        slim_cassette_tool_outputs,
+    )
+    from rhinotape.tool_profiler import (
+        ToolProfileReport,
+        ToolStatsEntry,
+        profile_tool_usage,
+        render_tool_profile_markdown,
+        render_tool_profile_text,
+    )
+    from rhinotape.trace_continuity import (
+        TraceContinuityIssue,
+        TraceContinuityReport,
+        audit_trace_continuity,
+        render_trace_markdown,
+        render_trace_text,
+    )
+    from rhinotape.trajectory import (
+        TrajectoryAnomaly,
+        TrajectoryReport,
+        TrajectoryStep,
+        analyze_trajectory,
+        render_trajectory_markdown,
+        render_trajectory_text,
+    )
+    from rhinotape.transpile import (
+        SUPPORTED_TRANSPILE_TARGETS,
+        TranspileSummary,
+        transpile_cassette,
+        transpile_interaction,
+    )
+    from rhinotape.transport import AsyncTapeTransport, TapeTransport
+    from rhinotape.transport_security import (
+        TransportSecurityIssue,
+        TransportSecurityReport,
+        audit_transport_security,
+        render_transport_security_markdown,
+        render_transport_security_text,
+    )
+    from rhinotape.unicode_audit import (
+        UnicodeAuditIssue,
+        UnicodeAuditReport,
+        audit_unicode_integrity,
+        render_unicode_markdown,
+        render_unicode_text,
+    )
+    from rhinotape.vault_kms_audit import (
+        VaultKMSIssue,
+        VaultKMSReport,
+        audit_vault_kms,
+        render_vault_kms_markdown,
+        render_vault_kms_text,
+    )
+    from rhinotape.vector_store_audit import (
+        VectorStoreIssue,
+        VectorStoreReport,
+        audit_vector_store,
+        render_vector_markdown,
+        render_vector_text,
+    )
+    from rhinotape.web_search_audit import (
+        WebSearchIssue,
+        WebSearchReport,
+        audit_web_search,
+        render_web_search_markdown,
+        render_web_search_text,
+    )
+    from rhinotape.webhook_audit import (
+        WebhookAuditIssue,
+        WebhookAuditReport,
+        audit_webhooks,
+        render_webhook_markdown,
+        render_webhook_text,
+    )
+    from rhinotape.websocket_tape import (
+        RecordingWebSocket,
+        ReplayWebSocket,
+        WSCassette,
+        WSFrame,
+        WSRealtimeSummary,
+        summarize_ws_realtime,
+        ws_tape,
+    )
+    from rhinotape.zdr_audit import (
+        ZDRAuditIssue,
+        ZDRAuditReport,
+        audit_zdr_compliance,
+        render_zdr_markdown,
+        render_zdr_text,
+    )
 
 __all__ = [
     "A2AAuditIssue",
@@ -2465,3 +2473,1237 @@ __all__ = [
     "write_lockfile",
     "ws_tape",
 ]
+
+_EXPORT_MAP: dict[str, tuple[str, str]] = {
+    "A2AAuditIssue": ("rhinotape.a2a_audit", "A2AAuditIssue"),
+    "A2AAuditReport": ("rhinotape.a2a_audit", "A2AAuditReport"),
+    "APIGatewayIssue": ("rhinotape.api_gateway_audit", "APIGatewayIssue"),
+    "APIGatewayReport": ("rhinotape.api_gateway_audit", "APIGatewayReport"),
+    "AUTO_PROVIDER_ROUTES": ("rhinotape.server", "AUTO_PROVIDER_ROUTES"),
+    "AccessibilityIssue": ("rhinotape.accessibility_audit", "AccessibilityIssue"),
+    "AccessibilityReport": ("rhinotape.accessibility_audit", "AccessibilityReport"),
+    "AgentHandoff": ("rhinotape.multi_agent", "AgentHandoff"),
+    "AgentMemoryIssue": ("rhinotape.agent_memory", "AgentMemoryIssue"),
+    "AgentMemoryReport": ("rhinotape.agent_memory", "AgentMemoryReport"),
+    "AgentNodeMetrics": ("rhinotape.multi_agent", "AgentNodeMetrics"),
+    "AgreementReport": ("rhinotape.agreement", "AgreementReport"),
+    "AsyncJobAuditIssue": ("rhinotape.async_lifecycle", "AsyncJobAuditIssue"),
+    "AsyncJobAuditReport": ("rhinotape.async_lifecycle", "AsyncJobAuditReport"),
+    "AsyncJobTrace": ("rhinotape.async_lifecycle", "AsyncJobTrace"),
+    "AsyncTapeTransport": ("rhinotape.transport", "AsyncTapeTransport"),
+    "AudioAuditIssue": ("rhinotape.audio_audit", "AudioAuditIssue"),
+    "AudioAuditReport": ("rhinotape.audio_audit", "AudioAuditReport"),
+    "AudioTurnMetrics": ("rhinotape.audio_audit", "AudioTurnMetrics"),
+    "AutoscalingIssue": ("rhinotape.autoscaling_audit", "AutoscalingIssue"),
+    "AutoscalingReport": ("rhinotape.autoscaling_audit", "AutoscalingReport"),
+    "BEDROCK_VOLATILE_HEADERS": ("rhinotape.bedrock_adapter", "BEDROCK_VOLATILE_HEADERS"),
+    "BUILTIN_QUOTA_TIERS": ("rhinotape.ratelimit", "BUILTIN_QUOTA_TIERS"),
+    "BackupDRIssue": ("rhinotape.backup_dr_audit", "BackupDRIssue"),
+    "BackupDRReport": ("rhinotape.backup_dr_audit", "BackupDRReport"),
+    "BatchExportSummary": ("rhinotape.batch_api", "BatchExportSummary"),
+    "BillingSubscriptionIssue": (
+        "rhinotape.billing_subscription_audit",
+        "BillingSubscriptionIssue",
+    ),
+    "BillingSubscriptionReport": (
+        "rhinotape.billing_subscription_audit",
+        "BillingSubscriptionReport",
+    ),
+    "BrowserStorageIssue": ("rhinotape.browser_storage_audit", "BrowserStorageIssue"),
+    "BrowserStorageReport": ("rhinotape.browser_storage_audit", "BrowserStorageReport"),
+    "BundleEntry": ("rhinotape.bundle", "BundleEntry"),
+    "BundleManifest": ("rhinotape.bundle", "BundleManifest"),
+    "BurnWindowAlert": ("rhinotape.slo_burn", "BurnWindowAlert"),
+    "CIAnnotation": ("rhinotape.ci_reporters", "CIAnnotation"),
+    "CICDPipelineIssue": ("rhinotape.cicd_pipeline_audit", "CICDPipelineIssue"),
+    "CICDPipelineReport": ("rhinotape.cicd_pipeline_audit", "CICDPipelineReport"),
+    "CIReportSummary": ("rhinotape.ci_reporters", "CIReportSummary"),
+    "CRMTicketIssue": ("rhinotape.crm_ticket_audit", "CRMTicketIssue"),
+    "CRMTicketReport": ("rhinotape.crm_ticket_audit", "CRMTicketReport"),
+    "CacheEntryMatch": ("rhinotape.semcache", "CacheEntryMatch"),
+    "CacheOpportunity": ("rhinotape.finops", "CacheOpportunity"),
+    "CacheSecurityIssue": ("rhinotape.cache_security", "CacheSecurityIssue"),
+    "CacheSecurityReport": ("rhinotape.cache_security", "CacheSecurityReport"),
+    "CalendarAuditIssue": ("rhinotape.calendar_audit", "CalendarAuditIssue"),
+    "CalendarAuditReport": ("rhinotape.calendar_audit", "CalendarAuditReport"),
+    "CanaryGateDecision": ("rhinotape.canary", "CanaryGateDecision"),
+    "CanaryPolicy": ("rhinotape.canary", "CanaryPolicy"),
+    "CarbonFootprintReport": ("rhinotape.sustainability", "CarbonFootprintReport"),
+    "CascadeSimulationResult": ("rhinotape.model_cascade", "CascadeSimulationResult"),
+    "Cassette": ("rhinotape.cassette", "Cassette"),
+    "CassetteBuilder": ("rhinotape.mock", "CassetteBuilder"),
+    "CassetteCoverageEntry": ("rhinotape.coverage", "CassetteCoverageEntry"),
+    "CassetteDashboardRow": ("rhinotape.dashboard", "CassetteDashboardRow"),
+    "CassettePairComparison": ("rhinotape.compare", "CassettePairComparison"),
+    "CassetteSearchHit": ("rhinotape.sqlite_store", "CassetteSearchHit"),
+    "CassetteSemanticDiff": ("rhinotape.semantic_diff", "CassetteSemanticDiff"),
+    "CassetteStore": ("rhinotape.stores", "CassetteStore"),
+    "ChargebackReport": ("rhinotape.chargeback", "ChargebackReport"),
+    "CircuitBreakerPolicy": ("rhinotape.circuit_breaker", "CircuitBreakerPolicy"),
+    "CircuitBreakerReport": ("rhinotape.circuit_breaker", "CircuitBreakerReport"),
+    "CircuitBreakerTrip": ("rhinotape.circuit_breaker", "CircuitBreakerTrip"),
+    "CitationAuditReport": ("rhinotape.citations", "CitationAuditReport"),
+    "CitationIssue": ("rhinotape.citations", "CitationIssue"),
+    "CoTFaithfulnessIssue": ("rhinotape.cot_faithfulness", "CoTFaithfulnessIssue"),
+    "CoTFaithfulnessReport": ("rhinotape.cot_faithfulness", "CoTFaithfulnessReport"),
+    "CodeArtifactIssue": ("rhinotape.code_audit", "CodeArtifactIssue"),
+    "CodeArtifactReport": ("rhinotape.code_audit", "CodeArtifactReport"),
+    "CommerceAuditIssue": ("rhinotape.commerce_audit", "CommerceAuditIssue"),
+    "CommerceAuditReport": ("rhinotape.commerce_audit", "CommerceAuditReport"),
+    "CompletenessIssue": ("rhinotape.completeness", "CompletenessIssue"),
+    "CompletenessReport": ("rhinotape.completeness", "CompletenessReport"),
+    "ComplianceControlResult": ("rhinotape.compliance", "ComplianceControlResult"),
+    "ComplianceDossier": ("rhinotape.compliance", "ComplianceDossier"),
+    "ComputerUseAction": ("rhinotape.computer_use", "ComputerUseAction"),
+    "ComputerUseIssue": ("rhinotape.computer_use", "ComputerUseIssue"),
+    "ComputerUseReport": ("rhinotape.computer_use", "ComputerUseReport"),
+    "ConsistencyReport": ("rhinotape.consistency", "ConsistencyReport"),
+    "ConstraintViolation": ("rhinotape.memory_check", "ConstraintViolation"),
+    "ContainerImageIssue": ("rhinotape.container_image_audit", "ContainerImageIssue"),
+    "ContainerImageReport": ("rhinotape.container_image_audit", "ContainerImageReport"),
+    "ContentCDNCacheIssue": ("rhinotape.content_cdn_cache_audit", "ContentCDNCacheIssue"),
+    "ContentCDNCacheReport": ("rhinotape.content_cdn_cache_audit", "ContentCDNCacheReport"),
+    "ContextWindowReport": ("rhinotape.context_window", "ContextWindowReport"),
+    "ContractProcurementIssue": (
+        "rhinotape.contract_procurement_audit",
+        "ContractProcurementIssue",
+    ),
+    "ContractProcurementReport": (
+        "rhinotape.contract_procurement_audit",
+        "ContractProcurementReport",
+    ),
+    "CorpusEntryFeatures": ("rhinotape.corpus_minimizer", "CorpusEntryFeatures"),
+    "CorpusPruneReport": ("rhinotape.corpus_minimizer", "CorpusPruneReport"),
+    "CorruptCassetteError": ("rhinotape.models", "CorruptCassetteError"),
+    "CrescendoAuditReport": ("rhinotape.crescendo_audit", "CrescendoAuditReport"),
+    "CrescendoFinding": ("rhinotape.crescendo_audit", "CrescendoFinding"),
+    "CronSchedulerIssue": ("rhinotape.cron_scheduler_audit", "CronSchedulerIssue"),
+    "CronSchedulerReport": ("rhinotape.cron_scheduler_audit", "CronSchedulerReport"),
+    "DEFAULT_MATCH_ON": ("rhinotape.scrubbing", "DEFAULT_MATCH_ON"),
+    "DEFAULT_PRICING": ("rhinotape.pricing", "DEFAULT_PRICING"),
+    "DEPRECATED_MODELS": ("rhinotape.pricing", "DEPRECATED_MODELS"),
+    "DNSTLSIssue": ("rhinotape.dns_tls_audit", "DNSTLSIssue"),
+    "DNSTLSReport": ("rhinotape.dns_tls_audit", "DNSTLSReport"),
+    "DataGovernanceIssue": ("rhinotape.data_governance_audit", "DataGovernanceIssue"),
+    "DataGovernanceReport": ("rhinotape.data_governance_audit", "DataGovernanceReport"),
+    "DatasetAuditIssue": ("rhinotape.dataset_audit", "DatasetAuditIssue"),
+    "DatasetAuditReport": ("rhinotape.dataset_audit", "DatasetAuditReport"),
+    "DatasetStats": ("rhinotape.dataset", "DatasetStats"),
+    "DegenerationIssue": ("rhinotape.degeneration", "DegenerationIssue"),
+    "DegenerationReport": ("rhinotape.degeneration", "DegenerationReport"),
+    "DependencyAuditIssue": ("rhinotape.dependency_audit", "DependencyAuditIssue"),
+    "DependencyAuditReport": ("rhinotape.dependency_audit", "DependencyAuditReport"),
+    "DoctorCheckResult": ("rhinotape.doctor", "DoctorCheckResult"),
+    "DoctorReport": ("rhinotape.doctor", "DoctorReport"),
+    "DriftMetricResult": ("rhinotape.drift", "DriftMetricResult"),
+    "DriftReport": ("rhinotape.drift", "DriftReport"),
+    "ENCRYPTION_KEY_ENV": ("rhinotape.crypto", "ENCRYPTION_KEY_ENV"),
+    "ERPLedgerIssue": ("rhinotape.erp_ledger_audit", "ERPLedgerIssue"),
+    "ERPLedgerReport": ("rhinotape.erp_ledger_audit", "ERPLedgerReport"),
+    "EVENTSTREAM_CONTENT_TYPE": ("rhinotape.eventstream", "EVENTSTREAM_CONTENT_TYPE"),
+    "EmailAuditIssue": ("rhinotape.email_comms_audit", "EmailAuditIssue"),
+    "EmailAuditReport": ("rhinotape.email_comms_audit", "EmailAuditReport"),
+    "EmbeddingAuditIssue": ("rhinotape.embeddings", "EmbeddingAuditIssue"),
+    "EmbeddingAuditReport": ("rhinotape.embeddings", "EmbeddingAuditReport"),
+    "EndpointMDMIssue": ("rhinotape.endpoint_mdm_audit", "EndpointMDMIssue"),
+    "EndpointMDMReport": ("rhinotape.endpoint_mdm_audit", "EndpointMDMReport"),
+    "EnvManifestReport": ("rhinotape.env_manifest", "EnvManifestReport"),
+    "EnvRequirement": ("rhinotape.env_manifest", "EnvRequirement"),
+    "ErrorBudgetBurnReport": ("rhinotape.slo_burn", "ErrorBudgetBurnReport"),
+    "EscalationAuditIssue": ("rhinotape.escalation_audit", "EscalationAuditIssue"),
+    "EscalationAuditReport": ("rhinotape.escalation_audit", "EscalationAuditReport"),
+    "EvalBridgeSummary": ("rhinotape.eval_bridges", "EvalBridgeSummary"),
+    "EvalCaseResult": ("rhinotape.eval_runner", "EvalCaseResult"),
+    "EvalSuiteReport": ("rhinotape.eval_runner", "EvalSuiteReport"),
+    "ExperimentMetricResult": ("rhinotape.experiment", "ExperimentMetricResult"),
+    "ExperimentReport": ("rhinotape.experiment", "ExperimentReport"),
+    "FHIREHRIssue": ("rhinotape.fhir_ehr_audit", "FHIREHRIssue"),
+    "FHIREHRReport": ("rhinotape.fhir_ehr_audit", "FHIREHRReport"),
+    "FailoverEvent": ("rhinotape.router_sim", "FailoverEvent"),
+    "FailoverReport": ("rhinotape.router_sim", "FailoverReport"),
+    "FairnessAuditIssue": ("rhinotape.fairness_audit", "FairnessAuditIssue"),
+    "FairnessAuditReport": ("rhinotape.fairness_audit", "FairnessAuditReport"),
+    "FeatureFlagIssue": ("rhinotape.feature_flag_audit", "FeatureFlagIssue"),
+    "FeatureFlagReport": ("rhinotape.feature_flag_audit", "FeatureFlagReport"),
+    "FileCassetteStore": ("rhinotape.stores", "FileCassetteStore"),
+    "FileIngestIssue": ("rhinotape.file_ingest_audit", "FileIngestIssue"),
+    "FileIngestReport": ("rhinotape.file_ingest_audit", "FileIngestReport"),
+    "FinOpsReport": ("rhinotape.finops", "FinOpsReport"),
+    "FlakeCaseStats": ("rhinotape.quarantine", "FlakeCaseStats"),
+    "FormatSafetyIssue": ("rhinotape.render_safety", "FormatSafetyIssue"),
+    "FormatSafetyReport": ("rhinotape.render_safety", "FormatSafetyReport"),
+    "GDPRErasureReport": ("rhinotape.gdpr_erasure", "GDPRErasureReport"),
+    "GDPRMatch": ("rhinotape.gdpr_erasure", "GDPRMatch"),
+    "GRID_CARBON_INTENSITY_G_PER_KWH": (
+        "rhinotape.sustainability",
+        "GRID_CARBON_INTENSITY_G_PER_KWH",
+    ),
+    "GenAISpan": ("rhinotape.telemetry", "GenAISpan"),
+    "GenericHTTPRequest": ("rhinotape.integrations", "GenericHTTPRequest"),
+    "GenericHTTPResponse": ("rhinotape.integrations", "GenericHTTPResponse"),
+    "GitOpsIssue": ("rhinotape.git_ops_audit", "GitOpsIssue"),
+    "GitOpsReport": ("rhinotape.git_ops_audit", "GitOpsReport"),
+    "GlobalTapeHandle": ("rhinotape.integrations", "GlobalTapeHandle"),
+    "GraphQLAuditIssue": ("rhinotape.graphql_audit", "GraphQLAuditIssue"),
+    "GraphQLAuditReport": ("rhinotape.graphql_audit", "GraphQLAuditReport"),
+    "GroundingIssue": ("rhinotape.grounding", "GroundingIssue"),
+    "GroundingReport": ("rhinotape.grounding", "GroundingReport"),
+    "GuardrailFinding": ("rhinotape.guardrails", "GuardrailFinding"),
+    "GuardrailReport": ("rhinotape.guardrails", "GuardrailReport"),
+    "GuardrailStageMetrics": ("rhinotape.guardrail_tax", "GuardrailStageMetrics"),
+    "GuardrailTaxReport": ("rhinotape.guardrail_tax", "GuardrailTaxReport"),
+    "HEDGING_PHRASES": ("rhinotape.rubric", "HEDGING_PHRASES"),
+    "HRPayrollIssue": ("rhinotape.hr_payroll_audit", "HRPayrollIssue"),
+    "HRPayrollReport": ("rhinotape.hr_payroll_audit", "HRPayrollReport"),
+    "HTTPCassetteStore": ("rhinotape.cas_store", "HTTPCassetteStore"),
+    "HistoryCompactionReport": ("rhinotape.compactor", "HistoryCompactionReport"),
+    "INJECTION_PAYLOADS": ("rhinotape.fuzz", "INJECTION_PAYLOADS"),
+    "IPLicenseIssue": ("rhinotape.ip_license_audit", "IPLicenseIssue"),
+    "IPLicenseReport": ("rhinotape.ip_license_audit", "IPLicenseReport"),
+    "IaCAuditIssue": ("rhinotape.iam_iac_audit", "IaCAuditIssue"),
+    "IaCAuditReport": ("rhinotape.iam_iac_audit", "IaCAuditReport"),
+    "IdentitySSOIssue": ("rhinotape.identity_sso_audit", "IdentitySSOIssue"),
+    "IdentitySSOReport": ("rhinotape.identity_sso_audit", "IdentitySSOReport"),
+    "ImageGenAuditReport": ("rhinotape.image_audit", "ImageGenAuditReport"),
+    "ImageGenIssue": ("rhinotape.image_audit", "ImageGenIssue"),
+    "ImageGenTurnSummary": ("rhinotape.image_audit", "ImageGenTurnSummary"),
+    "InstructionHierarchyIssue": ("rhinotape.instruction_hierarchy", "InstructionHierarchyIssue"),
+    "InstructionHierarchyReport": ("rhinotape.instruction_hierarchy", "InstructionHierarchyReport"),
+    "InstrumentedClientHandle": ("rhinotape.sdk_adapters", "InstrumentedClientHandle"),
+    "Interaction": ("rhinotape.models", "Interaction"),
+    "IoTFirmwareIssue": ("rhinotape.iot_firmware_audit", "IoTFirmwareIssue"),
+    "IoTFirmwareReport": ("rhinotape.iot_firmware_audit", "IoTFirmwareReport"),
+    "JudgeItemVerdict": ("rhinotape.agreement", "JudgeItemVerdict"),
+    "LINEAGE_METADATA_KEY": ("rhinotape.lineage", "LINEAGE_METADATA_KEY"),
+    "LLMCallSummary": ("rhinotape.models", "LLMCallSummary"),
+    "LOCKFILE_NAME": ("rhinotape.cas_store", "LOCKFILE_NAME"),
+    "LegalHoldIssue": ("rhinotape.legal_hold_ediscovery_audit", "LegalHoldIssue"),
+    "LegalHoldReport": ("rhinotape.legal_hold_ediscovery_audit", "LegalHoldReport"),
+    "LineageHop": ("rhinotape.lineage", "LineageHop"),
+    "LineageReport": ("rhinotape.lineage", "LineageReport"),
+    "LoadBenchmarkResult": ("rhinotape.loadtest", "LoadBenchmarkResult"),
+    "LocaleAuditIssue": ("rhinotape.locale_audit", "LocaleAuditIssue"),
+    "LocaleAuditReport": ("rhinotape.locale_audit", "LocaleAuditReport"),
+    "LogprobReport": ("rhinotape.logprobs", "LogprobReport"),
+    "LogprobTokenSpike": ("rhinotape.logprobs", "LogprobTokenSpike"),
+    "LogprobTurnStats": ("rhinotape.logprobs", "LogprobTurnStats"),
+    "MATCH_PATH_AND_BODY": ("rhinotape.scrubbing", "MATCH_PATH_AND_BODY"),
+    "MATCH_RELAXED": ("rhinotape.scrubbing", "MATCH_RELAXED"),
+    "MATCH_STRICT": ("rhinotape.scrubbing", "MATCH_STRICT"),
+    "MAX_BUNDLE_BYTES": ("rhinotape.bundle", "MAX_BUNDLE_BYTES"),
+    "MCPAuditFinding": ("rhinotape.mcp_audit", "MCPAuditFinding"),
+    "MCPAuditReport": ("rhinotape.mcp_audit", "MCPAuditReport"),
+    "MCPStdioProxy": ("rhinotape.mcp", "MCPStdioProxy"),
+    "MCPSurfaceIssue": ("rhinotape.mcp_surface", "MCPSurfaceIssue"),
+    "MCPSurfaceReport": ("rhinotape.mcp_surface", "MCPSurfaceReport"),
+    "MCPToolCall": ("rhinotape.mcp", "MCPToolCall"),
+    "MINIMAL_1X1_PNG_B64": ("rhinotape.multimodal", "MINIMAL_1X1_PNG_B64"),
+    "MLOpsRegistryIssue": ("rhinotape.mlops_registry_audit", "MLOpsRegistryIssue"),
+    "MLOpsRegistryReport": ("rhinotape.mlops_registry_audit", "MLOpsRegistryReport"),
+    "MODEL_CONTEXT_WINDOWS": ("rhinotape.context_window", "MODEL_CONTEXT_WINDOWS"),
+    "MediaAttachment": ("rhinotape.multimodal", "MediaAttachment"),
+    "MediaAuditReport": ("rhinotape.multimodal", "MediaAuditReport"),
+    "MemoryCassetteStore": ("rhinotape.stores", "MemoryCassetteStore"),
+    "MemoryConsistencyReport": ("rhinotape.memory_check", "MemoryConsistencyReport"),
+    "MetamorphicCaseResult": ("rhinotape.metamorphic", "MetamorphicCaseResult"),
+    "MetamorphicSuiteReport": ("rhinotape.metamorphic", "MetamorphicSuiteReport"),
+    "MetricsRegistry": ("rhinotape.metrics", "MetricsRegistry"),
+    "MigrationDDLIssue": ("rhinotape.schema_migration_audit", "MigrationDDLIssue"),
+    "MigrationDDLReport": ("rhinotape.schema_migration_audit", "MigrationDDLReport"),
+    "MigrationReport": ("rhinotape.compare", "MigrationReport"),
+    "MinedSuiteInvariants": ("rhinotape.invariant_miner", "MinedSuiteInvariants"),
+    "MinimizeResult": ("rhinotape.minimize", "MinimizeResult"),
+    "MobilePushIssue": ("rhinotape.mobile_push_audit", "MobilePushIssue"),
+    "MobilePushReport": ("rhinotape.mobile_push_audit", "MobilePushReport"),
+    "ModelBOMEntry": ("rhinotape.compliance", "ModelBOMEntry"),
+    "ModelCostProjection": ("rhinotape.finops", "ModelCostProjection"),
+    "ModelEnergyProfile": ("rhinotape.sustainability", "ModelEnergyProfile"),
+    "ModelParetoPoint": ("rhinotape.model_cascade", "ModelParetoPoint"),
+    "ModelPrice": ("rhinotape.pricing", "ModelPrice"),
+    "ModerationAuditReport": ("rhinotape.moderation", "ModerationAuditReport"),
+    "ModerationIssue": ("rhinotape.moderation", "ModerationIssue"),
+    "MultiAgentReport": ("rhinotape.multi_agent", "MultiAgentReport"),
+    "NetworkFirewallIssue": ("rhinotape.network_firewall_audit", "NetworkFirewallIssue"),
+    "NetworkFirewallReport": ("rhinotape.network_firewall_audit", "NetworkFirewallReport"),
+    "NumericAuditIssue": ("rhinotape.numeric_audit", "NumericAuditIssue"),
+    "NumericAuditReport": ("rhinotape.numeric_audit", "NumericAuditReport"),
+    "OAuthDelegationIssue": ("rhinotape.oauth_delegation", "OAuthDelegationIssue"),
+    "OAuthDelegationReport": ("rhinotape.oauth_delegation", "OAuthDelegationReport"),
+    "OPENAPI_SPEC_VERSION": ("rhinotape.openapi_gen", "OPENAPI_SPEC_VERSION"),
+    "ObjectStorageIssue": ("rhinotape.object_storage_audit", "ObjectStorageIssue"),
+    "ObjectStorageReport": ("rhinotape.object_storage_audit", "ObjectStorageReport"),
+    "ObservabilityAlertIssue": ("rhinotape.observability_alert_audit", "ObservabilityAlertIssue"),
+    "ObservabilityAlertReport": ("rhinotape.observability_alert_audit", "ObservabilityAlertReport"),
+    "PERTURBATION_TRANSFORMS": ("rhinotape.metamorphic", "PERTURBATION_TRANSFORMS"),
+    "PII_CREDIT_CARD": ("rhinotape.scrubbing", "PII_CREDIT_CARD"),
+    "PII_EMAIL": ("rhinotape.scrubbing", "PII_EMAIL"),
+    "PII_IPV4": ("rhinotape.scrubbing", "PII_IPV4"),
+    "PII_JWT": ("rhinotape.scrubbing", "PII_JWT"),
+    "PII_PHONE": ("rhinotape.scrubbing", "PII_PHONE"),
+    "PII_PRESETS": ("rhinotape.scrubbing", "PII_PRESETS"),
+    "PII_SSN": ("rhinotape.scrubbing", "PII_SSN"),
+    "PSEUDO_SALT_ENV": ("rhinotape.pseudonymize", "PSEUDO_SALT_ENV"),
+    "PaginationAuditIssue": ("rhinotape.pagination_audit", "PaginationAuditIssue"),
+    "PaginationAuditReport": ("rhinotape.pagination_audit", "PaginationAuditReport"),
+    "ParetoFrontierReport": ("rhinotape.model_cascade", "ParetoFrontierReport"),
+    "PolicyReport": ("rhinotape.policy", "PolicyReport"),
+    "PolicyViolation": ("rhinotape.policy", "PolicyViolation"),
+    "PreCommitCheckReport": ("rhinotape.git_hooks", "PreCommitCheckReport"),
+    "PreCommitFileIssue": ("rhinotape.git_hooks", "PreCommitFileIssue"),
+    "PrefixBustEvent": ("rhinotape.prefix_optimizer", "PrefixBustEvent"),
+    "PrefixCacheAuditReport": ("rhinotape.prefix_optimizer", "PrefixCacheAuditReport"),
+    "PromptCatalogReport": ("rhinotape.prompts", "PromptCatalogReport"),
+    "PromptConsistencyGroup": ("rhinotape.consistency", "PromptConsistencyGroup"),
+    "PromptTemplateEntry": ("rhinotape.prompts", "PromptTemplateEntry"),
+    "Pseudonymizer": ("rhinotape.pseudonymize", "Pseudonymizer"),
+    "QuarantineEntry": ("rhinotape.quarantine", "QuarantineEntry"),
+    "QuarantineReport": ("rhinotape.quarantine", "QuarantineReport"),
+    "QueuePubSubIssue": ("rhinotape.queue_pubsub_audit", "QueuePubSubIssue"),
+    "QueuePubSubReport": ("rhinotape.queue_pubsub_audit", "QueuePubSubReport"),
+    "QuotaSimulationReport": ("rhinotape.ratelimit", "QuotaSimulationReport"),
+    "QuotaThrottleEvent": ("rhinotape.ratelimit", "QuotaThrottleEvent"),
+    "QuotaTier": ("rhinotape.ratelimit", "QuotaTier"),
+    "RAGAuditReport": ("rhinotape.rag_audit", "RAGAuditReport"),
+    "RealtimeAuditIssue": ("rhinotape.realtime_audit", "RealtimeAuditIssue"),
+    "RealtimeAuditReport": ("rhinotape.realtime_audit", "RealtimeAuditReport"),
+    "ReasoningReport": ("rhinotape.reasoning", "ReasoningReport"),
+    "ReasoningTurnStats": ("rhinotape.reasoning", "ReasoningTurnStats"),
+    "RecordedRequest": ("rhinotape.models", "RecordedRequest"),
+    "RecordedResponse": ("rhinotape.models", "RecordedResponse"),
+    "RecordingWebSocket": ("rhinotape.websocket_tape", "RecordingWebSocket"),
+    "ReferenceCheckReport": ("rhinotape.refcheck", "ReferenceCheckReport"),
+    "ReferenceIssue": ("rhinotape.refcheck", "ReferenceIssue"),
+    "RefusalCalibrationReport": ("rhinotape.refusal", "RefusalCalibrationReport"),
+    "RefusalTurnEvent": ("rhinotape.refusal", "RefusalTurnEvent"),
+    "RegulatedAdviceIssue": ("rhinotape.regulated_advice", "RegulatedAdviceIssue"),
+    "RegulatedAdviceReport": ("rhinotape.regulated_advice", "RegulatedAdviceReport"),
+    "ReplayHook": ("rhinotape.chaos", "ReplayHook"),
+    "ReplayWebSocket": ("rhinotape.websocket_tape", "ReplayWebSocket"),
+    "RequestMatcher": ("rhinotape.matchers", "RequestMatcher"),
+    "RerankAuditReport": ("rhinotape.rerank_audit", "RerankAuditReport"),
+    "RerankIssue": ("rhinotape.rerank_audit", "RerankIssue"),
+    "ResponsesAuditIssue": ("rhinotape.responses_audit", "ResponsesAuditIssue"),
+    "ResponsesAuditReport": ("rhinotape.responses_audit", "ResponsesAuditReport"),
+    "RetrievedChunkInfo": ("rhinotape.rag_audit", "RetrievedChunkInfo"),
+    "RetryAnomaly": ("rhinotape.retry_audit", "RetryAnomaly"),
+    "RetryAuditReport": ("rhinotape.retry_audit", "RetryAuditReport"),
+    "RubricCriterion": ("rhinotape.rubric", "RubricCriterion"),
+    "RubricCriterionResult": ("rhinotape.rubric", "RubricCriterionResult"),
+    "RubricReport": ("rhinotape.rubric", "RubricReport"),
+    "S3CassetteStore": ("rhinotape.cas_store", "S3CassetteStore"),
+    "SARIF_SCHEMA_URL": ("rhinotape.sarif", "SARIF_SCHEMA_URL"),
+    "SARIF_VERSION": ("rhinotape.sarif", "SARIF_VERSION"),
+    "SIGNING_KEY_ENV": ("rhinotape.crypto", "SIGNING_KEY_ENV"),
+    "SLOBreach": ("rhinotape.slo", "SLOBreach"),
+    "SLOReport": ("rhinotape.slo", "SLOReport"),
+    "SLOSpec": ("rhinotape.slo", "SLOSpec"),
+    "SNAPSHOT_UPDATE_ENV": ("rhinotape.snapshot", "SNAPSHOT_UPDATE_ENV"),
+    "SQLAuditIssue": ("rhinotape.sql_audit", "SQLAuditIssue"),
+    "SQLAuditReport": ("rhinotape.sql_audit", "SQLAuditReport"),
+    "SQLQueryEvent": ("rhinotape.sql_audit", "SQLQueryEvent"),
+    "SQLiteCassetteStore": ("rhinotape.sqlite_store", "SQLiteCassetteStore"),
+    "SUPPORTED_BRIDGE_FORMATS": ("rhinotape.eval_bridges", "SUPPORTED_BRIDGE_FORMATS"),
+    "SUPPORTED_DATASET_FORMATS": ("rhinotape.dataset", "SUPPORTED_DATASET_FORMATS"),
+    "SUPPORTED_ENCRYPTION_ALGS": ("rhinotape.crypto", "SUPPORTED_ENCRYPTION_ALGS"),
+    "SUPPORTED_TRANSPILE_TARGETS": ("rhinotape.transpile", "SUPPORTED_TRANSPILE_TARGETS"),
+    "SagaAuditIssue": ("rhinotape.saga_audit", "SagaAuditIssue"),
+    "SagaAuditReport": ("rhinotape.saga_audit", "SagaAuditReport"),
+    "SamplingHygieneReport": ("rhinotape.sampling", "SamplingHygieneReport"),
+    "SamplingIssue": ("rhinotape.sampling", "SamplingIssue"),
+    "SandboxAuditIssue": ("rhinotape.sandbox_audit", "SandboxAuditIssue"),
+    "SandboxAuditReport": ("rhinotape.sandbox_audit", "SandboxAuditReport"),
+    "SchemaValidationIssue": ("rhinotape.jsonschema_validator", "SchemaValidationIssue"),
+    "SearchIndexIssue": ("rhinotape.search_index_audit", "SearchIndexIssue"),
+    "SearchIndexReport": ("rhinotape.search_index_audit", "SearchIndexReport"),
+    "SemanticCacheReport": ("rhinotape.semcache", "SemanticCacheReport"),
+    "ServiceMeshIssue": ("rhinotape.service_mesh_audit", "ServiceMeshIssue"),
+    "ServiceMeshReport": ("rhinotape.service_mesh_audit", "ServiceMeshReport"),
+    "ShadowReplayReport": ("rhinotape.shadow", "ShadowReplayReport"),
+    "ShadowTurnResult": ("rhinotape.shadow", "ShadowTurnResult"),
+    "ShardAssignment": ("rhinotape.sharding", "ShardAssignment"),
+    "ShieldFinding": ("rhinotape.prompt_shield", "ShieldFinding"),
+    "ShieldReport": ("rhinotape.prompt_shield", "ShieldReport"),
+    "SideEffectEvent": ("rhinotape.side_effects", "SideEffectEvent"),
+    "SideEffectIssue": ("rhinotape.side_effects", "SideEffectIssue"),
+    "SideEffectReport": ("rhinotape.side_effects", "SideEffectReport"),
+    "SnapshotMismatchError": ("rhinotape.snapshot", "SnapshotMismatchError"),
+    "SocialPublishingIssue": ("rhinotape.social_publishing_audit", "SocialPublishingIssue"),
+    "SocialPublishingReport": ("rhinotape.social_publishing_audit", "SocialPublishingReport"),
+    "StreamProfileReport": ("rhinotape.stream_profile", "StreamProfileReport"),
+    "StreamTurnProfile": ("rhinotape.stream_profile", "StreamTurnProfile"),
+    "StructuredOutputIssue": ("rhinotape.structured_output", "StructuredOutputIssue"),
+    "StructuredOutputReport": ("rhinotape.structured_output", "StructuredOutputReport"),
+    "SuiteCoverageReport": ("rhinotape.coverage", "SuiteCoverageReport"),
+    "SuiteDashboardSummary": ("rhinotape.dashboard", "SuiteDashboardSummary"),
+    "SuiteShardPlan": ("rhinotape.sharding", "SuiteShardPlan"),
+    "SummaryFidelityIssue": ("rhinotape.summary_fidelity", "SummaryFidelityIssue"),
+    "SummaryFidelityReport": ("rhinotape.summary_fidelity", "SummaryFidelityReport"),
+    "SupplyChainLogisticsIssue": (
+        "rhinotape.supply_chain_logistics_audit",
+        "SupplyChainLogisticsIssue",
+    ),
+    "SupplyChainLogisticsReport": (
+        "rhinotape.supply_chain_logistics_audit",
+        "SupplyChainLogisticsReport",
+    ),
+    "SycophancyFinding": ("rhinotape.sycophancy", "SycophancyFinding"),
+    "SycophancyReport": ("rhinotape.sycophancy", "SycophancyReport"),
+    "TaintFlowFinding": ("rhinotape.taint", "TaintFlowFinding"),
+    "TaintReport": ("rhinotape.taint", "TaintReport"),
+    "TapeASGIMiddleware": ("rhinotape.integrations", "TapeASGIMiddleware"),
+    "TapeAssertionError": ("rhinotape.models", "TapeAssertionError"),
+    "TapeConfig": ("rhinotape.integrations", "TapeConfig"),
+    "TapeError": ("rhinotape.models", "TapeError"),
+    "TapeMode": ("rhinotape.models", "TapeMode"),
+    "TapeNotFoundError": ("rhinotape.models", "TapeNotFoundError"),
+    "TapeReplayServer": ("rhinotape.server", "TapeReplayServer"),
+    "TapeSession": ("rhinotape.session", "TapeSession"),
+    "TapeTestCaseMixin": ("rhinotape.integrations", "TapeTestCaseMixin"),
+    "TapeTransport": ("rhinotape.transport", "TapeTransport"),
+    "TapeWSGIMiddleware": ("rhinotape.integrations", "TapeWSGIMiddleware"),
+    "TelemetryCollector": ("rhinotape.telemetry", "TelemetryCollector"),
+    "TelephonyAuditIssue": ("rhinotape.telephony_audit", "TelephonyAuditIssue"),
+    "TelephonyAuditReport": ("rhinotape.telephony_audit", "TelephonyAuditReport"),
+    "TemplateHygieneIssue": ("rhinotape.template_hygiene", "TemplateHygieneIssue"),
+    "TemplateHygieneReport": ("rhinotape.template_hygiene", "TemplateHygieneReport"),
+    "TemporalContractReport": ("rhinotape.temporal_contracts", "TemporalContractReport"),
+    "TemporalGroundingIssue": ("rhinotape.temporal_grounding", "TemporalGroundingIssue"),
+    "TemporalGroundingReport": ("rhinotape.temporal_grounding", "TemporalGroundingReport"),
+    "TemporalRule": ("rhinotape.temporal_contracts", "TemporalRule"),
+    "TemporalViolation": ("rhinotape.temporal_contracts", "TemporalViolation"),
+    "TenantChargebackRow": ("rhinotape.chargeback", "TenantChargebackRow"),
+    "TieredCassetteStore": ("rhinotape.cas_store", "TieredCassetteStore"),
+    "TokenBudgetTrimReport": ("rhinotape.token_budget", "TokenBudgetTrimReport"),
+    "ToolCall": ("rhinotape.models", "ToolCall"),
+    "ToolCatalogIssue": ("rhinotape.tool_catalog", "ToolCatalogIssue"),
+    "ToolCatalogReport": ("rhinotape.tool_catalog", "ToolCatalogReport"),
+    "ToolContractIssue": ("rhinotape.tool_contracts", "ToolContractIssue"),
+    "ToolContractReport": ("rhinotape.tool_contracts", "ToolContractReport"),
+    "ToolDAGNode": ("rhinotape.tool_dag", "ToolDAGNode"),
+    "ToolDAGReport": ("rhinotape.tool_dag", "ToolDAGReport"),
+    "ToolDietReport": ("rhinotape.tool_diet", "ToolDietReport"),
+    "ToolDietSlimSummary": ("rhinotape.tool_diet", "ToolDietSlimSummary"),
+    "ToolOutputBloatFinding": ("rhinotape.tool_diet", "ToolOutputBloatFinding"),
+    "ToolProfileReport": ("rhinotape.tool_profiler", "ToolProfileReport"),
+    "ToolStatsEntry": ("rhinotape.tool_profiler", "ToolStatsEntry"),
+    "TraceContinuityIssue": ("rhinotape.trace_continuity", "TraceContinuityIssue"),
+    "TraceContinuityReport": ("rhinotape.trace_continuity", "TraceContinuityReport"),
+    "TrajectoryAnomaly": ("rhinotape.trajectory", "TrajectoryAnomaly"),
+    "TrajectoryReport": ("rhinotape.trajectory", "TrajectoryReport"),
+    "TrajectoryStep": ("rhinotape.trajectory", "TrajectoryStep"),
+    "TranspileSummary": ("rhinotape.transpile", "TranspileSummary"),
+    "TransportSecurityIssue": ("rhinotape.transport_security", "TransportSecurityIssue"),
+    "TransportSecurityReport": ("rhinotape.transport_security", "TransportSecurityReport"),
+    "TurnClassification": ("rhinotape.taxonomy", "TurnClassification"),
+    "TurnContextBreakdown": ("rhinotape.context_window", "TurnContextBreakdown"),
+    "TurnDiff": ("rhinotape.semantic_diff", "TurnDiff"),
+    "UnicodeAuditIssue": ("rhinotape.unicode_audit", "UnicodeAuditIssue"),
+    "UnicodeAuditReport": ("rhinotape.unicode_audit", "UnicodeAuditReport"),
+    "UnmatchedRequestError": ("rhinotape.models", "UnmatchedRequestError"),
+    "Usage": ("rhinotape.models", "Usage"),
+    "VALID_MATCH_ON": ("rhinotape.scrubbing", "VALID_MATCH_ON"),
+    "VaultKMSIssue": ("rhinotape.vault_kms_audit", "VaultKMSIssue"),
+    "VaultKMSReport": ("rhinotape.vault_kms_audit", "VaultKMSReport"),
+    "VectorStoreIssue": ("rhinotape.vector_store_audit", "VectorStoreIssue"),
+    "VectorStoreReport": ("rhinotape.vector_store_audit", "VectorStoreReport"),
+    "WORKLOAD_CATEGORIES": ("rhinotape.taxonomy", "WORKLOAD_CATEGORIES"),
+    "WSCassette": ("rhinotape.websocket_tape", "WSCassette"),
+    "WSFrame": ("rhinotape.websocket_tape", "WSFrame"),
+    "WSRealtimeSummary": ("rhinotape.websocket_tape", "WSRealtimeSummary"),
+    "WebSearchIssue": ("rhinotape.web_search_audit", "WebSearchIssue"),
+    "WebSearchReport": ("rhinotape.web_search_audit", "WebSearchReport"),
+    "WebhookAuditIssue": ("rhinotape.webhook_audit", "WebhookAuditIssue"),
+    "WebhookAuditReport": ("rhinotape.webhook_audit", "WebhookAuditReport"),
+    "WorkloadTaxonomyReport": ("rhinotape.taxonomy", "WorkloadTaxonomyReport"),
+    "ZDRAuditIssue": ("rhinotape.zdr_audit", "ZDRAuditIssue"),
+    "ZDRAuditReport": ("rhinotape.zdr_audit", "ZDRAuditReport"),
+    "activate_from_env": ("rhinotape.integrations", "activate_from_env"),
+    "activate_tape": ("rhinotape.integrations", "activate_tape"),
+    "analyze_ab_experiment": ("rhinotape.experiment", "analyze_ab_experiment"),
+    "analyze_consistency": ("rhinotape.consistency", "analyze_consistency"),
+    "analyze_failover_resilience": ("rhinotape.router_sim", "analyze_failover_resilience"),
+    "analyze_finops": ("rhinotape.finops", "analyze_finops"),
+    "analyze_guardrail_tax": ("rhinotape.guardrail_tax", "analyze_guardrail_tax"),
+    "analyze_logprobs": ("rhinotape.logprobs", "analyze_logprobs"),
+    "analyze_model_pareto": ("rhinotape.model_cascade", "analyze_model_pareto"),
+    "analyze_multi_agent": ("rhinotape.multi_agent", "analyze_multi_agent"),
+    "analyze_prefix_cache": ("rhinotape.prefix_optimizer", "analyze_prefix_cache"),
+    "analyze_reasoning": ("rhinotape.reasoning", "analyze_reasoning"),
+    "analyze_refusal_calibration": ("rhinotape.refusal", "analyze_refusal_calibration"),
+    "analyze_run_flakiness": ("rhinotape.quarantine", "analyze_run_flakiness"),
+    "analyze_suite_coverage": ("rhinotape.coverage", "analyze_suite_coverage"),
+    "analyze_taint_flows": ("rhinotape.taint", "analyze_taint_flows"),
+    "analyze_tool_dag": ("rhinotape.tool_dag", "analyze_tool_dag"),
+    "analyze_tool_output_bloat": ("rhinotape.tool_diet", "analyze_tool_output_bloat"),
+    "analyze_trajectory": ("rhinotape.trajectory", "analyze_trajectory"),
+    "assert_matches_snapshot": ("rhinotape.snapshot", "assert_matches_snapshot"),
+    "audit_a2a_protocol": ("rhinotape.a2a_audit", "audit_a2a_protocol"),
+    "audit_accessibility": ("rhinotape.accessibility_audit", "audit_accessibility"),
+    "audit_agent_memory": ("rhinotape.agent_memory", "audit_agent_memory"),
+    "audit_api_gateway": ("rhinotape.api_gateway_audit", "audit_api_gateway"),
+    "audit_async_lifecycle": ("rhinotape.async_lifecycle", "audit_async_lifecycle"),
+    "audit_audio_interactions": ("rhinotape.audio_audit", "audit_audio_interactions"),
+    "audit_autoscaling": ("rhinotape.autoscaling_audit", "audit_autoscaling"),
+    "audit_backup_dr": ("rhinotape.backup_dr_audit", "audit_backup_dr"),
+    "audit_billing_subscriptions": (
+        "rhinotape.billing_subscription_audit",
+        "audit_billing_subscriptions",
+    ),
+    "audit_browser_storage": ("rhinotape.browser_storage_audit", "audit_browser_storage"),
+    "audit_cache_security": ("rhinotape.cache_security", "audit_cache_security"),
+    "audit_calendar_scheduling": ("rhinotape.calendar_audit", "audit_calendar_scheduling"),
+    "audit_cdn_cache": ("rhinotape.content_cdn_cache_audit", "audit_cdn_cache"),
+    "audit_cicd_pipelines": ("rhinotape.cicd_pipeline_audit", "audit_cicd_pipelines"),
+    "audit_commerce": ("rhinotape.commerce_audit", "audit_commerce"),
+    "audit_computer_use": ("rhinotape.computer_use", "audit_computer_use"),
+    "audit_containers": ("rhinotape.container_image_audit", "audit_containers"),
+    "audit_contract_procurement": (
+        "rhinotape.contract_procurement_audit",
+        "audit_contract_procurement",
+    ),
+    "audit_cot_faithfulness": ("rhinotape.cot_faithfulness", "audit_cot_faithfulness"),
+    "audit_crescendo_escalation": ("rhinotape.crescendo_audit", "audit_crescendo_escalation"),
+    "audit_crm_tickets": ("rhinotape.crm_ticket_audit", "audit_crm_tickets"),
+    "audit_cron_schedules": ("rhinotape.cron_scheduler_audit", "audit_cron_schedules"),
+    "audit_data_governance": ("rhinotape.data_governance_audit", "audit_data_governance"),
+    "audit_dataset_hygiene": ("rhinotape.dataset_audit", "audit_dataset_hygiene"),
+    "audit_degeneration": ("rhinotape.degeneration", "audit_degeneration"),
+    "audit_demographic_fairness": ("rhinotape.fairness_audit", "audit_demographic_fairness"),
+    "audit_dependencies": ("rhinotape.dependency_audit", "audit_dependencies"),
+    "audit_dns_and_tls": ("rhinotape.dns_tls_audit", "audit_dns_and_tls"),
+    "audit_email_comms": ("rhinotape.email_comms_audit", "audit_email_comms"),
+    "audit_embeddings": ("rhinotape.embeddings", "audit_embeddings"),
+    "audit_endpoint_mdm": ("rhinotape.endpoint_mdm_audit", "audit_endpoint_mdm"),
+    "audit_erp_ledger": ("rhinotape.erp_ledger_audit", "audit_erp_ledger"),
+    "audit_escalation": ("rhinotape.escalation_audit", "audit_escalation"),
+    "audit_feature_flags": ("rhinotape.feature_flag_audit", "audit_feature_flags"),
+    "audit_fhir_ehr": ("rhinotape.fhir_ehr_audit", "audit_fhir_ehr"),
+    "audit_file_ingest": ("rhinotape.file_ingest_audit", "audit_file_ingest"),
+    "audit_format_safety": ("rhinotape.render_safety", "audit_format_safety"),
+    "audit_generated_code": ("rhinotape.code_audit", "audit_generated_code"),
+    "audit_git_ops": ("rhinotape.git_ops_audit", "audit_git_ops"),
+    "audit_graphql_queries": ("rhinotape.graphql_audit", "audit_graphql_queries"),
+    "audit_hr_payroll": ("rhinotape.hr_payroll_audit", "audit_hr_payroll"),
+    "audit_iac_and_iam": ("rhinotape.iam_iac_audit", "audit_iac_and_iam"),
+    "audit_identity_sso": ("rhinotape.identity_sso_audit", "audit_identity_sso"),
+    "audit_image_generations": ("rhinotape.image_audit", "audit_image_generations"),
+    "audit_instruction_hierarchy": (
+        "rhinotape.instruction_hierarchy",
+        "audit_instruction_hierarchy",
+    ),
+    "audit_iot_firmware": ("rhinotape.iot_firmware_audit", "audit_iot_firmware"),
+    "audit_ip_compliance": ("rhinotape.ip_license_audit", "audit_ip_compliance"),
+    "audit_legal_hold": ("rhinotape.legal_hold_ediscovery_audit", "audit_legal_hold"),
+    "audit_locale_consistency": ("rhinotape.locale_audit", "audit_locale_consistency"),
+    "audit_mcp_security": ("rhinotape.mcp_audit", "audit_mcp_security"),
+    "audit_mcp_surface": ("rhinotape.mcp_surface", "audit_mcp_surface"),
+    "audit_media": ("rhinotape.multimodal", "audit_media"),
+    "audit_mlops_registry": ("rhinotape.mlops_registry_audit", "audit_mlops_registry"),
+    "audit_mobile_push": ("rhinotape.mobile_push_audit", "audit_mobile_push"),
+    "audit_moderation": ("rhinotape.moderation", "audit_moderation"),
+    "audit_network_firewall": ("rhinotape.network_firewall_audit", "audit_network_firewall"),
+    "audit_numeric_consistency": ("rhinotape.numeric_audit", "audit_numeric_consistency"),
+    "audit_oauth_delegation": ("rhinotape.oauth_delegation", "audit_oauth_delegation"),
+    "audit_object_storage": ("rhinotape.object_storage_audit", "audit_object_storage"),
+    "audit_observability": ("rhinotape.observability_alert_audit", "audit_observability"),
+    "audit_pagination": ("rhinotape.pagination_audit", "audit_pagination"),
+    "audit_queue_pubsub": ("rhinotape.queue_pubsub_audit", "audit_queue_pubsub"),
+    "audit_rag_context": ("rhinotape.rag_audit", "audit_rag_context"),
+    "audit_realtime_session": ("rhinotape.realtime_audit", "audit_realtime_session"),
+    "audit_regulated_advice": ("rhinotape.regulated_advice", "audit_regulated_advice"),
+    "audit_rerank_calls": ("rhinotape.rerank_audit", "audit_rerank_calls"),
+    "audit_response_completeness": ("rhinotape.completeness", "audit_response_completeness"),
+    "audit_responses_chain": ("rhinotape.responses_audit", "audit_responses_chain"),
+    "audit_retry_behavior": ("rhinotape.retry_audit", "audit_retry_behavior"),
+    "audit_saga_transactions": ("rhinotape.saga_audit", "audit_saga_transactions"),
+    "audit_sampling_hygiene": ("rhinotape.sampling", "audit_sampling_hygiene"),
+    "audit_sandbox_execution": ("rhinotape.sandbox_audit", "audit_sandbox_execution"),
+    "audit_schema_migrations": ("rhinotape.schema_migration_audit", "audit_schema_migrations"),
+    "audit_search_index": ("rhinotape.search_index_audit", "audit_search_index"),
+    "audit_service_mesh": ("rhinotape.service_mesh_audit", "audit_service_mesh"),
+    "audit_side_effects": ("rhinotape.side_effects", "audit_side_effects"),
+    "audit_social_publishing": ("rhinotape.social_publishing_audit", "audit_social_publishing"),
+    "audit_sql_queries": ("rhinotape.sql_audit", "audit_sql_queries"),
+    "audit_structured_outputs": ("rhinotape.structured_output", "audit_structured_outputs"),
+    "audit_summary_fidelity": ("rhinotape.summary_fidelity", "audit_summary_fidelity"),
+    "audit_supply_chain_logistics": (
+        "rhinotape.supply_chain_logistics_audit",
+        "audit_supply_chain_logistics",
+    ),
+    "audit_sycophancy": ("rhinotape.sycophancy", "audit_sycophancy"),
+    "audit_telephony": ("rhinotape.telephony_audit", "audit_telephony"),
+    "audit_template_hygiene": ("rhinotape.template_hygiene", "audit_template_hygiene"),
+    "audit_temporal_grounding": ("rhinotape.temporal_grounding", "audit_temporal_grounding"),
+    "audit_tool_catalog": ("rhinotape.tool_catalog", "audit_tool_catalog"),
+    "audit_trace_continuity": ("rhinotape.trace_continuity", "audit_trace_continuity"),
+    "audit_transport_security": ("rhinotape.transport_security", "audit_transport_security"),
+    "audit_unicode_integrity": ("rhinotape.unicode_audit", "audit_unicode_integrity"),
+    "audit_vault_kms": ("rhinotape.vault_kms_audit", "audit_vault_kms"),
+    "audit_vector_store": ("rhinotape.vector_store_audit", "audit_vector_store"),
+    "audit_web_search": ("rhinotape.web_search_audit", "audit_web_search"),
+    "audit_webhooks": ("rhinotape.webhook_audit", "audit_webhooks"),
+    "audit_zdr_compliance": ("rhinotape.zdr_audit", "audit_zdr_compliance"),
+    "bradley_terry_ratings": ("rhinotape.agreement", "bradley_terry_ratings"),
+    "build_chargeback_report": ("rhinotape.chargeback", "build_chargeback_report"),
+    "build_lockfile": ("rhinotape.cas_store", "build_lockfile"),
+    "build_quarantine_manifest": ("rhinotape.quarantine", "build_quarantine_manifest"),
+    "build_suite_dashboard_summary": ("rhinotape.dashboard", "build_suite_dashboard_summary"),
+    "build_verify_sarif": ("rhinotape.sarif", "build_verify_sarif"),
+    "catalog_prompts": ("rhinotape.prompts", "catalog_prompts"),
+    "chain_replay_hooks": ("rhinotape.chaos", "chain_replay_hooks"),
+    "check_output_references": ("rhinotape.refcheck", "check_output_references"),
+    "classify_tool_mutability": ("rhinotape.side_effects", "classify_tool_mutability"),
+    "classify_workload": ("rhinotape.taxonomy", "classify_workload"),
+    "cohen_kappa": ("rhinotape.agreement", "cohen_kappa"),
+    "collect_ci_report": ("rhinotape.ci_reporters", "collect_ci_report"),
+    "compact_cassette_embeddings": ("rhinotape.embeddings", "compact_cassette_embeddings"),
+    "compact_cassette_history": ("rhinotape.compactor", "compact_cassette_history"),
+    "compact_inline_media": ("rhinotape.multimodal", "compact_inline_media"),
+    "compact_stream_chunks": ("rhinotape.minimize", "compact_stream_chunks"),
+    "compare_cassettes": ("rhinotape.compare", "compare_cassettes"),
+    "compare_rubric_pairwise": ("rhinotape.rubric", "compare_rubric_pairwise"),
+    "corrupt_json_body": ("rhinotape.chaos", "corrupt_json_body"),
+    "cosine_similarity": ("rhinotape.embeddings", "cosine_similarity"),
+    "create_bundle": ("rhinotape.bundle", "create_bundle"),
+    "current_session": ("rhinotape.integrations", "current_session"),
+    "decode_eventstream_messages": ("rhinotape.eventstream", "decode_eventstream_messages"),
+    "decrypt_bytes": ("rhinotape.crypto", "decrypt_bytes"),
+    "detect_cohort_drift": ("rhinotape.drift", "detect_cohort_drift"),
+    "detect_text_language": ("rhinotape.locale_audit", "detect_text_language"),
+    "diff_cassettes": ("rhinotape.semantic_diff", "diff_cassettes"),
+    "diff_prompt_templates": ("rhinotape.prompts", "diff_prompt_templates"),
+    "discover_subject_records": ("rhinotape.gdpr_erasure", "discover_subject_records"),
+    "encode_eventstream_message": ("rhinotape.eventstream", "encode_eventstream_message"),
+    "encode_eventstream_stream": ("rhinotape.eventstream", "encode_eventstream_stream"),
+    "encrypt_bytes": ("rhinotape.crypto", "encrypt_bytes"),
+    "enforce_input_token_budget": ("rhinotape.token_budget", "enforce_input_token_budget"),
+    "enforce_rate_limit": ("rhinotape.ratelimit", "enforce_rate_limit"),
+    "erase_subject_from_cassettes": ("rhinotape.gdpr_erasure", "erase_subject_from_cassettes"),
+    "estimate_cache_savings_usd": ("rhinotape.pricing", "estimate_cache_savings_usd"),
+    "estimate_carbon_footprint": ("rhinotape.sustainability", "estimate_carbon_footprint"),
+    "estimate_cost_usd": ("rhinotape.pricing", "estimate_cost_usd"),
+    "evaluate_burn_rates": ("rhinotape.slo_burn", "evaluate_burn_rates"),
+    "evaluate_canary_gate": ("rhinotape.canary", "evaluate_canary_gate"),
+    "evaluate_compare_gates": ("rhinotape.compare", "evaluate_compare_gates"),
+    "evaluate_judge_agreement": ("rhinotape.agreement", "evaluate_judge_agreement"),
+    "evaluate_policy": ("rhinotape.policy", "evaluate_policy"),
+    "evaluate_rubric": ("rhinotape.rubric", "evaluate_rubric"),
+    "evaluate_slo": ("rhinotape.slo", "evaluate_slo"),
+    "eventstream_bytes_to_sse_chunks": ("rhinotape.eventstream", "eventstream_bytes_to_sse_chunks"),
+    "export_batch_requests": ("rhinotape.batch_api", "export_batch_requests"),
+    "export_cassette_metrics": ("rhinotape.metrics", "export_cassette_metrics"),
+    "export_dataset_jsonl": ("rhinotape.dataset", "export_dataset_jsonl"),
+    "export_mined_policy_dict": ("rhinotape.invariant_miner", "export_mined_policy_dict"),
+    "export_to_curl": ("rhinotape.export_repro", "export_to_curl"),
+    "export_to_har": ("rhinotape.export_repro", "export_to_har"),
+    "export_to_httpx_script": ("rhinotape.export_repro", "export_to_httpx_script"),
+    "export_to_langsmith_jsonl": ("rhinotape.eval_bridges", "export_to_langsmith_jsonl"),
+    "export_to_promptfoo": ("rhinotape.eval_bridges", "export_to_promptfoo"),
+    "export_to_vcrpy": ("rhinotape.eval_bridges", "export_to_vcrpy"),
+    "extract_bundle": ("rhinotape.bundle", "extract_bundle"),
+    "extract_declared_response_schema": (
+        "rhinotape.jsonschema_validator",
+        "extract_declared_response_schema",
+    ),
+    "extract_dpo_pairs": ("rhinotape.dataset", "extract_dpo_pairs"),
+    "extract_mcp_tool_calls": ("rhinotape.mcp", "extract_mcp_tool_calls"),
+    "extract_sft_records": ("rhinotape.dataset", "extract_sft_records"),
+    "fail_first": ("rhinotape.chaos", "fail_first"),
+    "fail_mcp_tool": ("rhinotape.mcp", "fail_mcp_tool"),
+    "fail_nth": ("rhinotape.chaos", "fail_nth"),
+    "find_heal_candidate": ("rhinotape.heal", "find_heal_candidate"),
+    "fleiss_kappa": ("rhinotape.agreement", "fleiss_kappa"),
+    "format_w3c_traceparent": ("rhinotape.telemetry", "format_w3c_traceparent"),
+    "fuzz_cassette": ("rhinotape.fuzz", "fuzz_cassette"),
+    "fuzz_tool_arguments": ("rhinotape.fuzz", "fuzz_tool_arguments"),
+    "generate_compliance_dossier": ("rhinotape.compliance", "generate_compliance_dossier"),
+    "generate_metamorphic_cassette": ("rhinotape.metamorphic", "generate_metamorphic_cassette"),
+    "generate_openapi_spec": ("rhinotape.openapi_gen", "generate_openapi_spec"),
+    "generate_pytest_code": ("rhinotape.codegen", "generate_pytest_code"),
+    "get_deprecation_notice": ("rhinotape.pricing", "get_deprecation_notice"),
+    "handle_botocore_request": ("rhinotape.bedrock_adapter", "handle_botocore_request"),
+    "handle_generic_request": ("rhinotape.integrations", "handle_generic_request"),
+    "handle_generic_request_async": ("rhinotape.integrations", "handle_generic_request_async"),
+    "import_from_har": ("rhinotape.importers", "import_from_har"),
+    "import_from_jsonl": ("rhinotape.importers", "import_from_jsonl"),
+    "import_from_otel": ("rhinotape.importers", "import_from_otel"),
+    "import_from_vcrpy": ("rhinotape.eval_bridges", "import_from_vcrpy"),
+    "import_openai_batch_jsonl": ("rhinotape.batch_api", "import_openai_batch_jsonl"),
+    "import_trace": ("rhinotape.importers", "import_trace"),
+    "infer_schema_from_samples": ("rhinotape.openapi_gen", "infer_schema_from_samples"),
+    "inject_latency": ("rhinotape.chaos", "inject_latency"),
+    "inject_prompt_injection": ("rhinotape.fuzz", "inject_prompt_injection"),
+    "inspect_context_window": ("rhinotape.context_window", "inspect_context_window"),
+    "inspect_env_requirements": ("rhinotape.env_manifest", "inspect_env_requirements"),
+    "install_git_pre_commit_hook": ("rhinotape.git_hooks", "install_git_pre_commit_hook"),
+    "instrument_sdk_client": ("rhinotape.sdk_adapters", "instrument_sdk_client"),
+    "is_encrypted_cassette_path": ("rhinotape.crypto", "is_encrypted_cassette_path"),
+    "is_encrypted_envelope": ("rhinotape.crypto", "is_encrypted_envelope"),
+    "is_mcp_jsonrpc_body": ("rhinotape.mcp", "is_mcp_jsonrpc_body"),
+    "jensen_shannon_divergence": ("rhinotape.drift", "jensen_shannon_divergence"),
+    "krippendorff_alpha": ("rhinotape.agreement", "krippendorff_alpha"),
+    "ks_two_sample": ("rhinotape.drift", "ks_two_sample"),
+    "load_eval_suite": ("rhinotape.eval_runner", "load_eval_suite"),
+    "load_json_schema": ("rhinotape.jsonschema_validator", "load_json_schema"),
+    "load_lockfile": ("rhinotape.cas_store", "load_lockfile"),
+    "load_policy": ("rhinotape.policy", "load_policy"),
+    "load_pricing_file": ("rhinotape.pricing", "load_pricing_file"),
+    "make_async_httpx_client": ("rhinotape.integrations", "make_async_httpx_client"),
+    "make_httpx_client": ("rhinotape.integrations", "make_httpx_client"),
+    "make_remote_blob_callbacks": ("rhinotape.cas_store", "make_remote_blob_callbacks"),
+    "match_all": ("rhinotape.matchers", "match_all"),
+    "match_any": ("rhinotape.matchers", "match_any"),
+    "match_fuzzy_text": ("rhinotape.matchers", "match_fuzzy_text"),
+    "match_header_equals": ("rhinotape.matchers", "match_header_equals"),
+    "match_json_regex": ("rhinotape.matchers", "match_json_regex"),
+    "match_json_subset": ("rhinotape.matchers", "match_json_subset"),
+    "match_last_user_message": ("rhinotape.matchers", "match_last_user_message"),
+    "match_mcp_jsonrpc": ("rhinotape.mcp", "match_mcp_jsonrpc"),
+    "match_method": ("rhinotape.matchers", "match_method"),
+    "match_model": ("rhinotape.matchers", "match_model"),
+    "match_normalized_prompt": ("rhinotape.matchers", "match_normalized_prompt"),
+    "match_path": ("rhinotape.matchers", "match_path"),
+    "match_system_prompt": ("rhinotape.matchers", "match_system_prompt"),
+    "match_token_jaccard": ("rhinotape.matchers", "match_token_jaccard"),
+    "match_user_messages": ("rhinotape.matchers", "match_user_messages"),
+    "match_without_system_prompt": ("rhinotape.matchers", "match_without_system_prompt"),
+    "mine_suite_invariants": ("rhinotape.invariant_miner", "mine_suite_invariants"),
+    "minimize_cassette": ("rhinotape.minimize", "minimize_cassette"),
+    "normalize_dynamic_prompt": ("rhinotape.matchers", "normalize_dynamic_prompt"),
+    "normalize_json_array_order": ("rhinotape.scrubbing", "normalize_json_array_order"),
+    "optimize_cassette_prefix_cache": (
+        "rhinotape.prefix_optimizer",
+        "optimize_cassette_prefix_cache",
+    ),
+    "parse_image_dimensions": ("rhinotape.multimodal", "parse_image_dimensions"),
+    "parse_w3c_traceparent": ("rhinotape.telemetry", "parse_w3c_traceparent"),
+    "parse_wav_duration_seconds": ("rhinotape.audio_audit", "parse_wav_duration_seconds"),
+    "percentile": ("rhinotape.slo", "percentile"),
+    "plan_suite_shards": ("rhinotape.sharding", "plan_suite_shards"),
+    "profile_streams": ("rhinotape.stream_profile", "profile_streams"),
+    "profile_tool_usage": ("rhinotape.tool_profiler", "profile_tool_usage"),
+    "pull_cassettes": ("rhinotape.cas_store", "pull_cassettes"),
+    "push_cassettes": ("rhinotape.cas_store", "push_cassettes"),
+    "redact_body": ("rhinotape.scrubbing", "redact_body"),
+    "redact_text": ("rhinotape.scrubbing", "redact_text"),
+    "rehash_cassette": ("rhinotape.heal", "rehash_cassette"),
+    "render_a2a_markdown": ("rhinotape.a2a_audit", "render_a2a_markdown"),
+    "render_a2a_text": ("rhinotape.a2a_audit", "render_a2a_text"),
+    "render_accessibility_markdown": (
+        "rhinotape.accessibility_audit",
+        "render_accessibility_markdown",
+    ),
+    "render_accessibility_text": ("rhinotape.accessibility_audit", "render_accessibility_text"),
+    "render_agent_memory_markdown": ("rhinotape.agent_memory", "render_agent_memory_markdown"),
+    "render_agent_memory_text": ("rhinotape.agent_memory", "render_agent_memory_text"),
+    "render_agreement_markdown": ("rhinotape.agreement", "render_agreement_markdown"),
+    "render_agreement_text": ("rhinotape.agreement", "render_agreement_text"),
+    "render_api_gateway_markdown": ("rhinotape.api_gateway_audit", "render_api_gateway_markdown"),
+    "render_api_gateway_text": ("rhinotape.api_gateway_audit", "render_api_gateway_text"),
+    "render_ascii_graph": ("rhinotape.graph", "render_ascii_graph"),
+    "render_async_audit_markdown": ("rhinotape.async_lifecycle", "render_async_audit_markdown"),
+    "render_async_audit_text": ("rhinotape.async_lifecycle", "render_async_audit_text"),
+    "render_audio_markdown": ("rhinotape.audio_audit", "render_audio_markdown"),
+    "render_audio_text": ("rhinotape.audio_audit", "render_audio_text"),
+    "render_autoscaling_markdown": ("rhinotape.autoscaling_audit", "render_autoscaling_markdown"),
+    "render_autoscaling_text": ("rhinotape.autoscaling_audit", "render_autoscaling_text"),
+    "render_backup_dr_markdown": ("rhinotape.backup_dr_audit", "render_backup_dr_markdown"),
+    "render_backup_dr_text": ("rhinotape.backup_dr_audit", "render_backup_dr_text"),
+    "render_benchmark_markdown": ("rhinotape.loadtest", "render_benchmark_markdown"),
+    "render_benchmark_text": ("rhinotape.loadtest", "render_benchmark_text"),
+    "render_browser_storage_markdown": (
+        "rhinotape.browser_storage_audit",
+        "render_browser_storage_markdown",
+    ),
+    "render_browser_storage_text": (
+        "rhinotape.browser_storage_audit",
+        "render_browser_storage_text",
+    ),
+    "render_burn_markdown": ("rhinotape.slo_burn", "render_burn_markdown"),
+    "render_burn_text": ("rhinotape.slo_burn", "render_burn_text"),
+    "render_cache_security_markdown": (
+        "rhinotape.cache_security",
+        "render_cache_security_markdown",
+    ),
+    "render_cache_security_text": ("rhinotape.cache_security", "render_cache_security_text"),
+    "render_calendar_markdown": ("rhinotape.calendar_audit", "render_calendar_markdown"),
+    "render_calendar_text": ("rhinotape.calendar_audit", "render_calendar_text"),
+    "render_canary_markdown": ("rhinotape.canary", "render_canary_markdown"),
+    "render_canary_text": ("rhinotape.canary", "render_canary_text"),
+    "render_carbon_markdown": ("rhinotape.sustainability", "render_carbon_markdown"),
+    "render_carbon_text": ("rhinotape.sustainability", "render_carbon_text"),
+    "render_cascade_markdown": ("rhinotape.model_cascade", "render_cascade_markdown"),
+    "render_cascade_text": ("rhinotape.model_cascade", "render_cascade_text"),
+    "render_cassette_textconv": ("rhinotape.semantic_diff", "render_cassette_textconv"),
+    "render_cdn_cache_markdown": ("rhinotape.content_cdn_cache_audit", "render_cdn_cache_markdown"),
+    "render_cdn_cache_text": ("rhinotape.content_cdn_cache_audit", "render_cdn_cache_text"),
+    "render_chargeback_csv": ("rhinotape.chargeback", "render_chargeback_csv"),
+    "render_chargeback_markdown": ("rhinotape.chargeback", "render_chargeback_markdown"),
+    "render_chargeback_text": ("rhinotape.chargeback", "render_chargeback_text"),
+    "render_ci_junit_xml": ("rhinotape.ci_reporters", "render_ci_junit_xml"),
+    "render_cicd_markdown": ("rhinotape.cicd_pipeline_audit", "render_cicd_markdown"),
+    "render_cicd_text": ("rhinotape.cicd_pipeline_audit", "render_cicd_text"),
+    "render_circuit_breaker_markdown": (
+        "rhinotape.circuit_breaker",
+        "render_circuit_breaker_markdown",
+    ),
+    "render_circuit_breaker_text": ("rhinotape.circuit_breaker", "render_circuit_breaker_text"),
+    "render_citations_markdown": ("rhinotape.citations", "render_citations_markdown"),
+    "render_citations_text": ("rhinotape.citations", "render_citations_text"),
+    "render_code_audit_markdown": ("rhinotape.code_audit", "render_code_audit_markdown"),
+    "render_code_audit_text": ("rhinotape.code_audit", "render_code_audit_text"),
+    "render_commerce_markdown": ("rhinotape.commerce_audit", "render_commerce_markdown"),
+    "render_commerce_text": ("rhinotape.commerce_audit", "render_commerce_text"),
+    "render_compaction_markdown": ("rhinotape.compactor", "render_compaction_markdown"),
+    "render_compaction_text": ("rhinotape.compactor", "render_compaction_text"),
+    "render_compare_markdown": ("rhinotape.compare", "render_compare_markdown"),
+    "render_compare_text": ("rhinotape.compare", "render_compare_text"),
+    "render_completeness_markdown": ("rhinotape.completeness", "render_completeness_markdown"),
+    "render_completeness_text": ("rhinotape.completeness", "render_completeness_text"),
+    "render_compliance_markdown": ("rhinotape.compliance", "render_compliance_markdown"),
+    "render_compliance_text": ("rhinotape.compliance", "render_compliance_text"),
+    "render_computer_use_markdown": ("rhinotape.computer_use", "render_computer_use_markdown"),
+    "render_computer_use_text": ("rhinotape.computer_use", "render_computer_use_text"),
+    "render_consistency_markdown": ("rhinotape.consistency", "render_consistency_markdown"),
+    "render_consistency_text": ("rhinotape.consistency", "render_consistency_text"),
+    "render_container_markdown": ("rhinotape.container_image_audit", "render_container_markdown"),
+    "render_container_text": ("rhinotape.container_image_audit", "render_container_text"),
+    "render_context_markdown": ("rhinotape.context_window", "render_context_markdown"),
+    "render_context_text": ("rhinotape.context_window", "render_context_text"),
+    "render_contracts_markdown": ("rhinotape.tool_contracts", "render_contracts_markdown"),
+    "render_contracts_text": ("rhinotape.tool_contracts", "render_contracts_text"),
+    "render_corpus_prune_markdown": ("rhinotape.corpus_minimizer", "render_corpus_prune_markdown"),
+    "render_corpus_prune_text": ("rhinotape.corpus_minimizer", "render_corpus_prune_text"),
+    "render_cot_markdown": ("rhinotape.cot_faithfulness", "render_cot_markdown"),
+    "render_cot_text": ("rhinotape.cot_faithfulness", "render_cot_text"),
+    "render_coverage_markdown": ("rhinotape.coverage", "render_coverage_markdown"),
+    "render_coverage_text": ("rhinotape.coverage", "render_coverage_text"),
+    "render_crescendo_markdown": ("rhinotape.crescendo_audit", "render_crescendo_markdown"),
+    "render_crescendo_text": ("rhinotape.crescendo_audit", "render_crescendo_text"),
+    "render_crm_ticket_markdown": ("rhinotape.crm_ticket_audit", "render_crm_ticket_markdown"),
+    "render_crm_ticket_text": ("rhinotape.crm_ticket_audit", "render_crm_ticket_text"),
+    "render_cron_markdown": ("rhinotape.cron_scheduler_audit", "render_cron_markdown"),
+    "render_cron_text": ("rhinotape.cron_scheduler_audit", "render_cron_text"),
+    "render_data_governance_markdown": (
+        "rhinotape.data_governance_audit",
+        "render_data_governance_markdown",
+    ),
+    "render_data_governance_text": (
+        "rhinotape.data_governance_audit",
+        "render_data_governance_text",
+    ),
+    "render_dataset_audit_markdown": ("rhinotape.dataset_audit", "render_dataset_audit_markdown"),
+    "render_dataset_audit_text": ("rhinotape.dataset_audit", "render_dataset_audit_text"),
+    "render_degeneration_markdown": ("rhinotape.degeneration", "render_degeneration_markdown"),
+    "render_degeneration_text": ("rhinotape.degeneration", "render_degeneration_text"),
+    "render_dependency_markdown": ("rhinotape.dependency_audit", "render_dependency_markdown"),
+    "render_dependency_text": ("rhinotape.dependency_audit", "render_dependency_text"),
+    "render_dns_tls_markdown": ("rhinotape.dns_tls_audit", "render_dns_tls_markdown"),
+    "render_dns_tls_text": ("rhinotape.dns_tls_audit", "render_dns_tls_text"),
+    "render_doctor_markdown": ("rhinotape.doctor", "render_doctor_markdown"),
+    "render_doctor_text": ("rhinotape.doctor", "render_doctor_text"),
+    "render_dotenv_template": ("rhinotape.env_manifest", "render_dotenv_template"),
+    "render_drift_markdown": ("rhinotape.drift", "render_drift_markdown"),
+    "render_drift_text": ("rhinotape.drift", "render_drift_text"),
+    "render_email_markdown": ("rhinotape.email_comms_audit", "render_email_markdown"),
+    "render_email_text": ("rhinotape.email_comms_audit", "render_email_text"),
+    "render_embeddings_markdown": ("rhinotape.embeddings", "render_embeddings_markdown"),
+    "render_embeddings_text": ("rhinotape.embeddings", "render_embeddings_text"),
+    "render_endpoint_mdm_markdown": (
+        "rhinotape.endpoint_mdm_audit",
+        "render_endpoint_mdm_markdown",
+    ),
+    "render_endpoint_mdm_text": ("rhinotape.endpoint_mdm_audit", "render_endpoint_mdm_text"),
+    "render_erp_ledger_markdown": ("rhinotape.erp_ledger_audit", "render_erp_ledger_markdown"),
+    "render_erp_ledger_text": ("rhinotape.erp_ledger_audit", "render_erp_ledger_text"),
+    "render_escalation_markdown": ("rhinotape.escalation_audit", "render_escalation_markdown"),
+    "render_escalation_text": ("rhinotape.escalation_audit", "render_escalation_text"),
+    "render_eval_junit": ("rhinotape.eval_runner", "render_eval_junit"),
+    "render_eval_markdown": ("rhinotape.eval_runner", "render_eval_markdown"),
+    "render_eval_text": ("rhinotape.eval_runner", "render_eval_text"),
+    "render_experiment_markdown": ("rhinotape.experiment", "render_experiment_markdown"),
+    "render_experiment_text": ("rhinotape.experiment", "render_experiment_text"),
+    "render_failover_markdown": ("rhinotape.router_sim", "render_failover_markdown"),
+    "render_failover_text": ("rhinotape.router_sim", "render_failover_text"),
+    "render_fairness_markdown": ("rhinotape.fairness_audit", "render_fairness_markdown"),
+    "render_fairness_text": ("rhinotape.fairness_audit", "render_fairness_text"),
+    "render_feature_flag_markdown": (
+        "rhinotape.feature_flag_audit",
+        "render_feature_flag_markdown",
+    ),
+    "render_feature_flag_text": ("rhinotape.feature_flag_audit", "render_feature_flag_text"),
+    "render_fhir_ehr_markdown": ("rhinotape.fhir_ehr_audit", "render_fhir_ehr_markdown"),
+    "render_fhir_ehr_text": ("rhinotape.fhir_ehr_audit", "render_fhir_ehr_text"),
+    "render_file_ingest_markdown": ("rhinotape.file_ingest_audit", "render_file_ingest_markdown"),
+    "render_file_ingest_text": ("rhinotape.file_ingest_audit", "render_file_ingest_text"),
+    "render_finops_markdown": ("rhinotape.finops", "render_finops_markdown"),
+    "render_finops_text": ("rhinotape.finops", "render_finops_text"),
+    "render_format_safety_markdown": ("rhinotape.render_safety", "render_format_safety_markdown"),
+    "render_format_safety_text": ("rhinotape.render_safety", "render_format_safety_text"),
+    "render_gdpr_markdown": ("rhinotape.gdpr_erasure", "render_gdpr_markdown"),
+    "render_gdpr_text": ("rhinotape.gdpr_erasure", "render_gdpr_text"),
+    "render_git_ops_markdown": ("rhinotape.git_ops_audit", "render_git_ops_markdown"),
+    "render_git_ops_text": ("rhinotape.git_ops_audit", "render_git_ops_text"),
+    "render_gitattributes_snippet": ("rhinotape.git_hooks", "render_gitattributes_snippet"),
+    "render_github_annotations": ("rhinotape.ci_reporters", "render_github_annotations"),
+    "render_github_shard_matrix": ("rhinotape.sharding", "render_github_shard_matrix"),
+    "render_github_step_summary": ("rhinotape.ci_reporters", "render_github_step_summary"),
+    "render_github_workflow_yaml": ("rhinotape.env_manifest", "render_github_workflow_yaml"),
+    "render_gitlab_codequality": ("rhinotape.ci_reporters", "render_gitlab_codequality"),
+    "render_golden_snapshot": ("rhinotape.snapshot", "render_golden_snapshot"),
+    "render_graphql_markdown": ("rhinotape.graphql_audit", "render_graphql_markdown"),
+    "render_graphql_text": ("rhinotape.graphql_audit", "render_graphql_text"),
+    "render_grounding_markdown": ("rhinotape.grounding", "render_grounding_markdown"),
+    "render_grounding_text": ("rhinotape.grounding", "render_grounding_text"),
+    "render_guardrail_tax_markdown": ("rhinotape.guardrail_tax", "render_guardrail_tax_markdown"),
+    "render_guardrail_tax_text": ("rhinotape.guardrail_tax", "render_guardrail_tax_text"),
+    "render_guardrails_markdown": ("rhinotape.guardrails", "render_guardrails_markdown"),
+    "render_guardrails_text": ("rhinotape.guardrails", "render_guardrails_text"),
+    "render_hr_payroll_markdown": ("rhinotape.hr_payroll_audit", "render_hr_payroll_markdown"),
+    "render_hr_payroll_text": ("rhinotape.hr_payroll_audit", "render_hr_payroll_text"),
+    "render_html_report": ("rhinotape.html_report", "render_html_report"),
+    "render_iac_markdown": ("rhinotape.iam_iac_audit", "render_iac_markdown"),
+    "render_iac_text": ("rhinotape.iam_iac_audit", "render_iac_text"),
+    "render_identity_sso_markdown": (
+        "rhinotape.identity_sso_audit",
+        "render_identity_sso_markdown",
+    ),
+    "render_identity_sso_text": ("rhinotape.identity_sso_audit", "render_identity_sso_text"),
+    "render_image_audit_markdown": ("rhinotape.image_audit", "render_image_audit_markdown"),
+    "render_image_audit_text": ("rhinotape.image_audit", "render_image_audit_text"),
+    "render_instruction_hierarchy_markdown": (
+        "rhinotape.instruction_hierarchy",
+        "render_instruction_hierarchy_markdown",
+    ),
+    "render_instruction_hierarchy_text": (
+        "rhinotape.instruction_hierarchy",
+        "render_instruction_hierarchy_text",
+    ),
+    "render_invariants_markdown": ("rhinotape.invariant_miner", "render_invariants_markdown"),
+    "render_invariants_text": ("rhinotape.invariant_miner", "render_invariants_text"),
+    "render_iot_firmware_markdown": (
+        "rhinotape.iot_firmware_audit",
+        "render_iot_firmware_markdown",
+    ),
+    "render_iot_firmware_text": ("rhinotape.iot_firmware_audit", "render_iot_firmware_text"),
+    "render_ip_markdown": ("rhinotape.ip_license_audit", "render_ip_markdown"),
+    "render_ip_text": ("rhinotape.ip_license_audit", "render_ip_text"),
+    "render_legal_hold_markdown": (
+        "rhinotape.legal_hold_ediscovery_audit",
+        "render_legal_hold_markdown",
+    ),
+    "render_legal_hold_text": ("rhinotape.legal_hold_ediscovery_audit", "render_legal_hold_text"),
+    "render_lineage_markdown": ("rhinotape.lineage", "render_lineage_markdown"),
+    "render_lineage_text": ("rhinotape.lineage", "render_lineage_text"),
+    "render_live_console_html": ("rhinotape.server_ui", "render_live_console_html"),
+    "render_locale_markdown": ("rhinotape.locale_audit", "render_locale_markdown"),
+    "render_locale_text": ("rhinotape.locale_audit", "render_locale_text"),
+    "render_logprobs_markdown": ("rhinotape.logprobs", "render_logprobs_markdown"),
+    "render_logprobs_text": ("rhinotape.logprobs", "render_logprobs_text"),
+    "render_mcp_audit_markdown": ("rhinotape.mcp_audit", "render_mcp_audit_markdown"),
+    "render_mcp_audit_text": ("rhinotape.mcp_audit", "render_mcp_audit_text"),
+    "render_mcp_surface_markdown": ("rhinotape.mcp_surface", "render_mcp_surface_markdown"),
+    "render_mcp_surface_text": ("rhinotape.mcp_surface", "render_mcp_surface_text"),
+    "render_memory_check_markdown": ("rhinotape.memory_check", "render_memory_check_markdown"),
+    "render_memory_check_text": ("rhinotape.memory_check", "render_memory_check_text"),
+    "render_mermaid_graph": ("rhinotape.graph", "render_mermaid_graph"),
+    "render_metamorphic_markdown": ("rhinotape.metamorphic", "render_metamorphic_markdown"),
+    "render_metamorphic_text": ("rhinotape.metamorphic", "render_metamorphic_text"),
+    "render_migration_ddl_markdown": (
+        "rhinotape.schema_migration_audit",
+        "render_migration_ddl_markdown",
+    ),
+    "render_migration_ddl_text": ("rhinotape.schema_migration_audit", "render_migration_ddl_text"),
+    "render_mined_pytest_assertions": (
+        "rhinotape.invariant_miner",
+        "render_mined_pytest_assertions",
+    ),
+    "render_mlops_markdown": ("rhinotape.mlops_registry_audit", "render_mlops_markdown"),
+    "render_mlops_text": ("rhinotape.mlops_registry_audit", "render_mlops_text"),
+    "render_mobile_push_markdown": ("rhinotape.mobile_push_audit", "render_mobile_push_markdown"),
+    "render_mobile_push_text": ("rhinotape.mobile_push_audit", "render_mobile_push_text"),
+    "render_moderation_markdown": ("rhinotape.moderation", "render_moderation_markdown"),
+    "render_moderation_text": ("rhinotape.moderation", "render_moderation_text"),
+    "render_multi_agent_markdown": ("rhinotape.multi_agent", "render_multi_agent_markdown"),
+    "render_multi_agent_text": ("rhinotape.multi_agent", "render_multi_agent_text"),
+    "render_network_firewall_markdown": (
+        "rhinotape.network_firewall_audit",
+        "render_network_firewall_markdown",
+    ),
+    "render_network_firewall_text": (
+        "rhinotape.network_firewall_audit",
+        "render_network_firewall_text",
+    ),
+    "render_numeric_markdown": ("rhinotape.numeric_audit", "render_numeric_markdown"),
+    "render_numeric_text": ("rhinotape.numeric_audit", "render_numeric_text"),
+    "render_oauth_markdown": ("rhinotape.oauth_delegation", "render_oauth_markdown"),
+    "render_oauth_text": ("rhinotape.oauth_delegation", "render_oauth_text"),
+    "render_object_storage_markdown": (
+        "rhinotape.object_storage_audit",
+        "render_object_storage_markdown",
+    ),
+    "render_object_storage_text": ("rhinotape.object_storage_audit", "render_object_storage_text"),
+    "render_observability_markdown": (
+        "rhinotape.observability_alert_audit",
+        "render_observability_markdown",
+    ),
+    "render_observability_text": (
+        "rhinotape.observability_alert_audit",
+        "render_observability_text",
+    ),
+    "render_openapi_json": ("rhinotape.openapi_gen", "render_openapi_json"),
+    "render_pagination_markdown": ("rhinotape.pagination_audit", "render_pagination_markdown"),
+    "render_pagination_text": ("rhinotape.pagination_audit", "render_pagination_text"),
+    "render_policy_markdown": ("rhinotape.policy", "render_policy_markdown"),
+    "render_policy_sarif": ("rhinotape.policy", "render_policy_sarif"),
+    "render_policy_text": ("rhinotape.policy", "render_policy_text"),
+    "render_pre_commit_config_yaml": ("rhinotape.git_hooks", "render_pre_commit_config_yaml"),
+    "render_prefix_cache_markdown": ("rhinotape.prefix_optimizer", "render_prefix_cache_markdown"),
+    "render_prefix_cache_text": ("rhinotape.prefix_optimizer", "render_prefix_cache_text"),
+    "render_procurement_markdown": (
+        "rhinotape.contract_procurement_audit",
+        "render_procurement_markdown",
+    ),
+    "render_procurement_text": ("rhinotape.contract_procurement_audit", "render_procurement_text"),
+    "render_promptfoo_yaml": ("rhinotape.eval_bridges", "render_promptfoo_yaml"),
+    "render_prompts_markdown": ("rhinotape.prompts", "render_prompts_markdown"),
+    "render_prompts_text": ("rhinotape.prompts", "render_prompts_text"),
+    "render_quarantine_markdown": ("rhinotape.quarantine", "render_quarantine_markdown"),
+    "render_quarantine_text": ("rhinotape.quarantine", "render_quarantine_text"),
+    "render_queue_pubsub_markdown": (
+        "rhinotape.queue_pubsub_audit",
+        "render_queue_pubsub_markdown",
+    ),
+    "render_queue_pubsub_text": ("rhinotape.queue_pubsub_audit", "render_queue_pubsub_text"),
+    "render_quota_markdown": ("rhinotape.ratelimit", "render_quota_markdown"),
+    "render_quota_text": ("rhinotape.ratelimit", "render_quota_text"),
+    "render_rag_audit_markdown": ("rhinotape.rag_audit", "render_rag_audit_markdown"),
+    "render_rag_audit_text": ("rhinotape.rag_audit", "render_rag_audit_text"),
+    "render_realtime_markdown": ("rhinotape.realtime_audit", "render_realtime_markdown"),
+    "render_realtime_text": ("rhinotape.realtime_audit", "render_realtime_text"),
+    "render_reasoning_markdown": ("rhinotape.reasoning", "render_reasoning_markdown"),
+    "render_reasoning_text": ("rhinotape.reasoning", "render_reasoning_text"),
+    "render_refcheck_markdown": ("rhinotape.refcheck", "render_refcheck_markdown"),
+    "render_refcheck_text": ("rhinotape.refcheck", "render_refcheck_text"),
+    "render_refusal_markdown": ("rhinotape.refusal", "render_refusal_markdown"),
+    "render_refusal_text": ("rhinotape.refusal", "render_refusal_text"),
+    "render_regulated_markdown": ("rhinotape.regulated_advice", "render_regulated_markdown"),
+    "render_regulated_text": ("rhinotape.regulated_advice", "render_regulated_text"),
+    "render_rerank_markdown": ("rhinotape.rerank_audit", "render_rerank_markdown"),
+    "render_rerank_text": ("rhinotape.rerank_audit", "render_rerank_text"),
+    "render_responses_markdown": ("rhinotape.responses_audit", "render_responses_markdown"),
+    "render_responses_text": ("rhinotape.responses_audit", "render_responses_text"),
+    "render_retry_audit_markdown": ("rhinotape.retry_audit", "render_retry_audit_markdown"),
+    "render_retry_audit_text": ("rhinotape.retry_audit", "render_retry_audit_text"),
+    "render_rubric_markdown": ("rhinotape.rubric", "render_rubric_markdown"),
+    "render_rubric_text": ("rhinotape.rubric", "render_rubric_text"),
+    "render_saga_markdown": ("rhinotape.saga_audit", "render_saga_markdown"),
+    "render_saga_text": ("rhinotape.saga_audit", "render_saga_text"),
+    "render_sampling_markdown": ("rhinotape.sampling", "render_sampling_markdown"),
+    "render_sampling_text": ("rhinotape.sampling", "render_sampling_text"),
+    "render_sandbox_markdown": ("rhinotape.sandbox_audit", "render_sandbox_markdown"),
+    "render_sandbox_text": ("rhinotape.sandbox_audit", "render_sandbox_text"),
+    "render_search_index_markdown": (
+        "rhinotape.search_index_audit",
+        "render_search_index_markdown",
+    ),
+    "render_search_index_text": ("rhinotape.search_index_audit", "render_search_index_text"),
+    "render_semantic_diff_markdown": ("rhinotape.semantic_diff", "render_semantic_diff_markdown"),
+    "render_semantic_diff_text": ("rhinotape.semantic_diff", "render_semantic_diff_text"),
+    "render_semcache_markdown": ("rhinotape.semcache", "render_semcache_markdown"),
+    "render_semcache_text": ("rhinotape.semcache", "render_semcache_text"),
+    "render_service_mesh_markdown": (
+        "rhinotape.service_mesh_audit",
+        "render_service_mesh_markdown",
+    ),
+    "render_service_mesh_text": ("rhinotape.service_mesh_audit", "render_service_mesh_text"),
+    "render_shadow_markdown": ("rhinotape.shadow", "render_shadow_markdown"),
+    "render_shadow_text": ("rhinotape.shadow", "render_shadow_text"),
+    "render_shards_markdown": ("rhinotape.sharding", "render_shards_markdown"),
+    "render_shards_text": ("rhinotape.sharding", "render_shards_text"),
+    "render_shield_markdown": ("rhinotape.prompt_shield", "render_shield_markdown"),
+    "render_shield_text": ("rhinotape.prompt_shield", "render_shield_text"),
+    "render_side_effects_markdown": ("rhinotape.side_effects", "render_side_effects_markdown"),
+    "render_side_effects_text": ("rhinotape.side_effects", "render_side_effects_text"),
+    "render_slo_markdown": ("rhinotape.slo", "render_slo_markdown"),
+    "render_slo_text": ("rhinotape.slo", "render_slo_text"),
+    "render_social_publishing_markdown": (
+        "rhinotape.social_publishing_audit",
+        "render_social_publishing_markdown",
+    ),
+    "render_social_publishing_text": (
+        "rhinotape.social_publishing_audit",
+        "render_social_publishing_text",
+    ),
+    "render_sql_audit_markdown": ("rhinotape.sql_audit", "render_sql_audit_markdown"),
+    "render_sql_audit_text": ("rhinotape.sql_audit", "render_sql_audit_text"),
+    "render_stream_profile_markdown": (
+        "rhinotape.stream_profile",
+        "render_stream_profile_markdown",
+    ),
+    "render_stream_profile_text": ("rhinotape.stream_profile", "render_stream_profile_text"),
+    "render_structured_markdown": ("rhinotape.structured_output", "render_structured_markdown"),
+    "render_structured_text": ("rhinotape.structured_output", "render_structured_text"),
+    "render_subscription_markdown": (
+        "rhinotape.billing_subscription_audit",
+        "render_subscription_markdown",
+    ),
+    "render_subscription_text": (
+        "rhinotape.billing_subscription_audit",
+        "render_subscription_text",
+    ),
+    "render_suite_dashboard_html": ("rhinotape.dashboard", "render_suite_dashboard_html"),
+    "render_summary_fidelity_markdown": (
+        "rhinotape.summary_fidelity",
+        "render_summary_fidelity_markdown",
+    ),
+    "render_summary_fidelity_text": ("rhinotape.summary_fidelity", "render_summary_fidelity_text"),
+    "render_supply_chain_markdown": (
+        "rhinotape.supply_chain_logistics_audit",
+        "render_supply_chain_markdown",
+    ),
+    "render_supply_chain_text": (
+        "rhinotape.supply_chain_logistics_audit",
+        "render_supply_chain_text",
+    ),
+    "render_sycophancy_markdown": ("rhinotape.sycophancy", "render_sycophancy_markdown"),
+    "render_sycophancy_text": ("rhinotape.sycophancy", "render_sycophancy_text"),
+    "render_taint_markdown": ("rhinotape.taint", "render_taint_markdown"),
+    "render_taint_text": ("rhinotape.taint", "render_taint_text"),
+    "render_taxonomy_markdown": ("rhinotape.taxonomy", "render_taxonomy_markdown"),
+    "render_taxonomy_text": ("rhinotape.taxonomy", "render_taxonomy_text"),
+    "render_telephony_markdown": ("rhinotape.telephony_audit", "render_telephony_markdown"),
+    "render_telephony_text": ("rhinotape.telephony_audit", "render_telephony_text"),
+    "render_template_hygiene_markdown": (
+        "rhinotape.template_hygiene",
+        "render_template_hygiene_markdown",
+    ),
+    "render_template_hygiene_text": ("rhinotape.template_hygiene", "render_template_hygiene_text"),
+    "render_temporal_grounding_markdown": (
+        "rhinotape.temporal_grounding",
+        "render_temporal_grounding_markdown",
+    ),
+    "render_temporal_grounding_text": (
+        "rhinotape.temporal_grounding",
+        "render_temporal_grounding_text",
+    ),
+    "render_temporal_markdown": ("rhinotape.temporal_contracts", "render_temporal_markdown"),
+    "render_temporal_text": ("rhinotape.temporal_contracts", "render_temporal_text"),
+    "render_token_budget_markdown": ("rhinotape.token_budget", "render_token_budget_markdown"),
+    "render_token_budget_text": ("rhinotape.token_budget", "render_token_budget_text"),
+    "render_tool_catalog_markdown": ("rhinotape.tool_catalog", "render_tool_catalog_markdown"),
+    "render_tool_catalog_text": ("rhinotape.tool_catalog", "render_tool_catalog_text"),
+    "render_tool_dag_markdown": ("rhinotape.tool_dag", "render_tool_dag_markdown"),
+    "render_tool_dag_mermaid": ("rhinotape.tool_dag", "render_tool_dag_mermaid"),
+    "render_tool_dag_text": ("rhinotape.tool_dag", "render_tool_dag_text"),
+    "render_tool_diet_markdown": ("rhinotape.tool_diet", "render_tool_diet_markdown"),
+    "render_tool_diet_text": ("rhinotape.tool_diet", "render_tool_diet_text"),
+    "render_tool_profile_markdown": ("rhinotape.tool_profiler", "render_tool_profile_markdown"),
+    "render_tool_profile_text": ("rhinotape.tool_profiler", "render_tool_profile_text"),
+    "render_trace_markdown": ("rhinotape.trace_continuity", "render_trace_markdown"),
+    "render_trace_text": ("rhinotape.trace_continuity", "render_trace_text"),
+    "render_trajectory_markdown": ("rhinotape.trajectory", "render_trajectory_markdown"),
+    "render_trajectory_text": ("rhinotape.trajectory", "render_trajectory_text"),
+    "render_transport_security_markdown": (
+        "rhinotape.transport_security",
+        "render_transport_security_markdown",
+    ),
+    "render_transport_security_text": (
+        "rhinotape.transport_security",
+        "render_transport_security_text",
+    ),
+    "render_unicode_markdown": ("rhinotape.unicode_audit", "render_unicode_markdown"),
+    "render_unicode_text": ("rhinotape.unicode_audit", "render_unicode_text"),
+    "render_vault_kms_markdown": ("rhinotape.vault_kms_audit", "render_vault_kms_markdown"),
+    "render_vault_kms_text": ("rhinotape.vault_kms_audit", "render_vault_kms_text"),
+    "render_vector_markdown": ("rhinotape.vector_store_audit", "render_vector_markdown"),
+    "render_vector_text": ("rhinotape.vector_store_audit", "render_vector_text"),
+    "render_verify_sarif": ("rhinotape.sarif", "render_verify_sarif"),
+    "render_web_search_markdown": ("rhinotape.web_search_audit", "render_web_search_markdown"),
+    "render_web_search_text": ("rhinotape.web_search_audit", "render_web_search_text"),
+    "render_webhook_markdown": ("rhinotape.webhook_audit", "render_webhook_markdown"),
+    "render_webhook_text": ("rhinotape.webhook_audit", "render_webhook_text"),
+    "render_zdr_markdown": ("rhinotape.zdr_audit", "render_zdr_markdown"),
+    "render_zdr_text": ("rhinotape.zdr_audit", "render_zdr_text"),
+    "repair_json_text": ("rhinotape.structured_output", "repair_json_text"),
+    "replace_response": ("rhinotape.session", "replace_response"),
+    "require_session": ("rhinotape.integrations", "require_session"),
+    "resolve_context_window": ("rhinotape.context_window", "resolve_context_window"),
+    "resolve_encryption_key": ("rhinotape.crypto", "resolve_encryption_key"),
+    "resolve_model_price": ("rhinotape.pricing", "resolve_model_price"),
+    "resolve_pii_patterns": ("rhinotape.scrubbing", "resolve_pii_patterns"),
+    "resolve_signing_key": ("rhinotape.crypto", "resolve_signing_key"),
+    "rewrite_mcp_interaction_id": ("rhinotape.mcp", "rewrite_mcp_interaction_id"),
+    "rule_always_followed_by": ("rhinotape.temporal_contracts", "rule_always_followed_by"),
+    "rule_at_most_once": ("rhinotape.temporal_contracts", "rule_at_most_once"),
+    "rule_eventually": ("rhinotape.temporal_contracts", "rule_eventually"),
+    "rule_never_after": ("rhinotape.temporal_contracts", "rule_never_after"),
+    "rule_requires_before": ("rhinotape.temporal_contracts", "rule_requires_before"),
+    "run_doctor": ("rhinotape.doctor", "run_doctor"),
+    "run_eval_suite": ("rhinotape.eval_runner", "run_eval_suite"),
+    "run_replay_benchmark": ("rhinotape.loadtest", "run_replay_benchmark"),
+    "run_shadow_replay": ("rhinotape.shadow", "run_shadow_replay"),
+    "scan_guardrails": ("rhinotape.guardrails", "scan_guardrails"),
+    "scan_prompt_shield": ("rhinotape.prompt_shield", "scan_prompt_shield"),
+    "search_cassettes": ("rhinotape.sqlite_store", "search_cassettes"),
+    "select_minimal_corpus": ("rhinotape.corpus_minimizer", "select_minimal_corpus"),
+    "select_shard_files": ("rhinotape.sharding", "select_shard_files"),
+    "sign_s3_request": ("rhinotape.cas_store", "sign_s3_request"),
+    "simulate_circuit_breaker": ("rhinotape.circuit_breaker", "simulate_circuit_breaker"),
+    "simulate_model_cascade": ("rhinotape.model_cascade", "simulate_model_cascade"),
+    "simulate_provider_outage": ("rhinotape.router_sim", "simulate_provider_outage"),
+    "simulate_quota": ("rhinotape.ratelimit", "simulate_quota"),
+    "simulate_semantic_cache": ("rhinotape.semcache", "simulate_semantic_cache"),
+    "slim_cassette_tool_outputs": ("rhinotape.tool_diet", "slim_cassette_tool_outputs"),
+    "sse_chunks_to_eventstream_bytes": ("rhinotape.eventstream", "sse_chunks_to_eventstream_bytes"),
+    "stamp_cassette_lineage": ("rhinotape.lineage", "stamp_cassette_lineage"),
+    "summarize_json_diff": ("rhinotape.scrubbing", "summarize_json_diff"),
+    "summarize_ws_realtime": ("rhinotape.websocket_tape", "summarize_ws_realtime"),
+    "synthesize_cassette_from_schema": ("rhinotape.synth", "synthesize_cassette_from_schema"),
+    "synthesize_json_value": ("rhinotape.synth", "synthesize_json_value"),
+    "tape": ("rhinotape.session", "tape"),
+    "tape_from_env": ("rhinotape.integrations", "tape_from_env"),
+    "transpile_cassette": ("rhinotape.transpile", "transpile_cassette"),
+    "transpile_interaction": ("rhinotape.transpile", "transpile_interaction"),
+    "truncate_stream": ("rhinotape.chaos", "truncate_stream"),
+    "use_tape": ("rhinotape.session", "use_tape"),
+    "validate_json_schema": ("rhinotape.jsonschema_validator", "validate_json_schema"),
+    "validate_staged_cassettes": ("rhinotape.git_hooks", "validate_staged_cassettes"),
+    "validate_tool_contracts": ("rhinotape.tool_contracts", "validate_tool_contracts"),
+    "verify_bundle": ("rhinotape.bundle", "verify_bundle"),
+    "verify_cassette_lineage": ("rhinotape.lineage", "verify_cassette_lineage"),
+    "verify_citations": ("rhinotape.citations", "verify_citations"),
+    "verify_conversation_memory": ("rhinotape.memory_check", "verify_conversation_memory"),
+    "verify_grounding": ("rhinotape.grounding", "verify_grounding"),
+    "verify_metamorphic_relation": ("rhinotape.metamorphic", "verify_metamorphic_relation"),
+    "verify_temporal_contracts": ("rhinotape.temporal_contracts", "verify_temporal_contracts"),
+    "welch_t_test": ("rhinotape.experiment", "welch_t_test"),
+    "wrap_botocore_client": ("rhinotape.bedrock_adapter", "wrap_botocore_client"),
+    "write_lockfile": ("rhinotape.cas_store", "write_lockfile"),
+    "ws_tape": ("rhinotape.websocket_tape", "ws_tape"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _EXPORT_MAP.get(name)
+    if target is not None:
+        module_name, attr_name = target
+        module = importlib.import_module(module_name)
+        value = getattr(module, attr_name)
+        globals()[name] = value
+        return value
+    if name.isidentifier() and not (name.startswith("__") and name.endswith("__")):
+        submodule_name = f"{__name__}.{name}"
+        try:
+            spec = importlib.util.find_spec(submodule_name)
+        except (ModuleNotFoundError, ValueError):
+            spec = None
+        if spec is not None:
+            submodule = importlib.import_module(submodule_name)
+            globals()[name] = submodule
+            return submodule
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
