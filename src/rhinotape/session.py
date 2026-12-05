@@ -20,7 +20,7 @@ import zlib
 from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
@@ -29,7 +29,6 @@ import rhinotape.cassette as _cassette_mod
 from rhinotape._filelock import advisory_file_lock
 from rhinotape._version import __version__
 from rhinotape.aiohttp_adapter import acquire_aiohttp_patch, release_aiohttp_patch
-from rhinotape.bedrock_adapter import acquire_botocore_patch, release_botocore_patch
 from rhinotape.cassette import Cassette, _validate_fork_at, _validate_fork_output_path
 from rhinotape.eventstream import (
     EVENTSTREAM_CONTENT_TYPE,
@@ -37,19 +36,6 @@ from rhinotape.eventstream import (
     eventstream_bytes_to_sse_chunks,
     sse_chunks_to_eventstream_bytes,
     sse_chunks_to_eventstream_frames,
-)
-from rhinotape.heal import find_heal_candidate
-from rhinotape.jsonschema_validator import (
-    extract_declared_response_schema,
-    load_json_schema,
-    validate_json_schema,
-)
-from rhinotape.mcp import (
-    MCPToolCall,
-    _match_arguments_subset,
-    _mcp_request_has_error_response,
-    extract_mcp_tool_calls,
-    rewrite_mcp_interaction_id,
 )
 from rhinotape.models import (
     Interaction,
@@ -84,9 +70,11 @@ from rhinotape.scrubbing import (
     scrub_url,
     validate_match_on,
 )
-from rhinotape.sdk_adapters import InstrumentedClientHandle, instrument_sdk_client
 from rhinotape.stores import CassetteStore
-from rhinotape.urllib_adapter import acquire_urllib_patch, release_urllib_patch
+
+if TYPE_CHECKING:
+    from rhinotape.mcp import MCPToolCall
+    from rhinotape.sdk_adapters import InstrumentedClientHandle
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -1383,8 +1371,12 @@ class TapeSession:
             if self.patch_aiohttp:
                 self._aiohttp_patch_acquired = acquire_aiohttp_patch(_active_session.get)
             if self.patch_urllib:
+                from rhinotape.urllib_adapter import acquire_urllib_patch
+
                 self._urllib_patch_acquired = acquire_urllib_patch(_active_session.get)
             if self.patch_botocore:
+                from rhinotape.bedrock_adapter import acquire_botocore_patch
+
                 self._botocore_patch_acquired = acquire_botocore_patch(_active_session.get)
         except Exception:
             self._uninstall_httpx_patch()
@@ -1408,11 +1400,15 @@ class TapeSession:
                 finally:
                     try:
                         if self._urllib_patch_acquired:
+                            from rhinotape.urllib_adapter import release_urllib_patch
+
                             release_urllib_patch()
                             self._urllib_patch_acquired = False
                     finally:
                         try:
                             if self._botocore_patch_acquired:
+                                from rhinotape.bedrock_adapter import release_botocore_patch
+
                                 release_botocore_patch()
                                 self._botocore_patch_acquired = False
                         finally:
@@ -1744,6 +1740,7 @@ class TapeSession:
                         self._all_loaded_requests,
                         ignore_fields=self.ignore_fields,
                         ignore_query_params=self.ignore_query_params,
+                        closest=closest,
                     )
                     raise UnmatchedRequestError(
                         f"No recorded interaction matched custom_matcher for "
@@ -1761,6 +1758,8 @@ class TapeSession:
                     and self.heal
                     and recorded_req.fingerprint not in self._known_fingerprints
                 ):
+                    from rhinotape.heal import find_heal_candidate
+
                     unconsumed: list[tuple[int, Interaction]] = []
                     for cand_q in self._replay_queues.values():
                         for cand_idx, cand_inter in cand_q:
@@ -1816,6 +1815,7 @@ class TapeSession:
                             self._all_loaded_requests,
                             ignore_fields=self.ignore_fields,
                             ignore_query_params=self.ignore_query_params,
+                            closest=closest,
                         )
                         raise UnmatchedRequestError(
                             f"No recorded interaction matches {recorded_req.method} "
@@ -1846,6 +1846,8 @@ class TapeSession:
                 and orig_interaction.request.body.get("jsonrpc") == "2.0"
                 and recorded_req.body.get("id") != orig_interaction.request.body.get("id")
             ):
+                from rhinotape.mcp import rewrite_mcp_interaction_id
+
                 orig_interaction = rewrite_mcp_interaction_id(
                     orig_interaction, recorded_req.body["id"]
                 )
@@ -1863,7 +1865,7 @@ class TapeSession:
                 self.on_interaction(orig_interaction, False)
             return orig_interaction, False
 
-        interaction = orig_interaction
+        interaction = copy.deepcopy(orig_interaction)
         try:
             transformed = on_replay_cb(interaction, call_idx)
             if transformed is not None:
@@ -2577,6 +2579,8 @@ class TapeSession:
     @property
     def mcp_tool_calls(self) -> tuple[MCPToolCall, ...]:
         """Normalized MCP JSON-RPC 2.0 `tools/call` invocations observed in this session."""
+        from rhinotape.mcp import extract_mcp_tool_calls
+
         return extract_mcp_tool_calls(self.interactions)
 
     @property
@@ -2849,11 +2853,12 @@ class TapeSession:
         for tc in matching_calls:
             if not isinstance(tc.arguments, dict):
                 continue
-            matches = (
-                tc.arguments == expected
-                if exact
-                else _match_arguments_subset(tc.arguments, expected)
-            )
+            if exact:
+                matches = tc.arguments == expected
+            else:
+                from rhinotape.mcp import _match_arguments_subset
+
+                matches = _match_arguments_subset(tc.arguments, expected)
             if matches:
                 return
         observed = [tc.arguments for tc in matching_calls]
@@ -3023,6 +3028,12 @@ class TapeSession:
         check_formats: bool = False,
     ) -> Any:
         """Assert that an LLM JSON response matches a JSON Schema (or declared request schema)."""
+        from rhinotape.jsonschema_validator import (
+            extract_declared_response_schema,
+            load_json_schema,
+            validate_json_schema,
+        )
+
         parsed = self.assert_json_output(call_index=call_index)
         target = self.interactions[call_index]
         if schema is None:
@@ -3053,6 +3064,8 @@ class TapeSession:
         check_formats: bool = False,
     ) -> list[dict[str, Any]]:
         """Assert that every call to `tool_name` passes arguments matching `schema`."""
+        from rhinotape.jsonschema_validator import load_json_schema, validate_json_schema
+
         resolved_schema = load_json_schema(schema)
         matching_calls = [tc for tc in self.tool_calls if tc.name == tool_name]
         if not matching_calls:
@@ -3346,6 +3359,8 @@ class TapeSession:
         calls = self.mcp_tool_calls
         named = [tc for tc in calls if tc.name == name]
         if arguments_subset is not None:
+            from rhinotape.mcp import _match_arguments_subset
+
             matched = [
                 tc for tc in named if _match_arguments_subset(tc.arguments, arguments_subset)
             ]
@@ -3387,6 +3402,8 @@ class TapeSession:
             raise TapeAssertionError(
                 f"Expected no MCP tool errors, but observed: {'; '.join(bad_tools)}."
             )
+        from rhinotape.mcp import _mcp_request_has_error_response
+
         rpc_errs = [
             f"call[{idx}] {i.request.url}"
             for idx, i in enumerate(self.interactions)
@@ -3448,6 +3465,8 @@ class TapeSession:
 
     def instrument(self, client: Any) -> InstrumentedClientHandle:
         """Instrument a specific httpx or duck-typed LLM SDK client for this session."""
+        from rhinotape.sdk_adapters import instrument_sdk_client
+
         handle = instrument_sdk_client(client, self)
         with self._lock:
             self._instrumented_handles.append(handle)

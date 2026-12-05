@@ -8,6 +8,7 @@ import difflib
 import fnmatch
 import functools
 import hashlib
+import heapq
 import json
 import math
 import re
@@ -715,6 +716,133 @@ def summarize_json_diff(recorded_body: Any, incoming_body: Any, *, max_paths: in
     return out
 
 
+_CANDIDATE_NARROW_THRESHOLD = 24
+_CANDIDATE_PRERANK_THRESHOLD = 32
+_CANDIDATE_PRERANK_TOP_K = 24
+_DIFF_PREVIEW_SAMPLE_CHARS = 1024
+_DIFF_TOKEN_TRANS = str.maketrans({ch: " " for ch in "{}[](),:\"'?!#;/\\=_-*"})
+
+
+def _fast_preview_str(
+    req: RecordedRequest,
+    fields_tuple: tuple[str, ...],
+    qparams_tuple: tuple[str, ...],
+) -> str:
+    url = scrub_url(req.url, ignore_query_params=qparams_tuple) if qparams_tuple else req.url
+    body = strip_ignored_fields(req.body, fields_tuple) if fields_tuple else req.body
+    body_repr = "" if body is None else str(body)
+    return f"{req.method.upper()} {url}\n{body_repr}"
+
+
+def _preview_tokens(text: str) -> set[str]:
+    if len(text) > _DIFF_PREVIEW_SAMPLE_CHARS * 2:
+        sampled = f"{text[:_DIFF_PREVIEW_SAMPLE_CHARS]} {text[-_DIFF_PREVIEW_SAMPLE_CHARS:]}"
+    else:
+        sampled = text
+    tokens = set(sampled.translate(_DIFF_TOKEN_TRANS).split())
+    for tok in list(tokens):
+        if len(tok) > 12:
+            tokens.add(tok[:6])
+            tokens.add(tok[-6:])
+    return tokens
+
+
+def _narrow_and_prerank_candidates(
+    incoming: RecordedRequest,
+    candidates: Sequence[RecordedRequest],
+    *,
+    fields_tuple: tuple[str, ...],
+    qparams_tuple: tuple[str, ...],
+) -> Sequence[RecordedRequest]:
+    if len(candidates) <= _CANDIDATE_NARROW_THRESHOLD:
+        return candidates
+
+    inc_method = incoming.method.upper()
+    inc_path = urlsplit(incoming.url).path
+    same_endpoint = [
+        c for c in candidates if c.method.upper() == inc_method and urlsplit(c.url).path == inc_path
+    ]
+    if same_endpoint:
+        pool: Sequence[RecordedRequest] = same_endpoint
+    else:
+        same_method = [c for c in candidates if c.method.upper() == inc_method]
+        pool = same_method if same_method else candidates
+
+    if len(pool) <= _CANDIDATE_PRERANK_THRESHOLD:
+        return pool
+
+    inc_preview = _fast_preview_str(incoming, fields_tuple, qparams_tuple)
+    inc_len = len(inc_preview)
+    inc_tokens = _preview_tokens(inc_preview)
+
+    def _rank_key(idx: int) -> tuple[float, int]:
+        cand_preview = _fast_preview_str(pool[idx], fields_tuple, qparams_tuple)
+        cand_len = len(cand_preview)
+        total_len = cand_len + inc_len
+        len_sim = (2.0 * min(cand_len, inc_len) / total_len) if total_len else 1.0
+        if not inc_tokens:
+            score = len_sim
+        else:
+            cand_tokens = _preview_tokens(cand_preview)
+            if not cand_tokens:
+                score = len_sim * 0.25
+            else:
+                inter = len(inc_tokens & cand_tokens)
+                union = len(inc_tokens) + len(cand_tokens) - inter
+                tok_sim = inter / union if union else 1.0
+                score = 0.75 * tok_sim + 0.25 * len_sim
+        # Negative idx preserves earlier-candidate tie-breaking matching max() semantics.
+        return (score, -idx)
+
+    top_indices = heapq.nlargest(_CANDIDATE_PRERANK_TOP_K, range(len(pool)), key=_rank_key)
+    return [pool[i] for i in top_indices]
+
+
+def _select_closest_with_lines(
+    incoming: RecordedRequest,
+    incoming_lines: list[str],
+    candidates: Sequence[RecordedRequest],
+    *,
+    fields_tuple: tuple[str, ...],
+    qparams_tuple: tuple[str, ...],
+) -> tuple[RecordedRequest, list[str]]:
+    pool = _narrow_and_prerank_candidates(
+        incoming,
+        candidates,
+        fields_tuple=fields_tuple,
+        qparams_tuple=qparams_tuple,
+    )
+    incoming_text = "\n".join(incoming_lines)
+    sm = difflib.SequenceMatcher(None, "", incoming_text)
+    best_ratio = -1.0
+    best_candidate = pool[0]
+    best_lines: list[str] | None = None
+
+    for cand in pool:
+        cand_lines = _render_request_for_diff(
+            cand, ignore_fields=fields_tuple, ignore_query_params=qparams_tuple
+        )
+        sm.set_seq1("\n".join(cand_lines))
+        if best_ratio >= 0.0:
+            if sm.real_quick_ratio() <= best_ratio:
+                continue
+            if sm.quick_ratio() <= best_ratio:
+                continue
+        ratio = sm.ratio()
+        if ratio > best_ratio:
+            best_ratio = ratio
+            best_candidate = cand
+            best_lines = cand_lines
+            if best_ratio >= 1.0:
+                break
+
+    if best_lines is None:
+        best_lines = _render_request_for_diff(
+            best_candidate, ignore_fields=fields_tuple, ignore_query_params=qparams_tuple
+        )
+    return best_candidate, best_lines
+
+
 def find_closest_request(
     incoming: RecordedRequest,
     candidates: Sequence[RecordedRequest],
@@ -725,23 +853,19 @@ def find_closest_request(
     """Return the recorded candidate request most similar to `incoming`."""
     if not candidates:
         return None
-    incoming_text = "\n".join(
-        _render_request_for_diff(
-            incoming, ignore_fields=ignore_fields, ignore_query_params=ignore_query_params
-        )
+    fields_tuple = tuple(f.strip() for f in ignore_fields if f.strip())
+    qparams_tuple = tuple(ignore_query_params)
+    incoming_lines = _render_request_for_diff(
+        incoming, ignore_fields=fields_tuple, ignore_query_params=qparams_tuple
     )
-    return max(
+    best_candidate, _ = _select_closest_with_lines(
+        incoming,
+        incoming_lines,
         candidates,
-        key=lambda c: difflib.SequenceMatcher(
-            None,
-            "\n".join(
-                _render_request_for_diff(
-                    c, ignore_fields=ignore_fields, ignore_query_params=ignore_query_params
-                )
-            ),
-            incoming_text,
-        ).ratio(),
+        fields_tuple=fields_tuple,
+        qparams_tuple=qparams_tuple,
     )
+    return best_candidate
 
 
 def format_request_diff(
@@ -751,30 +875,33 @@ def format_request_diff(
     ignore_fields: Iterable[str] = (),
     ignore_query_params: Iterable[str] = (),
     max_lines: int = 40,
+    closest: RecordedRequest | None = None,
 ) -> str:
     """Format a compact semantic summary + unified diff against the closest recorded request."""
-    if not candidates:
+    if closest is None and not candidates:
         return "(cassette contains no recorded requests)"
 
+    fields_tuple = tuple(f.strip() for f in ignore_fields if f.strip())
+    qparams_tuple = tuple(ignore_query_params)
     incoming_lines = _render_request_for_diff(
-        incoming, ignore_fields=ignore_fields, ignore_query_params=ignore_query_params
+        incoming, ignore_fields=fields_tuple, ignore_query_params=qparams_tuple
     )
-    incoming_text = "\n".join(incoming_lines)
 
-    best_candidate, recorded_lines = max(
-        (
-            (
-                c,
-                _render_request_for_diff(
-                    c, ignore_fields=ignore_fields, ignore_query_params=ignore_query_params
-                ),
-            )
-            for c in candidates
-        ),
-        key=lambda pair: difflib.SequenceMatcher(None, "\n".join(pair[1]), incoming_text).ratio(),
-    )
-    rec_body = strip_ignored_fields(best_candidate.body, ignore_fields)
-    inc_body = strip_ignored_fields(incoming.body, ignore_fields)
+    if closest is not None:
+        best_candidate = closest
+        recorded_lines = _render_request_for_diff(
+            closest, ignore_fields=fields_tuple, ignore_query_params=qparams_tuple
+        )
+    else:
+        best_candidate, recorded_lines = _select_closest_with_lines(
+            incoming,
+            incoming_lines,
+            candidates,
+            fields_tuple=fields_tuple,
+            qparams_tuple=qparams_tuple,
+        )
+    rec_body = strip_ignored_fields(best_candidate.body, fields_tuple)
+    inc_body = strip_ignored_fields(incoming.body, fields_tuple)
     changed_paths = summarize_json_diff(rec_body, inc_body)
 
     diff_lines = list(
