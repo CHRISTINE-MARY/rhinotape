@@ -368,6 +368,7 @@ class TapeReplayServer:
         self.ignore_json_array_order = tuple(ignore_json_array_order)
         self.match_on = validate_match_on(match_on)
         self.match_headers = tuple(h.lower().strip() for h in match_headers if h.strip())
+        self._needs_headers_for_fp = ("headers" in self.match_on) or bool(self.match_headers)
         self.extra_sensitive_headers = tuple(extra_sensitive_headers)
         self._compiled_sensitive_headers = compile_sensitive_headers(self.extra_sensitive_headers)
         self.extra_sensitive_query_params = tuple(extra_sensitive_query_params)
@@ -376,6 +377,12 @@ class TapeReplayServer:
         self.redact_pii = redact_pii
         self.redact_url_patterns = tuple(redact_url_patterns)
         self._compiled_url_patterns = compile_patterns(self.redact_url_patterns)
+        self._needs_url_scrub_for_fp = (
+            ("url" in self.match_on)
+            or ("query" in self.match_on)
+            or ("host" in self.match_on)
+            or bool(self._compiled_url_patterns)
+        )
         self._compiled_redact_patterns = (
             *compile_patterns(self.redact_patterns),
             *resolve_pii_patterns(redact_pii),
@@ -403,6 +410,8 @@ class TapeReplayServer:
         self._save_lock = threading.Lock()
         self._queues: dict[str, deque[tuple[int, Interaction]]] = defaultdict(deque)
         self._initial_interactions: list[Interaction] = []
+        self._initial_fps: list[str] = []
+        self._encoded_resp_cache: dict[int, tuple[RecordedResponse, bytes]] = {}
         self._recording_source_indices: range | None = None
         self._existing_metadata: dict[str, Any] = {}
         self._recorded: list[Interaction] = []
@@ -410,6 +419,7 @@ class TapeReplayServer:
         self._consumed_indices: set[int] = set()
         self._fork_source_ref = ""
         self._fork_source_prefix: list[Interaction] = []
+        self._fork_source_fps: list[str] = []
         self._fork_source_metadata: dict[str, Any] = {}
         self._fork_replayed_prefix: list[Interaction] = []
         self._fork_in_place = False
@@ -436,13 +446,19 @@ class TapeReplayServer:
         self._configure_source(source, self.mode, apply_fork=self.fork_at is not None)
 
     def _compute_interaction_fp(self, inter: Interaction) -> str:
-        clean_inter_url = scrub_url(
-            inter.request.url,
-            self.extra_sensitive_query_params,
-            redact_url_patterns=self._compiled_url_patterns,
+        clean_inter_url = (
+            scrub_url(
+                inter.request.url,
+                self.extra_sensitive_query_params,
+                redact_url_patterns=self._compiled_url_patterns,
+            )
+            if self._needs_url_scrub_for_fp
+            else inter.request.url
         )
-        clean_inter_headers = scrub_headers(
-            inter.request.headers, compiled=self._compiled_sensitive_headers
+        clean_inter_headers = (
+            scrub_headers(inter.request.headers, compiled=self._compiled_sensitive_headers)
+            if self._needs_headers_for_fp
+            else None
         )
         return fingerprint_request(
             inter.request.method,
@@ -456,10 +472,15 @@ class TapeReplayServer:
             match_headers=self.match_headers,
         )
 
-    def _rebuild_queues_locked(self) -> None:
+    def _rebuild_queues_locked(self, *, recompute_fps: bool = True) -> None:
         self._queues.clear()
-        for idx, inter in enumerate(self._initial_interactions):
-            fp = self._compute_interaction_fp(inter)
+        if recompute_fps or len(self._initial_fps) != len(self._initial_interactions):
+            self._initial_fps = [
+                self._compute_interaction_fp(inter) for inter in self._initial_interactions
+            ]
+        for idx, (fp, inter) in enumerate(
+            zip(self._initial_fps, self._initial_interactions, strict=True)
+        ):
             self._queues[fp].append((idx, inter))
         self._loaded_count = len(self._initial_interactions)
 
@@ -633,6 +654,7 @@ class TapeReplayServer:
                 self.fork_output = None
                 self._fork_source_ref = ""
                 self._fork_source_prefix.clear()
+                self._fork_source_fps.clear()
                 self._fork_source_metadata.clear()
                 self._fork_in_place = False
             else:
@@ -644,6 +666,7 @@ class TapeReplayServer:
             self.mode = mode
             self._active_cassette_path = active_path
             self._initial_interactions = initial
+            self._encoded_resp_cache.clear()
             self._recording_source_indices = recording_source_indices
             self._existing_metadata = existing_meta
             self._recorded.clear()
@@ -654,7 +677,9 @@ class TapeReplayServer:
             self._is_replaying = is_replaying
             self._is_recording = is_recording
             self._dirty = False
-            self._rebuild_queues_locked()
+            self._rebuild_queues_locked(recompute_fps=True)
+            if apply_fork:
+                self._fork_source_fps = list(self._initial_fps)
 
     def _resolve_route_target(self, req_path: str) -> tuple[str | None, str]:
         for prefix, upstream in self._sorted_routes:
@@ -721,7 +746,13 @@ class TapeReplayServer:
                 redact_fields=self.redact_fields,
                 redact_patterns=self._compiled_redact_patterns,
             )
-        synthetic_url = self._build_scrubbed_synthetic_url(path)
+        if self._needs_url_scrub_for_fp:
+            synthetic_url = self._build_scrubbed_synthetic_url(path)
+        else:
+            req_path, _req_query = _extract_path_and_query(path)
+            routed_upstream, stripped_path = self._resolve_route_target(req_path)
+            effective_path = self._join_upstream_path(stripped_path, routed_upstream)
+            synthetic_url = f"http://localhost{effective_path}"
         return fingerprint_request(
             method,
             synthetic_url,
@@ -1093,33 +1124,45 @@ class TapeReplayServer:
         )
 
         with self._lock:
+            recompute_fps = False
             if self.fork_at is not None:
                 self._initial_interactions = copy.deepcopy(self._fork_source_prefix)
+                self._initial_fps = list(self._fork_source_fps)
+                self._encoded_resp_cache.clear()
                 self._existing_metadata = copy.deepcopy(self._fork_source_metadata)
                 self._fork_replayed_prefix.clear()
                 self._is_replaying = self.fork_at > 0
                 self._is_recording = True
             elif reloaded_cassette is not None:
+                self._encoded_resp_cache.clear()
                 if self._recording_source_indices is not None:
                     # Keep the other directory tapes available after resetting replay.
-                    initial = [
-                        interaction
-                        for index, interaction in enumerate(self._initial_interactions)
-                        if index not in self._recording_source_indices
-                    ]
+                    initial: list[Interaction] = []
+                    initial_fps: list[str] = []
+                    for index, (interaction, fp) in enumerate(
+                        zip(self._initial_interactions, self._initial_fps, strict=True)
+                    ):
+                        if index not in self._recording_source_indices:
+                            initial.append(interaction)
+                            initial_fps.append(fp)
                     start = self._recording_source_indices.start
-                    initial[start:start] = reloaded_cassette.interactions
-                    self._recording_source_indices = range(
-                        start, start + len(reloaded_cassette.interactions)
-                    )
+                    reloaded_inters = list(reloaded_cassette.interactions)
+                    reloaded_fps = [self._compute_interaction_fp(i) for i in reloaded_inters]
+                    initial[start:start] = reloaded_inters
+                    initial_fps[start:start] = reloaded_fps
+                    self._recording_source_indices = range(start, start + len(reloaded_inters))
                     self._initial_interactions = initial
+                    self._initial_fps = initial_fps
                 else:
                     self._initial_interactions = list(reloaded_cassette.interactions)
                     self._existing_metadata = dict(reloaded_cassette.metadata)
+                    recompute_fps = True
                 self._is_replaying = True
                 self._is_recording = self.mode is TapeMode.NEW_EPISODES
             elif self.mode is TapeMode.RECORD:
                 self._initial_interactions = []
+                self._initial_fps = []
+                self._encoded_resp_cache.clear()
                 self._is_replaying = False
                 self._is_recording = True
             self._recorded.clear()
@@ -1128,7 +1171,7 @@ class TapeReplayServer:
             self._served_count = 0
             self._unmatched_count = 0
             self._dirty = False
-            self._rebuild_queues_locked()
+            self._rebuild_queues_locked(recompute_fps=recompute_fps)
             loaded_after = self._loaded_count
         self._publish_event("reset", {"type": "reset", "loaded_interactions": loaded_after})
         return {"status": "reset", "loaded_interactions": loaded_after}
@@ -1421,16 +1464,23 @@ class TapeReplayServer:
         with self._lock:
             if index < 0 or index >= len(self._initial_interactions):
                 return 404, {"error": "interaction_not_found", "index": index}
+            old_resp = self._initial_interactions[index].response
+            self._encoded_resp_cache.pop(id(old_resp), None)
             self._initial_interactions[index] = patched
-            fp = self._compute_interaction_fp(patched)
+            fp = (
+                self._initial_fps[index]
+                if index < len(self._initial_fps)
+                else self._compute_interaction_fp(patched)
+            )
+            q = self._queues[fp]
             found_in_queue = False
-            for q in self._queues.values():
-                for pos, (orig_idx, _old_inter) in enumerate(q):
-                    if orig_idx == index:
-                        q[pos] = (orig_idx, patched)
-                        found_in_queue = True
+            for pos, (orig_idx, _old_inter) in enumerate(q):
+                if orig_idx == index:
+                    q[pos] = (orig_idx, patched)
+                    found_in_queue = True
+                    break
             if not found_in_queue:
-                self._queues[fp].append((index, patched))
+                q.append((index, patched))
                 self._consumed_indices.discard(index)
 
         serialized = _serialize_interaction_detail(patched, index=index)
@@ -2333,8 +2383,12 @@ class TapeReplayServer:
                     if sw_err is not None:
                         self._send_json(sw_code, sw_err)
                         return
-                clean_headers = scrub_headers(
-                    self.headers.items(), compiled=server_ref._compiled_sensitive_headers
+                clean_headers: dict[str, str] | None = (
+                    scrub_headers(
+                        self.headers.items(), compiled=server_ref._compiled_sensitive_headers
+                    )
+                    if server_ref._needs_headers_for_fp
+                    else None
                 )
 
                 chaos_act = server_ref._sample_chaos_action()
@@ -2346,6 +2400,10 @@ class TapeReplayServer:
 
                 chaos_fail_status: int | None = chaos_act.get("fail_status")
                 if chaos_act.get("enabled") and chaos_fail_status is not None:
+                    if clean_headers is None:
+                        clean_headers = scrub_headers(
+                            self.headers.items(), compiled=server_ref._compiled_sensitive_headers
+                        )
                     fault_body = {
                         "error": {
                             "message": f"Chaos fault injected (HTTP {chaos_fail_status})",
@@ -2536,9 +2594,14 @@ class TapeReplayServer:
                     if delay_s > 0.0 and server_ref._stop_event.wait(timeout=delay_s):
                         self.close_connection = True
                         return
-                    payload = encode_body_with_encoding(
-                        inter.response.body, inter.response.body_encoding
-                    )
+                    resp_obj = inter.response
+                    cached_entry = server_ref._encoded_resp_cache.get(id(resp_obj))
+                    if cached_entry is not None and cached_entry[0] is resp_obj:
+                        payload = cached_entry[1]
+                    else:
+                        payload = encode_body_with_encoding(resp_obj.body, resp_obj.body_encoding)
+                        if len(server_ref._encoded_resp_cache) < 4096:
+                            server_ref._encoded_resp_cache[id(resp_obj)] = (resp_obj, payload)
                     self.send_response(inter.response.status_code)
                     self._send_cors_headers()
                     self._write_filtered_headers(inter.response.headers.items())
