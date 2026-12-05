@@ -80,7 +80,7 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: uv run --no-sync --python ${{ matrix.python-version }} pytest -n auto --dist loadscope -q -W error
 
-      - name: Run pytest without coverage overhead (Windows)
+      - name: Run pytest (Windows)
         if: matrix.os == 'windows-latest'
         run: uv run --no-sync --python ${{ matrix.python-version }} pytest -q -W error
 
