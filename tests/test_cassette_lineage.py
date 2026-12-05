@@ -128,3 +128,71 @@ def test_lineage_cli_stamp_and_verify(tmp_path: Path, capsys: pytest.CaptureFixt
     assert verified["hops"][0]["actor"] == "release-bot"
     assert verified["hops"][0]["git_sha"] == "deadbeef"
     assert "stamp_cassette_lineage" in rhinotape.__all__
+
+
+def test_stamp_strips_stale_signature_without_mutating_signed_source(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    signing_key = "synthetic-signing-key"
+    monkeypatch.setenv("RHINOTAPE_SIGNING_KEY", signing_key)
+    src_path = tmp_path / "signed_source.tape.json"
+    cas = (
+        CassetteBuilder(
+            src_path,
+            metadata={
+                "project": "synthetic",
+                "context": {"stage": "prod"},
+                "signature_note": "keep",
+            },
+        )
+        .add_openai_chat("Ping", reply="Pong")
+        .build()
+    )
+    cas.sign(signing_key).save()
+    orig_sig = cas.metadata["signature"]
+    orig_json = cas.to_json()
+    assert cas.verify_signature(signing_key) is True
+
+    stamped = stamp_cassette_lineage(cas, action="record", actor="ci-recorder")
+    assert "signature" not in stamped.metadata
+    assert stamped.metadata["signature_note"] == "keep"
+    assert stamped.verify_signature(signing_key) is False
+    assert verify_cassette_lineage(stamped, require_lineage=True).chain_valid is True
+
+    stamped.metadata["context"]["stage"] = "staging"
+    assert cas.metadata["context"]["stage"] == "prod"
+    assert cas.metadata["signature"] == orig_sig
+    assert cas.to_json() == orig_json
+    assert cas.verify_signature(signing_key) is True
+
+    stamped.sign(signing_key)
+    assert stamped.metadata["signature"] != orig_sig
+    assert stamped.verify_signature(signing_key) is True
+    assert verify_cassette_lineage(stamped, require_lineage=True).chain_valid is True
+
+    cli_out = tmp_path / "cli_stamped.tape.json"
+    rc = main(
+        [
+            "lineage",
+            "stamp",
+            str(src_path),
+            "--action",
+            "approve",
+            "--actor",
+            "release-bot",
+            "-o",
+            str(cli_out),
+        ]
+    )
+    assert rc == 0
+    _ = capsys.readouterr()
+    loaded = rhinotape.Cassette.load(cli_out)
+    assert "signature" not in loaded.metadata
+    assert verify_cassette_lineage(loaded, require_lineage=True).chain_valid is True
+    loaded.sign(signing_key).save()
+    reloaded = rhinotape.Cassette.load(cli_out)
+    assert reloaded.verify_signature(signing_key) is True
+    assert verify_cassette_lineage(reloaded, require_lineage=True).chain_valid is True
+    assert rhinotape.Cassette.load(src_path).verify_signature(signing_key) is True
