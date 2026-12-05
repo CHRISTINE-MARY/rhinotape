@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import http.server
-import json
-import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -306,47 +303,41 @@ async def test_sync_and_async_proxy_record_and_replay(tmp_path: Path) -> None:
     cas_path = tmp_path / "proxy.tape.json"
     proxy_hits = 0
 
-    class _ProxyHandler(http.server.BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            nonlocal proxy_hits
-            proxy_hits += 1
-            body = json.dumps({"proxied": self.path}).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Connection", "close")
-            self.end_headers()
-            self.wfile.write(body)
-            self.close_connection = True
+    def _sync_proxy_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal proxy_hits
+        proxy_hits += 1
+        return httpx.Response(200, json={"proxied": str(req.url)})
 
-        def log_message(self, *args: object) -> None:
-            pass
+    async def _async_proxy_handler(req: httpx.Request) -> httpx.Response:
+        nonlocal proxy_hits
+        proxy_hits += 1
+        return httpx.Response(200, json={"proxied": str(req.url)})
 
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ProxyHandler)
-    port = srv.server_address[1]
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
-    thread.start()
-    try:
-        proxy_url = f"http://127.0.0.1:{port}"
-        with httpx.Client(proxy=proxy_url, trust_env=False) as sc:
-            async with httpx.AsyncClient(proxy=proxy_url, trust_env=False) as ac:
-                async with tape(cas_path, mode=TapeMode.RECORD, patch_httpx=False) as session:
-                    session.instrument(sc)
-                    session.instrument(ac)
-                    r1 = sc.post("http://llm.example.test/sync", json={"q": "1"})
-                    r2 = await ac.post("http://llm.example.test/async", json={"q": "2"})
-                    assert r1.json() == {"proxied": "http://llm.example.test/sync"}
-                    assert r2.json() == {"proxied": "http://llm.example.test/async"}
-                    session.assert_call_count(2)
-            await asyncio.sleep(0.05)
-        assert proxy_hits == 2
-    finally:
-        srv.shutdown()
-        srv.server_close()
-        thread.join(timeout=2.0)
-
-    # Offline replay against unreachable proxy port proves proxy mount is intercepted
     dead_proxy = "http://127.0.0.1:9"
+    with httpx.Client(proxy=dead_proxy, trust_env=False) as sc:
+        async with httpx.AsyncClient(proxy=dead_proxy, trust_env=False) as ac:
+            assert len(sc._mounts) == 1
+            assert len(ac._mounts) == 1
+            for key, orig_s in list(sc._mounts.items()):
+                if orig_s is not None:
+                    orig_s.close()
+                sc._mounts[key] = httpx.MockTransport(_sync_proxy_handler)
+            for key, orig_a in list(ac._mounts.items()):
+                if orig_a is not None:
+                    await orig_a.aclose()
+                ac._mounts[key] = httpx.MockTransport(_async_proxy_handler)
+
+            async with tape(cas_path, mode=TapeMode.RECORD, patch_httpx=False) as session:
+                session.instrument(sc)
+                session.instrument(ac)
+                r1 = sc.post("http://llm.example.test/sync", json={"q": "1"})
+                r2 = await ac.post("http://llm.example.test/async", json={"q": "2"})
+                assert r1.json() == {"proxied": "http://llm.example.test/sync"}
+                assert r2.json() == {"proxied": "http://llm.example.test/async"}
+                session.assert_call_count(2)
+    assert proxy_hits == 2
+
+    # Offline replay against unreachable proxy port proves real proxy mount is intercepted
     with httpx.Client(proxy=dead_proxy, trust_env=False) as r_sc:
         async with httpx.AsyncClient(proxy=dead_proxy, trust_env=False) as r_ac:
             async with tape(cas_path, mode=TapeMode.REPLAY, patch_httpx=False) as r_session:
