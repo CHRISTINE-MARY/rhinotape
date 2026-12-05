@@ -2,19 +2,26 @@
 
 from __future__ import annotations
 
+import importlib
 import threading
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from rhinotape.cas_store import (
-    HTTPCassetteStore,
-    S3CassetteStore,
-    TieredCassetteStore,
-)
 from rhinotape.cassette import Cassette, iter_cassette_files
 from rhinotape.crypto import is_encrypted_cassette_path, resolve_encryption_key
 from rhinotape.models import TapeNotFoundError
-from rhinotape.sqlite_store import CassetteSearchHit, SQLiteCassetteStore
+
+if TYPE_CHECKING:
+    from rhinotape.cas_store import (
+        HTTPCassetteStore,
+        S3CassetteStore,
+        TieredCassetteStore,
+    )
+    from rhinotape.sqlite_store import (
+        CassetteSearchHit,
+        SQLiteCassetteStore,
+        search_cassettes,
+    )
 
 __all__ = [
     "CassetteSearchHit",
@@ -25,7 +32,17 @@ __all__ = [
     "S3CassetteStore",
     "SQLiteCassetteStore",
     "TieredCassetteStore",
+    "search_cassettes",
 ]
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "CassetteSearchHit": ("rhinotape.sqlite_store", "CassetteSearchHit"),
+    "HTTPCassetteStore": ("rhinotape.cas_store", "HTTPCassetteStore"),
+    "S3CassetteStore": ("rhinotape.cas_store", "S3CassetteStore"),
+    "SQLiteCassetteStore": ("rhinotape.sqlite_store", "SQLiteCassetteStore"),
+    "TieredCassetteStore": ("rhinotape.cas_store", "TieredCassetteStore"),
+    "search_cassettes": ("rhinotape.sqlite_store", "search_cassettes"),
+}
 
 
 @runtime_checkable
@@ -141,3 +158,18 @@ class FileCassetteStore:
             for p in iter_cassette_files(self.root_dir)
             if p.resolve().is_relative_to(self.root_dir)
         ]
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_EXPORTS.get(name)
+    if target is not None:
+        module_name, attr_name = target
+        module = importlib.import_module(module_name)
+        value = getattr(module, attr_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

@@ -11,14 +11,15 @@ import tempfile
 from collections.abc import Generator, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from rhinotape.models import TapeMode
-from rhinotape.pricing import estimate_cache_savings_usd
-from rhinotape.scrubbing import DEFAULT_MATCH_ON
-from rhinotape.session import TapeSession
+if TYPE_CHECKING:
+    from rhinotape.session import TapeSession
+
+_TAPE_MODE_CHOICES: tuple[str, ...] = ("once", "replay", "record", "new_episodes", "none")
+_DEFAULT_TAPE_MODE = "once"
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 _MAX_STEM_LEN = 120
@@ -98,7 +99,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--tape-mode",
         action="store",
         default=None,
-        choices=[m.value for m in TapeMode],
+        choices=list(_TAPE_MODE_CHOICES),
         help="Tape recording mode: once (default), replay, record, new_episodes, or none.",
     )
     group.addoption(
@@ -180,7 +181,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addini(
         "tape_mode",
         help="Default rhinotape mode (once, replay, record, new_episodes, none).",
-        default=TapeMode.ONCE.value,
+        default=_DEFAULT_TAPE_MODE,
     )
     parser.addini(
         "tape_dir",
@@ -631,6 +632,11 @@ def rhinotape_dir(request: pytest.FixtureRequest) -> Path:
 @pytest.fixture
 def rhinotape(request: pytest.FixtureRequest) -> Generator[TapeSession, None, None]:
     """Provide an active TapeSession scoped to the current pytest test."""
+    from rhinotape.models import TapeMode
+    from rhinotape.pricing import estimate_cache_savings_usd
+    from rhinotape.scrubbing import DEFAULT_MATCH_ON
+    from rhinotape.session import TapeSession
+
     cli_mode = request.config.getoption("--tape-mode")
     cli_compress = bool(request.config.getoption("--tape-compress"))
     cli_encrypt = bool(request.config.getoption("--tape-encrypt"))
