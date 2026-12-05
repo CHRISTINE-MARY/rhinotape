@@ -510,6 +510,101 @@ def test_wsgi_middleware_streaming_iterator_close_and_error_lifecycle(tmp_path: 
     assert not (tapes_dir / "POST__crash.tape.json").exists()
 
 
+@pytest.mark.parametrize(
+    ("sample_rate", "draw", "recorded"),
+    [(0.0, None, False), (0.5, 0.25, True), (0.5, 0.5, False), (1.0, None, True)],
+)
+def test_wsgi_sampling(
+    tmp_path: Path, sample_rate: float, draw: float | None, recorded: bool
+) -> None:
+    def sampler() -> float:
+        assert draw is not None, "0% and 100% sampling must not draw a random value"
+        return draw
+
+    def app(environ: dict[str, Any], start_response: Any) -> list[bytes]:
+        assert ("rhinotape.session" in environ) == recorded
+        assert (current_session() is not None) == recorded
+        start_response("200 OK", [])
+        return [b"ok"]
+
+    middleware = TapeWSGIMiddleware(
+        app, config=TapeConfig(tape_dir=tmp_path), sample_rate=sample_rate, sampler=sampler
+    )
+    assert list(middleware({}, lambda *_: None)) == [b"ok"]
+    assert current_session() is None
+
+
+@pytest.mark.parametrize("rate", [-0.1, 1.1, float("nan"), True])
+def test_wsgi_rejects_invalid_sample_rates(rate: float) -> None:
+    with pytest.raises(ValueError, match="sample_rate"):
+        TapeWSGIMiddleware(None, sample_rate=rate)
+
+
+@pytest.mark.parametrize(
+    ("status", "exception", "kept"),
+    [
+        ("200 OK", None, False),
+        ("499 Client Error", None, False),
+        ("500 Error", None, True),
+        ("200 OK", "app", True),
+        ("200 OK", "stream", True),
+        ("200 OK", "close", True),
+    ],
+)
+def test_wsgi_records_only_errors(
+    tmp_path: Path, status: str, exception: str | None, kept: bool
+) -> None:
+    def record() -> None:
+        with make_httpx_client(
+            require_session(),
+            upstream=httpx.MockTransport(lambda _: _mock_openai_response()),
+        ) as client:
+            client.post("https://api.openai.com/v1/chat/completions", json={"model": "test"})
+
+    class Body:
+        def __iter__(self) -> Iterator[bytes]:
+            start_response(status, [])
+            record()
+            yield b"response"
+            if exception == "stream":
+                raise RuntimeError("stream")
+
+        def close(self) -> None:
+            if exception == "close":
+                raise RuntimeError("close")
+
+    start_response: Any = None
+
+    def app(environ: dict[str, Any], start: Any) -> Body:
+        nonlocal start_response
+        start_response = start
+        if exception == "app":
+            record()
+            raise RuntimeError("app")
+        return Body()
+
+    middleware = TapeWSGIMiddleware(
+        app,
+        config=TapeConfig(tape_dir=tmp_path, mode=TapeMode.RECORD, save_on_error=False),
+        record_only_on_error=True,
+    )
+    seen_statuses: list[str] = []
+
+    def send(response_status: str, headers: list[tuple[str, str]]) -> None:
+        assert headers == []
+        seen_statuses.append(response_status)
+
+    environ = {"HTTP_X_TAPE_NAME": "request"}
+    if exception:
+        with pytest.raises(RuntimeError, match=exception):
+            list(middleware(environ, send))
+    else:
+        assert list(middleware(environ, send)) == [b"response"]
+    assert seen_statuses == ([] if exception == "app" else [status])
+    assert (tmp_path / "request.tape.json").is_file() == kept
+    assert current_session() is None
+
+
 # --- 6. stdlib unittest Mixin ----------------------------------------------
 
 

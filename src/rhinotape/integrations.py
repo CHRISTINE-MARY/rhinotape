@@ -461,6 +461,20 @@ def make_async_httpx_client(
 # --- 4. Pure ASGI 3.0 Middleware -------------------------------------------
 
 
+def _validated_sample_rate(sample_rate: float) -> float:
+    if (
+        isinstance(sample_rate, bool)
+        or not isinstance(sample_rate, (int, float))
+        or not 0.0 <= sample_rate <= 1.0
+    ):
+        raise ValueError(f"sample_rate must be a finite float in [0.0, 1.0], got {sample_rate!r}")
+    return float(sample_rate)
+
+
+def _is_sampled(sample_rate: float, sampler: Callable[[], float]) -> bool:
+    return not (sample_rate <= 0.0 or (sample_rate < 1.0 and float(sampler()) >= sample_rate))
+
+
 class TapeASGIMiddleware:
     """Zero-dependency ASGI 3.0 middleware wrapping HTTP requests in a TapeSession.
 
@@ -480,16 +494,7 @@ class TapeASGIMiddleware:
         record_only_on_error: bool = False,
         sampler: Callable[[], float] | None = None,
     ) -> None:
-        if (
-            isinstance(sample_rate, bool)
-            or not isinstance(sample_rate, (int, float))
-            or not math.isfinite(sample_rate)
-            or sample_rate < 0.0
-            or sample_rate > 1.0
-        ):
-            raise ValueError(
-                f"sample_rate must be a finite float in [0.0, 1.0], got {sample_rate!r}"
-            )
+        self.sample_rate = _validated_sample_rate(sample_rate)
         self.app = app
         self.config = config if config is not None else TapeConfig()
         self.cassette_resolver = cassette_resolver
@@ -497,7 +502,6 @@ class TapeASGIMiddleware:
         self._header_name_bytes = self.header_name.encode("latin-1")
         self.expose_headers = expose_headers
         self._skip_paths: frozenset[str] = frozenset(skip_paths)
-        self.sample_rate = float(sample_rate)
         self.record_only_on_error = bool(record_only_on_error)
         self._sampler: Callable[[], float] = sampler if sampler is not None else random.random
 
@@ -535,9 +539,7 @@ class TapeASGIMiddleware:
             await self.app(scope, receive, send)
             return
 
-        if self.sample_rate <= 0.0 or (
-            self.sample_rate < 1.0 and float(self._sampler()) >= self.sample_rate
-        ):
+        if not _is_sampled(self.sample_rate, self._sampler):
             await self.app(scope, receive, send)
             return
 
@@ -601,37 +603,32 @@ class _WSGIResponseWrapper:
         self._iterable = iterable
         self._finalize = finalize
         self._closed = False
-        self._errored = False
 
     def __iter__(self) -> Iterator[bytes]:
         try:
             yield from self._iterable
         except BaseException:
-            self._errored = True
-            self._close_inner()
             self._finish(exc_occurred=True)
             raise
         else:
-            self._close_inner()
             self._finish(exc_occurred=False)
 
-    def _close_inner(self) -> None:
-        close_fn = getattr(self._iterable, "close", None)
-        if callable(close_fn):
-            close_fn()
-
     def _finish(self, *, exc_occurred: bool) -> None:
-        if not self._closed:
-            self._closed = True
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            close_fn = getattr(self._iterable, "close", None)
+            if callable(close_fn):
+                close_fn()
+        except BaseException:
+            self._finalize(True)
+            raise
+        else:
             self._finalize(exc_occurred)
 
     def close(self) -> None:
-        if self._closed:
-            return
-        try:
-            self._close_inner()
-        finally:
-            self._finish(exc_occurred=self._errored)
+        self._finish(exc_occurred=False)
 
 
 class TapeWSGIMiddleware:
@@ -649,7 +646,13 @@ class TapeWSGIMiddleware:
         header_name: str = "HTTP_X_TAPE_NAME",
         expose_headers: bool = False,
         skip_paths: Iterable[str] = (),
+        sample_rate: float = 1.0,
+        record_only_on_error: bool = False,
+        sampler: Callable[[], float] | None = None,
     ) -> None:
+        self.sample_rate = _validated_sample_rate(sample_rate)
+        self.record_only_on_error = bool(record_only_on_error)
+        self._sampler = sampler if sampler is not None else random.random
         self.app = app
         self.config = config if config is not None else TapeConfig()
         self.cassette_resolver = cassette_resolver
@@ -687,7 +690,7 @@ class TapeWSGIMiddleware:
             return result
 
         target = self._resolve_target(environ, path)
-        if target is None:
+        if target is None or not _is_sampled(self.sample_rate, self._sampler):
             passthrough: Iterable[bytes] = self.app(environ, start_response)
             return passthrough
 
@@ -695,32 +698,46 @@ class TapeWSGIMiddleware:
         session.__enter__()
         ctx_token = _ensure_context_session(session)
         environ["rhinotape.session"] = session
+        response_status = 200
 
         def _finalize(exc_occurred: bool) -> None:
             try:
+                if self.record_only_on_error:
+                    if exc_occurred or response_status >= 500:
+                        session.save_on_error = True
+                    else:
+                        session.discard_recording()
                 session._finalize(exc_occurred=exc_occurred)
             finally:
                 _reset_context_session(ctx_token)
 
-        def _start_response_with_headers(
+        def _start_response(
             status: str,
             response_headers: list[tuple[str, str]],
             exc_info: Any = None,
         ) -> Any:
-            headers = [
-                *response_headers,
-                ("X-Tape-Calls", str(session.call_count)),
-                ("X-Tape-Tokens", str(session.total_tokens)),
-                ("X-Tape-Cost-Usd", f"{session.total_cost_usd:.8f}"),
-            ]
-            if exc_info is not None:
-                return start_response(status, headers, exc_info)
-            return start_response(status, headers)
+            nonlocal response_status
+            status_code = int(status[:3]) if self.record_only_on_error else response_status
+            if self.expose_headers:
+                response_headers = [
+                    *response_headers,
+                    ("X-Tape-Calls", str(session.call_count)),
+                    ("X-Tape-Tokens", str(session.total_tokens)),
+                    ("X-Tape-Cost-Usd", f"{session.total_cost_usd:.8f}"),
+                ]
+            if exc_info is None:
+                write = start_response(status, response_headers)
+            else:
+                write = start_response(status, response_headers, exc_info)
+            response_status = status_code
+            return write
 
         try:
             app_iter: Iterable[bytes] = self.app(
                 environ,
-                _start_response_with_headers if self.expose_headers else start_response,
+                _start_response
+                if self.expose_headers or self.record_only_on_error
+                else start_response,
             )
         except BaseException:
             _finalize(True)
