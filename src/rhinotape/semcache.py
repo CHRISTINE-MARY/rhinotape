@@ -96,6 +96,37 @@ class _CachedSlot:
     numbers: tuple[str, ...]
 
 
+def _flatten_content(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, str):
+        return val
+    if isinstance(val, list):
+        items = [_flatten_content(item) for item in val]
+        return "\n".join(s for s in items if s)
+    if isinstance(val, dict):
+        if "role" in val:
+            role = str(val.get("role", ""))
+            raw = val["content"] if "content" in val else val.get("text", "")
+            return f"{role}:{_flatten_content(raw)}"
+        itype = val.get("type")
+        if itype == "function_call_output":
+            return f"function_call_output:{_flatten_content(val.get('output', ''))}"
+        if itype == "function_call":
+            return (
+                f"function_call:{val.get('name', '')}:{_flatten_content(val.get('arguments', ''))}"
+            )
+        text_val = val.get("text")
+        if isinstance(text_val, str):
+            return text_val
+        if "content" in val:
+            return _flatten_content(val["content"])
+        if isinstance(val.get("parts"), list):
+            return _flatten_content(val["parts"])
+        return json.dumps(val, ensure_ascii=False, sort_keys=True, default=str)
+    return json.dumps(val, ensure_ascii=False, sort_keys=True, default=str)
+
+
 def _extract_prompt_text(body: Any) -> str:
     if body is None:
         return ""
@@ -108,6 +139,7 @@ def _extract_prompt_text(body: Any) -> str:
     for k in ("instructions", "system", "systemInstruction", "system_instruction"):
         if k in body and body[k]:
             parts.append(str(body[k]) if isinstance(body[k], str) else json.dumps(body[k]))
+    has_turn_input = False
     msgs = body.get("messages")
     if isinstance(msgs, list):
         for m in msgs:
@@ -116,16 +148,21 @@ def _extract_prompt_text(body: Any) -> str:
                 content = m.get("content", "")
                 c_txt = content if isinstance(content, str) else json.dumps(content)
                 parts.append(f"{role}:{c_txt}")
+                has_turn_input = True
     contents = body.get("contents")
     if isinstance(contents, list):
         for c in contents:
             if isinstance(c, dict):
                 parts.append(json.dumps(c, ensure_ascii=False))
-    if not parts:
+                has_turn_input = True
+    if not has_turn_input:
         for k in ("prompt", "input"):
-            if isinstance(body.get(k), str):
-                parts.append(body[k])
-                break
+            raw_val = body.get(k)
+            if isinstance(raw_val, (str, list)):
+                flat = _flatten_content(raw_val)
+                if flat:
+                    parts.append(flat)
+                    break
     return "\n".join(parts)
 
 
