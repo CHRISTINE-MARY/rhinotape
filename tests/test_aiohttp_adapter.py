@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -138,6 +139,8 @@ async def test_aiohttp_json_record_replay_scrubbing_and_errors(tmp_path: Path) -
         assert aiohttp.ClientSession._request is orig_req
     finally:
         await runner.cleanup()
+        if sys.platform == "win32":
+            await asyncio.sleep(0.05)
 
 
 @pytest.mark.asyncio
@@ -195,6 +198,8 @@ async def test_aiohttp_sse_stream_record_replay_and_concurrency(tmp_path: Path) 
         assert res_b == "echo:beta"
     finally:
         await runner.cleanup()
+        if sys.platform == "win32":
+            await asyncio.sleep(0.05)
 
 
 @pytest.mark.asyncio
@@ -274,6 +279,8 @@ async def test_aiohttp_rv_review_regressions(tmp_path: Path) -> None:
                     assert first
     finally:
         await runner.cleanup()
+        if sys.platform == "win32":
+            await asyncio.sleep(0.05)
 
 
 @pytest.mark.asyncio
@@ -315,6 +322,8 @@ async def test_aiohttp_non_sse_stream_content_record_and_replay(tmp_path: Path) 
         assert hits["count"] == 4
     finally:
         await runner.cleanup()
+        if sys.platform == "win32":
+            await asyncio.sleep(0.05)
 
 
 @pytest.mark.asyncio
@@ -345,6 +354,8 @@ async def test_aiohttp_replay_positional_json_and_await_release(tmp_path: Path) 
         assert hits["count"] == 1
     finally:
         await runner.cleanup()
+        if sys.platform == "win32":
+            await asyncio.sleep(0.05)
 
 
 @pytest.mark.asyncio
@@ -446,3 +457,5 @@ async def test_aiohttp_raise_for_status_records_and_replays_4xx_5xx(tmp_path: Pa
         assert hits["count"] == 6
     finally:
         await runner.cleanup()
+        if sys.platform == "win32":
+            await asyncio.sleep(0.05)

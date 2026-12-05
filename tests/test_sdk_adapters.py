@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import http.server
 import json
 import threading
@@ -337,6 +338,7 @@ async def test_sync_and_async_proxy_record_and_replay(tmp_path: Path) -> None:
                     assert r1.json() == {"proxied": "http://llm.example.test/sync"}
                     assert r2.json() == {"proxied": "http://llm.example.test/async"}
                     session.assert_call_count(2)
+            await asyncio.sleep(0.05)
         assert proxy_hits == 2
     finally:
         srv.shutdown()
@@ -438,3 +440,4 @@ async def test_out_of_order_restore_splices_transport_and_mount_chains(tmp_path:
     finally:
         sc.close()
         await ac.aclose()
+        await asyncio.sleep(0.05)
