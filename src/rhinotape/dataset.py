@@ -369,6 +369,25 @@ def _format_assistant_text_fallback(text: str, tool_calls: Sequence[dict[str, An
     return ""
 
 
+def _as_anthropic_blocks(content: Any) -> list[dict[str, Any]]:
+    if isinstance(content, list):
+        return [b for b in content if isinstance(b, dict)]
+    text = str(content) if content is not None else ""
+    return [{"type": "text", "text": text}] if text else []
+
+
+def _append_anthropic_turn(
+    conv: list[dict[str, Any]],
+    role: str,
+    content: str | list[dict[str, Any]],
+) -> None:
+    if conv and conv[-1]["role"] == role:
+        merged = _as_anthropic_blocks(conv[-1]["content"]) + _as_anthropic_blocks(content)
+        conv[-1]["content"] = merged if merged else ""
+    else:
+        conv.append({"role": role, "content": content})
+
+
 def _build_sft_record(
     fmt: str,
     prompt_msgs: list[dict[str, Any]],
@@ -379,9 +398,24 @@ def _build_sft_record(
     include_tools: bool,
     include_system: bool,
 ) -> dict[str, Any] | None:
-    filtered_msgs = [dict(m) for m in prompt_msgs if include_system or m.get("role") != "system"]
+    filtered_msgs: list[dict[str, Any]] = []
+    for raw_m in prompt_msgs:
+        if not include_system and raw_m.get("role") == "system":
+            continue
+        if not include_tools:
+            if raw_m.get("role") == "tool":
+                continue
+            m = {k: v for k, v in raw_m.items() if k != "tool_calls"}
+            if raw_m.get("tool_calls") and not str(m.get("content", "")).strip():
+                continue
+            filtered_msgs.append(m)
+        else:
+            filtered_msgs.append(dict(raw_m))
+
     eff_tools = reply_tools if include_tools else []
     if not reply_text.strip() and not eff_tools:
+        return None
+    if not include_tools and not any(m.get("role") != "system" for m in filtered_msgs):
         return None
 
     if fmt == "openai":
@@ -400,7 +434,22 @@ def _build_sft_record(
                 }
                 for tc in eff_tools
             ]
-        out: dict[str, Any] = {"messages": [*filtered_msgs, oai_assistant]}
+        oai_msgs: list[dict[str, Any]] = []
+        for m in [*filtered_msgs, oai_assistant]:
+            if (
+                not include_tools
+                and oai_msgs
+                and m.get("role") in {"user", "assistant"}
+                and oai_msgs[-1].get("role") == m.get("role")
+            ):
+                prev_c = str(oai_msgs[-1].get("content", ""))
+                cur_c = str(m.get("content", ""))
+                oai_msgs[-1]["content"] = (
+                    f"{prev_c}\n\n{cur_c}" if prev_c and cur_c else (prev_c or cur_c)
+                )
+            else:
+                oai_msgs.append(m)
+        out: dict[str, Any] = {"messages": oai_msgs}
         if include_tools and tools:
             out["tools"] = tools
         return out
@@ -411,23 +460,45 @@ def _build_sft_record(
         for m in filtered_msgs:
             if m.get("role") == "system":
                 continue
-            role = "user" if m.get("role") in {"user", "tool"} else "assistant"
+            m_role = m.get("role")
             text_val = str(m.get("content", ""))
-            if m.get("role") == "tool":
-                conv.append(
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": m.get("tool_call_id", "call_0"),
-                                "content": text_val,
-                            }
-                        ],
-                    }
+            if m_role == "tool":
+                _append_anthropic_turn(
+                    conv,
+                    "user",
+                    [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": str(m.get("tool_call_id") or "call_0"),
+                            "content": text_val,
+                        }
+                    ],
                 )
-            else:
-                conv.append({"role": role, "content": text_val})
+                continue
+
+            role = "user" if m_role == "user" else "assistant"
+            raw_tcs = m.get("tool_calls") if include_tools and role == "assistant" else None
+            if isinstance(raw_tcs, list) and raw_tcs:
+                hist_blocks: list[dict[str, Any]] = []
+                if text_val:
+                    hist_blocks.append({"type": "text", "text": text_val})
+                for idx, tc in enumerate(t for t in raw_tcs if isinstance(t, dict)):
+                    raw_fn = tc.get("function")
+                    fn: dict[str, Any] = raw_fn if isinstance(raw_fn, dict) else tc
+                    raw_args = fn.get("arguments") if "arguments" in fn else fn.get("input")
+                    hist_blocks.append(
+                        {
+                            "type": "tool_use",
+                            "id": str(tc.get("id") or f"call_{idx}"),
+                            "name": str(fn.get("name", "")),
+                            "input": _parse_json_args(raw_args),
+                        }
+                    )
+                if hist_blocks:
+                    _append_anthropic_turn(conv, "assistant", hist_blocks)
+                    continue
+
+            _append_anthropic_turn(conv, role, text_val)
 
         if eff_tools:
             blocks: list[dict[str, Any]] = []
@@ -439,12 +510,12 @@ def _build_sft_record(
                         "type": "tool_use",
                         "id": tc["id"],
                         "name": tc["name"],
-                        "input": tc["arguments"],
+                        "input": _parse_json_args(tc["arguments"]),
                     }
                 )
-            conv.append({"role": "assistant", "content": blocks})
+            _append_anthropic_turn(conv, "assistant", blocks)
         else:
-            conv.append({"role": "assistant", "content": reply_text})
+            _append_anthropic_turn(conv, "assistant", reply_text)
 
         anth_rec: dict[str, Any] = {"messages": conv}
         joined_sys = "\n\n".join(p for p in sys_parts if p).strip()
@@ -464,7 +535,19 @@ def _build_sft_record(
             role = sg_role_map.get(str(m.get("role", "user")), "human")
             val = str(m.get("content", ""))
             if val:
-                convs.append({"from": role, "value": val})
+                if (
+                    not include_tools
+                    and convs
+                    and convs[-1]["from"] == role
+                    and role
+                    in {
+                        "human",
+                        "gpt",
+                    }
+                ):
+                    convs[-1]["value"] = f"{convs[-1]['value']}\n\n{val}"
+                else:
+                    convs.append({"from": role, "value": val})
             for tc in m.get("tool_calls") or ():
                 convs.append(
                     {
@@ -475,7 +558,10 @@ def _build_sft_record(
                     }
                 )
         if reply_text:
-            convs.append({"from": "gpt", "value": reply_text})
+            if not include_tools and convs and convs[-1]["from"] == "gpt":
+                convs[-1]["value"] = f"{convs[-1]['value']}\n\n{reply_text}"
+            else:
+                convs.append({"from": "gpt", "value": reply_text})
         for tc in eff_tools:
             convs.append(
                 {
