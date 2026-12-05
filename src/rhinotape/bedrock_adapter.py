@@ -158,6 +158,12 @@ def handle_botocore_request(
 
     method = str(getattr(prepared_request, "method", "POST")).upper()
     url = str(getattr(prepared_request, "url", ""))
+    if session._should_ignore_url(url):
+        token = _in_botocore_send.set(True)
+        try:
+            return real_send(prepared_request)
+        finally:
+            _in_botocore_send.reset(token)
     req_headers = _extract_req_headers(prepared_request)
     body_bytes = _extract_req_body(prepared_request)
     recorded_req = session._build_recorded_request_parts(
@@ -253,6 +259,10 @@ def wrap_botocore_client(client: Any, session: TapeSession | None = None) -> Any
         active = session
         if active is None and _session_getter is not None:
             active = _session_getter()
+        if active is None:
+            from rhinotape.integrations import current_session
+
+            active = current_session()
         if active is None:
             return orig_send(request, **kwargs)
         return handle_botocore_request(active, request, lambda req: orig_send(req, **kwargs))
