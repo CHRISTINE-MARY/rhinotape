@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -55,10 +56,22 @@ async def _start_local_server() -> tuple[web.AppRunner, str, dict[str, int]]:
         hits["count"] += 1
         return web.json_response({"error": "rate_limit"}, status=429)
 
+    async def handle_server_error(request: web.Request) -> web.Response:
+        del request
+        hits["count"] += 1
+        return web.json_response({"error": "internal_error"}, status=500)
+
+    async def handle_payload(request: web.Request) -> web.Response:
+        del request
+        hits["count"] += 1
+        return web.Response(body=b"alpha-line\nbeta-line\ngamma", content_type="text/plain")
+
     app = web.Application()
     app.router.add_post("/v1/chat/completions", handle_chat)
     app.router.add_post("/v1/chat/sse", handle_sse)
     app.router.add_get("/v1/error", handle_error)
+    app.router.add_get("/v1/server-error", handle_server_error)
+    app.router.add_get("/v1/payload", handle_payload)
 
     runner = web.AppRunner(app)
     await runner.setup()
@@ -259,5 +272,177 @@ async def test_aiohttp_rv_review_regressions(tmp_path: Path) -> None:
                 async with client.post("/v1/chat/sse", json={"stream": True}) as r2:
                     first = await r2.content.readany()
                     assert first
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_aiohttp_non_sse_stream_content_record_and_replay(tmp_path: Path) -> None:
+    runner, base_url, hits = await _start_local_server()
+    expected = b"alpha-line\nbeta-line\ngamma"
+    tape_path = tmp_path / "non_sse_stream.tape.json"
+    try:
+        for mode in (TapeMode.RECORD, TapeMode.REPLAY):
+            async with tape(tape_path, mode=mode) as session:
+                async with aiohttp.ClientSession(base_url=base_url) as client:
+                    async with client.get("/v1/payload", params={"m": "chunked"}) as r_chunked:
+                        assert r_chunked.content.at_eof() is False
+                        chunks = [c async for c in r_chunked.content.iter_chunked(5)]
+                        assert b"".join(chunks) == expected
+                        assert chunks[0] == b"alpha"
+                        assert r_chunked.content.at_eof() is True
+
+                    async with client.get("/v1/payload", params={"m": "any"}) as r_any:
+                        any_chunks = [c async for c in r_any.content.iter_any()]
+                        assert b"".join(any_chunks) == expected
+                        assert r_any.content.at_eof() is True
+
+                    async with client.get("/v1/payload", params={"m": "read"}) as r_read:
+                        head = await r_read.content.read(6)
+                        tail = await r_read.content.read()
+                        assert head == b"alpha-"
+                        assert tail == b"line\nbeta-line\ngamma"
+                        assert r_read.content.at_eof() is True
+
+                    async with client.get("/v1/payload", params={"m": "lines"}) as r_lines:
+                        first = await r_lines.content.readline()
+                        rest = [ln async for ln in r_lines.content]
+                        assert first == b"alpha-line\n"
+                        assert rest == [b"beta-line\n", b"gamma"]
+                        assert r_lines.content.at_eof() is True
+
+                session.assert_call_count(4)
+        assert hits["count"] == 4
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_aiohttp_replay_positional_json_and_await_release(tmp_path: Path) -> None:
+    runner, base_url, hits = await _start_local_server()
+    tape_path = tmp_path / "pos_json_release.tape.json"
+    payload = {"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "pos"}]}
+    try:
+        async with tape(tape_path, mode=TapeMode.RECORD):
+            async with aiohttp.ClientSession(base_url=base_url) as client:
+                async with client.post("/v1/chat/completions", json=payload) as r:
+                    assert r.status == 200
+        assert hits["count"] == 1
+
+        async with tape(tape_path, mode=TapeMode.REPLAY, allow_playback_repeats=True):
+            async with aiohttp.ClientSession(base_url=base_url) as client:
+                resp1: Any = await client.post("/v1/chat/completions", json=payload)
+                data1 = await resp1.json("utf-8")
+                assert data1["choices"][0]["message"]["content"] == "echo:pos"
+                assert await resp1.release() is None
+                assert resp1.closed is True
+
+                resp2: Any = await client.post("/v1/chat/completions", json=payload)
+                data2 = await resp2.json("utf-8", json.loads, "application/json")
+                assert data2["choices"][0]["message"]["content"] == "echo:pos"
+                resp2.release()
+                assert resp2.closed is True
+        assert hits["count"] == 1
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_aiohttp_raise_for_status_records_and_replays_4xx_5xx(tmp_path: Path) -> None:
+    runner, base_url, hits = await _start_local_server()
+    tape_path = tmp_path / "rfs_errors.tape.json"
+
+    def sync_rfs(resp: Any) -> None:
+        if resp.status >= 500:
+            raise RuntimeError(f"sync_rfs:{resp.status}")
+
+    async def async_rfs(resp: Any) -> None:
+        if resp.status == 429:
+            raise RuntimeError("async_rfs:429")
+
+    try:
+        async with tape(tape_path, mode=TapeMode.RECORD) as rec:
+            async with aiohttp.ClientSession(base_url=base_url, raise_for_status=True) as client:
+                with pytest.raises(aiohttp.ClientResponseError) as exc_429:
+                    async with client.get("/v1/error"):
+                        pass
+                assert exc_429.value.status == 429
+
+                # Per-request raise_for_status=False overrides session default
+                async with client.get(
+                    "/v1/error", params={"override": "1"}, raise_for_status=False
+                ) as r_ok:
+                    assert r_ok.status == 429
+                    assert (await r_ok.json())["error"] == "rate_limit"
+
+            async with aiohttp.ClientSession(base_url=base_url) as client:
+                with pytest.raises(aiohttp.ClientResponseError) as exc_500:
+                    async with client.get("/v1/server-error", raise_for_status=True):
+                        pass
+                assert exc_500.value.status == 500
+
+                with pytest.raises(RuntimeError, match="sync_rfs:500"):
+                    async with client.get(
+                        "/v1/server-error", params={"hook": "sync"}, raise_for_status=sync_rfs
+                    ):
+                        pass
+
+                with pytest.raises(RuntimeError, match="async_rfs:429"):
+                    async with client.get(
+                        "/v1/error", params={"hook": "async"}, raise_for_status=async_rfs
+                    ):
+                        pass
+
+                async with client.get("/v1/payload", raise_for_status=sync_rfs) as r_sync_ok:
+                    assert r_sync_ok.status == 200
+
+            rec.assert_call_count(6)
+            assert [i.response.status_code for i in rec.interactions] == [
+                429,
+                429,
+                500,
+                500,
+                429,
+                200,
+            ]
+        assert hits["count"] == 6
+
+        async with tape(tape_path, mode=TapeMode.REPLAY) as rep:
+            async with aiohttp.ClientSession(base_url=base_url, raise_for_status=True) as client:
+                with pytest.raises(aiohttp.ClientResponseError) as rep_429:
+                    async with client.get("/v1/error"):
+                        pass
+                assert rep_429.value.status == 429
+
+                async with client.get(
+                    "/v1/error", params={"override": "1"}, raise_for_status=False
+                ) as r_rep_ok:
+                    assert r_rep_ok.status == 429
+                    assert (await r_rep_ok.json())["error"] == "rate_limit"
+
+            async with aiohttp.ClientSession(base_url=base_url) as client:
+                with pytest.raises(aiohttp.ClientResponseError) as rep_500:
+                    async with client.get("/v1/server-error", raise_for_status=True):
+                        pass
+                assert rep_500.value.status == 500
+
+                with pytest.raises(RuntimeError, match="sync_rfs:500"):
+                    async with client.get(
+                        "/v1/server-error", params={"hook": "sync"}, raise_for_status=sync_rfs
+                    ):
+                        pass
+
+                with pytest.raises(RuntimeError, match="async_rfs:429"):
+                    async with client.get(
+                        "/v1/error", params={"hook": "async"}, raise_for_status=async_rfs
+                    ):
+                        pass
+
+                async with client.get("/v1/payload", raise_for_status=sync_rfs) as r_rep_sync_ok:
+                    assert r_rep_sync_ok.status == 200
+
+            rep.assert_call_count(6)
+            rep.assert_no_unused_interactions()
+        assert hits["count"] == 6
     finally:
         await runner.cleanup()
