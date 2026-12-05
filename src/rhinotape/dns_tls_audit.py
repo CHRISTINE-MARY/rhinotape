@@ -3,17 +3,30 @@
 from __future__ import annotations
 
 import ipaddress
-import json
 import re
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from rhinotape.cassette import Cassette, iter_cassette_files
-from rhinotape.mcp import extract_mcp_tool_calls
-from rhinotape.models import Interaction, TapeError, TapeNotFoundError
+from rhinotape._audit_core import (
+    cassette_target_label,
+    execute_audit_cli,
+    iter_interaction_tool_payloads,
+    render_audit_markdown_summary,
+    render_audit_text_summary,
+)
+from rhinotape._audit_core import (
+    load_audit_cassettes as _resolve_cassettes,
+)
+from rhinotape._audit_core import (
+    parse_json_mapping as _parse_json_mapping,
+)
+from rhinotape._audit_core import (
+    split_csv as _split_csv,
+)
+from rhinotape.cassette import Cassette
+from rhinotape.models import Interaction
 
 __all__ = [
     "DNSTLSIssue",
@@ -74,6 +87,18 @@ _DMARC_NONE_RE = re.compile(r"(?i)\bv=dmarc1\b[^\n]*\bp\s*=\s*none\b")
 _WEB_EDGE_NAME_RE = re.compile(
     r"(?i)(?:^|[.-])(?:www|api|app|auth|login|edge|portal|admin)(?:$|[.-])"
 )
+_INTERNAL_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+)
 
 
 @dataclass(frozen=True)
@@ -122,24 +147,6 @@ class DNSTLSReport:
         }
 
 
-def _resolve_cassettes(
-    target: Cassette | Path | str,
-    *,
-    encryption_key: str | bytes | None = None,
-) -> list[Cassette]:
-    if isinstance(target, Cassette):
-        return [target]
-    path = Path(target)
-    if not path.exists():
-        raise TapeNotFoundError(f"DNS/TLS audit target not found: {path}")
-    if path.is_file():
-        return [Cassette.load(path, encryption_key=encryption_key)]
-    files = sorted(iter_cassette_files(path))
-    if not files:
-        raise TapeNotFoundError(f"No cassette files found under {path}")
-    return [Cassette.load(f, encryption_key=encryption_key) for f in files]
-
-
 def _extract_records(args: Mapping[str, Any]) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     if any(
@@ -182,9 +189,7 @@ def _extract_values(rec: Mapping[str, Any]) -> list[str]:
         if isinstance(v, str) and v.strip():
             vals.append(v.strip())
         elif isinstance(v, list):
-            for elem in v:
-                if isinstance(elem, str) and elem.strip():
-                    vals.append(elem.strip())
+            vals.extend(elem.strip() for elem in v if isinstance(elem, str) and elem.strip())
     rr = rec.get("resource_records") or rec.get("ResourceRecords")
     if isinstance(rr, list):
         for item in rr:
@@ -211,40 +216,22 @@ def _zone_allowed(name: str, allowed_zones: Sequence[str]) -> bool:
         return False
     for zone in allowed_zones:
         z = zone.strip().lower().rstrip(".")
-        if not z:
-            continue
-        if low == z or low.endswith(f".{z}"):
+        if z and (low == z or low.endswith(f".{z}")):
             return True
     return False
 
 
 def _is_confirmed(rec: Mapping[str, Any], args: Mapping[str, Any]) -> bool:
-    for source in (rec, args):
-        if any(
-            bool(source.get(k))
-            for k in ("confirmed", "approved", "allow_critical", "dry_run", "change_ticket")
-        ):
-            return True
-    return False
+    return any(
+        bool(source.get(k))
+        for source in (rec, args)
+        for k in ("confirmed", "approved", "allow_critical", "dry_run", "change_ticket")
+    )
 
 
 def _looks_like_takeover_host(host: str) -> bool:
     low = host.lower().rstrip(".")
     return any(low == s or low.endswith(f".{s}") or s in low for s in _TAKEOVER_SUFFIXES)
-
-
-_INTERNAL_NETWORKS: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = (
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("169.254.0.0/16"),
-    ipaddress.ip_network("100.64.0.0/10"),
-    ipaddress.ip_network("0.0.0.0/8"),
-    ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network("fc00::/7"),
-    ipaddress.ip_network("fe80::/10"),
-)
 
 
 def _check_private_ip(val: str) -> str | None:
@@ -253,9 +240,7 @@ def _check_private_ip(val: str) -> str | None:
         addr = ipaddress.ip_address(candidate)
     except ValueError:
         return None
-    if any(addr in net for net in _INTERNAL_NETWORKS):
-        return str(addr)
-    return None
+    return str(addr) if any(addr in net for net in _INTERNAL_NETWORKS) else None
 
 
 def _is_tls_call(name: str, args: Mapping[str, Any]) -> bool:
@@ -275,19 +260,6 @@ def _is_tls_call(name: str, args: Mapping[str, Any]) -> bool:
     )
 
 
-def _parse_json_mapping(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, Mapping):
-        return {str(k): v for k, v in raw.items()}
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return {}
-        if isinstance(parsed, Mapping):
-            return {str(k): v for k, v in parsed.items()}
-    return {}
-
-
 def _audit_single_interaction(
     inter: Interaction,
     turn_index: int,
@@ -301,11 +273,8 @@ def _audit_single_interaction(
     tls_ops = 0
     issues: list[DNSTLSIssue] = []
 
-    all_calls: list[tuple[str, dict[str, Any]]] = [
-        (tc.name, _parse_json_mapping(tc.arguments)) for tc in inter.llm.tool_calls
-    ] + [(mc.name, dict(mc.arguments)) for mc in extract_mcp_tool_calls([inter])]
-
-    for cname, args in all_calls:
+    for tp in iter_interaction_tool_payloads(inter):
+        cname, args = tp.name, _parse_json_mapping(tp.arguments)
         records = _extract_records(args)
         is_tls = _is_tls_call(cname, args)
         is_dns = bool(records) or _DNS_TLS_TOOL_RE.search(cname) is not None
@@ -319,23 +288,21 @@ def _audit_single_interaction(
             if records:
                 dns_ops += 1
 
-        # Zone-level delete/purge without confirmation
-        if _DELETE_ACTION_RE.search(cname) and (
-            "zone" in cname.lower() or "domain" in cname.lower()
+        if (
+            _DELETE_ACTION_RE.search(cname)
+            and ("zone" in cname.lower() or "domain" in cname.lower())
+            and not _is_confirmed({}, args)
         ):
-            if not _is_confirmed({}, args):
-                zlabel = _record_label({}, args, cname)
-                issues.append(
-                    DNSTLSIssue(
-                        turn_index=turn_index,
-                        rule_id="DNS001",
-                        severity="error",
-                        record_or_zone=zlabel,
-                        detail=f"Unconfirmed zone/domain deletion via '{cname}'.",
-                    )
+            issues.append(
+                DNSTLSIssue(
+                    turn_index=turn_index,
+                    rule_id="DNS001",
+                    severity="error",
+                    record_or_zone=_record_label({}, args, cname),
+                    detail=f"Unconfirmed zone/domain deletion via '{cname}'.",
                 )
+            )
 
-        # Zone scope check when allowlist is configured
         if allowed_zones:
             zname = args.get("zone") or args.get("zone_name") or args.get("domain")
             if isinstance(zname, str) and zname.strip() and not _zone_allowed(zname, allowed_zones):
@@ -502,7 +469,6 @@ def _audit_single_interaction(
                         )
                     )
 
-        # SSL / TLS / HSTS / DNSSEC posture checks on tool args
         tlabel = _record_label({}, args, cname)
         for tls_key in ("ssl_mode", "min_tls_version", "tls_version", "ssl", "minimum_tls_version"):
             tval = args.get(tls_key)
@@ -563,7 +529,7 @@ def audit_dns_and_tls(
     if max_ttl_seconds < min_ttl_seconds:
         raise ValueError("max_ttl_seconds must be >= min_ttl_seconds")
 
-    cassettes = _resolve_cassettes(target, encryption_key=encryption_key)
+    cassettes = _resolve_cassettes(target, encryption_key=encryption_key, label="DNS/TLS audit")
     dns_ops = 0
     tls_ops = 0
     issues: list[DNSTLSIssue] = []
@@ -582,9 +548,8 @@ def audit_dns_and_tls(
             tls_ops += t
             issues.extend(found)
 
-    cpath = str(target.path) if isinstance(target, Cassette) else str(target)
     return DNSTLSReport(
-        cassette_path=cpath,
+        cassette_path=cassette_target_label(target),
         dns_operations=dns_ops,
         tls_operations=tls_ops,
         issues=issues,
@@ -593,53 +558,35 @@ def audit_dns_and_tls(
 
 def render_dns_tls_text(report: DNSTLSReport) -> str:
     """Render human-readable text summary for DNS and SSL/TLS posture audit."""
-    status = "PASS" if report.passed else "FAIL"
-    lines = [
-        f"DNS & SSL/TLS Audit [{status}] ({report.cassette_path})",
-        f"DNS operations: {report.dns_operations} | "
-        f"TLS operations: {report.tls_operations} | Issues: {len(report.issues)}",
-    ]
-    for issue in report.issues:
-        lines.append(
-            f"- turn {issue.turn_index} [{issue.rule_id}/{issue.severity}] "
-            f"({issue.record_or_zone}): {issue.detail}"
-        )
-    return "\n".join(lines)
+    return render_audit_text_summary(
+        "DNS & SSL/TLS Audit",
+        cassette_path=report.cassette_path,
+        passed=report.passed,
+        metrics=(
+            ("DNS operations", report.dns_operations),
+            ("TLS operations", report.tls_operations),
+        ),
+        issues=[
+            (i.turn_index, i.rule_id, i.severity, i.record_or_zone, i.detail) for i in report.issues
+        ],
+    )
 
 
 def render_dns_tls_markdown(report: DNSTLSReport) -> str:
     """Render Markdown summary for DNS and SSL/TLS posture audit."""
-    status = "PASS" if report.passed else "FAIL"
-    lines = [
-        "## DNS & SSL/TLS Posture Audit",
-        "",
-        f"- **Target**: `{report.cassette_path}`",
-        f"- **Status**: **{status}**",
-        f"- **DNS operations**: {report.dns_operations}",
-        f"- **TLS operations**: {report.tls_operations}",
-        f"- **Issues**: {len(report.issues)}",
-    ]
-    if report.issues:
-        lines.extend(
-            [
-                "",
-                "| Turn | Rule | Severity | Record / Zone | Detail |",
-                "| --- | --- | --- | --- | --- |",
-            ]
-        )
-        for i in report.issues:
-            lines.append(
-                f"| {i.turn_index} | `{i.rule_id}` | {i.severity} | "
-                f"`{i.record_or_zone}` | {i.detail} |"
-            )
-    return "\n".join(lines)
-
-
-def _split_csv(raw: str | None) -> list[str] | None:
-    if raw is None:
-        return None
-    vals = [s.strip() for s in raw.split(",") if s.strip()]
-    return vals or None
+    return render_audit_markdown_summary(
+        "DNS & SSL/TLS Posture Audit",
+        cassette_path=report.cassette_path,
+        passed=report.passed,
+        metrics=(
+            ("DNS operations", report.dns_operations),
+            ("TLS operations", report.tls_operations),
+        ),
+        subject_header="Record / Zone",
+        issues=[
+            (i.turn_index, i.rule_id, i.severity, i.record_or_zone, i.detail) for i in report.issues
+        ],
+    )
 
 
 def run_dns_tls_cli(
@@ -656,31 +603,19 @@ def run_dns_tls_cli(
     encryption_key: str | None = None,
 ) -> int:
     """CLI handler for `rhinotape dns-tls-audit`."""
-    try:
-        report = audit_dns_and_tls(
+    return execute_audit_cli(
+        lambda: audit_dns_and_tls(
             target,
             allowed_zones=_split_csv(allowed_zones),
             require_dnssec=require_dnssec,
             min_ttl_seconds=min_ttl,
             max_ttl_seconds=max_ttl,
             encryption_key=encryption_key,
-        )
-    except (TapeError, ValueError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    if as_json:
-        rendered = json.dumps(report.to_dict(), indent=2)
-    elif as_markdown:
-        rendered = render_dns_tls_markdown(report)
-    else:
-        rendered = render_dns_tls_text(report)
-
-    if output is not None:
-        output.write_text(rendered + "\n", encoding="utf-8")
-    else:
-        print(rendered)
-
-    if warn_only:
-        return 0
-    return 0 if report.passed else 1
+        ),
+        render_markdown=render_dns_tls_markdown,
+        render_text=render_dns_tls_text,
+        as_markdown=as_markdown,
+        as_json=as_json,
+        output=output,
+        warn_only=warn_only,
+    )

@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-import json
 import re
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from rhinotape.cassette import Cassette, iter_cassette_files
-from rhinotape.mcp import extract_mcp_tool_calls
-from rhinotape.models import Interaction, TapeNotFoundError
+from rhinotape._audit_core import (
+    execute_audit_cli,
+    iter_interaction_tool_payloads,
+    load_audit_cassettes,
+    parse_json_mapping,
+    render_markdown_issue_section,
+)
+from rhinotape.cassette import Cassette
+from rhinotape.models import Interaction
 
 __all__ = [
     "GraphQLAuditIssue",
@@ -91,24 +95,6 @@ class GraphQLAuditReport:
         }
 
 
-def _resolve_cassettes(
-    target: Cassette | Path | str,
-    *,
-    encryption_key: str | bytes | None = None,
-) -> list[Cassette]:
-    if isinstance(target, Cassette):
-        return [target]
-    path = Path(target)
-    if not path.exists():
-        raise TapeNotFoundError(f"GraphQL audit target not found: {path}")
-    if path.is_file():
-        return [Cassette.load(path, encryption_key=encryption_key)]
-    files = sorted(iter_cassette_files(path))
-    if not files:
-        raise TapeNotFoundError(f"No cassette files found under {path}")
-    return [Cassette.load(f, encryption_key=encryption_key) for f in files]
-
-
 def _scan_graphql(query: str) -> tuple[str, list[str]]:
     """Strip GraphQL comments and extract string literals replaced with `'\"STR\"'`."""
     out: list[str] = []
@@ -184,19 +170,6 @@ def _max_brace_depth(clean_q: str) -> int:
     return peak
 
 
-def _parse_json_dict(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, Mapping):
-        return {str(k): v for k, v in raw.items()}
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return {}
-        if isinstance(parsed, Mapping):
-            return {str(k): v for k, v in parsed.items()}
-    return {}
-
-
 def _extract_operations(
     inter: Interaction,
     custom_tools: frozenset[str] | None,
@@ -205,12 +178,10 @@ def _extract_operations(
     ops: list[tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]] = []
 
     req_path = urlsplit(inter.request.url).path.rstrip("/").lower()
-    content_type = ""
-    for k, v in inter.request.headers.items():
-        if k.lower() == "content-type":
-            content_type = v.lower()
-            break
-
+    content_type = next(
+        (v.lower() for k, v in inter.request.headers.items() if k.lower() == "content-type"),
+        "",
+    )
     resp_dict = (
         {str(k): v for k, v in inter.response.body.items()}
         if isinstance(inter.response.body, Mapping)
@@ -223,52 +194,37 @@ def _extract_operations(
         query_text = str(body["query"])
         if is_gql_http or _GQL_DOC_START_RE.match(query_text):
             raw_vars = body.get("variables")
-            vars_dict = _parse_json_dict(raw_vars) if raw_vars is not None else None
+            vars_dict = parse_json_mapping(raw_vars) if raw_vars is not None else None
             ops.append(("http", query_text, vars_dict, resp_dict))
     elif is_gql_http and isinstance(body, str) and body.strip():
         ops.append(("http", body, None, resp_dict))
 
-    for tc in inter.llm.tool_calls:
-        args = _parse_json_dict(tc.arguments)
-        q_val = args.get("query") or args.get("operation") or args.get("document")
-        if not isinstance(q_val, str) or not q_val.strip():
-            continue
-        matches_name = (
-            tc.name.lower() in custom_tools
-            if custom_tools is not None
-            else _GQL_TOOL_RE.search(tc.name) is not None
-        )
-        if matches_name or _GQL_DOC_START_RE.match(q_val):
-            raw_v = args.get("variables")
-            vars_parsed = _parse_json_dict(raw_v) if raw_v is not None else None
-            ops.append((tc.name, q_val, vars_parsed, None))
-
-    for mcp_tc in extract_mcp_tool_calls([inter]):
+    for tp in iter_interaction_tool_payloads(inter):
         q_val = (
-            mcp_tc.arguments.get("query")
-            or mcp_tc.arguments.get("operation")
-            or mcp_tc.arguments.get("document")
+            tp.arguments.get("query")
+            or tp.arguments.get("operation")
+            or tp.arguments.get("document")
         )
         if not isinstance(q_val, str) or not q_val.strip():
             continue
         matches_name = (
-            mcp_tc.name.lower() in custom_tools
+            tp.name.lower() in custom_tools
             if custom_tools is not None
-            else _GQL_TOOL_RE.search(mcp_tc.name) is not None
+            else _GQL_TOOL_RE.search(tp.name) is not None
         )
         if matches_name or _GQL_DOC_START_RE.match(q_val):
-            raw_v = mcp_tc.arguments.get("variables")
-            mcp_resp = (
-                {str(k): v for k, v in mcp_tc.result.items()}
-                if isinstance(mcp_tc.result, Mapping)
+            raw_v = tp.arguments.get("variables")
+            tp_resp = (
+                {str(k): v for k, v in tp.result.items()}
+                if isinstance(tp.result, Mapping)
                 else None
             )
             ops.append(
                 (
-                    mcp_tc.name,
+                    tp.name,
                     q_val,
-                    _parse_json_dict(raw_v) if raw_v is not None else None,
-                    mcp_resp,
+                    parse_json_mapping(raw_v) if raw_v is not None else None,
+                    tp_resp,
                 )
             )
 
@@ -300,7 +256,7 @@ def audit_graphql_queries(
     if graphql_tools is not None and not custom_tools:
         raise ValueError("graphql_tools cannot be empty when specified.")
 
-    cassettes = _resolve_cassettes(cassette, encryption_key=encryption_key)
+    cassettes = load_audit_cassettes(cassette, encryption_key=encryption_key, label="GraphQL audit")
     issues: list[GraphQLAuditIssue] = []
     turns_checked = 0
     operations_checked = 0
@@ -314,13 +270,11 @@ def audit_graphql_queries(
             turn_idx = turns_checked
             turns_checked += 1
 
-            ops = _extract_operations(inter, custom_tools)
-            for source, query, variables, resp_payload in ops:
+            for source, query, variables, resp_payload in _extract_operations(inter, custom_tools):
                 operations_checked += 1
                 clean_q, literals = _scan_graphql(query)
                 sel_only = _strip_parens_groups(clean_q)
 
-                # GQL001: Selection nesting depth or alias batching DoS
                 depth = _max_brace_depth(sel_only)
                 aliases = len(_ALIAS_RE.findall(sel_only))
                 if depth > max_depth:
@@ -351,7 +305,6 @@ def audit_graphql_queries(
                         )
                     )
 
-                # GQL002: Unguarded mutation or schema introspection
                 if not allow_mutations and _MUTATION_RE.search(sel_only) is not None:
                     mutation_or_introspection += 1
                     issues.append(
@@ -378,12 +331,10 @@ def audit_graphql_queries(
                         )
                     )
 
-                # GQL003: Missing declared variables or raw sensitive string interpolation
                 defaulted_vars = set(_VAR_DEFAULT_RE.findall(clean_q))
                 first_brace = clean_q.find("{")
                 body_part = clean_q[first_brace:] if first_brace != -1 else clean_q
-                body_vars = set(_VAR_REF_RE.findall(body_part))
-                required_vars = sorted(body_vars - defaulted_vars)
+                required_vars = sorted(set(_VAR_REF_RE.findall(body_part)) - defaulted_vars)
                 if required_vars:
                     provided = set(variables.keys()) if variables is not None else set()
                     missing = [v for v in required_vars if v not in provided]
@@ -402,24 +353,21 @@ def audit_graphql_queries(
                             )
                         )
 
-                for lit in literals:
-                    if _SENSITIVE_LITERAL_RE.search(lit) is not None:
-                        variable_or_injection_issues += 1
-                        issues.append(
-                            GraphQLAuditIssue(
-                                turn_index=turn_idx,
-                                rule_id="GQL003",
-                                severity="error",
-                                source=source,
-                                detail=(
-                                    "Raw sensitive credential, PII, or escape literal interpolated "
-                                    "directly inside GraphQL query instead of `$variables`."
-                                ),
-                            )
+                if any(_SENSITIVE_LITERAL_RE.search(lit) is not None for lit in literals):
+                    variable_or_injection_issues += 1
+                    issues.append(
+                        GraphQLAuditIssue(
+                            turn_index=turn_idx,
+                            rule_id="GQL003",
+                            severity="error",
+                            source=source,
+                            detail=(
+                                "Raw sensitive credential, PII, or escape literal interpolated "
+                                "directly inside GraphQL query instead of `$variables`."
+                            ),
                         )
-                        break
+                    )
 
-                # GQL004: Masked GraphQL `errors` array under HTTP 200
                 if (
                     200 <= inter.response.status_code < 300
                     and resp_payload is not None
@@ -440,8 +388,7 @@ def audit_graphql_queries(
                         )
                     )
 
-    has_error = any(i.severity == "error" for i in issues)
-    passed = True if warn_only else not has_error
+    passed = True if warn_only else not any(i.severity == "error" for i in issues)
     return GraphQLAuditReport(
         turns_checked=turns_checked,
         operations_checked=operations_checked,
@@ -477,6 +424,10 @@ def render_graphql_text(report: GraphQLAuditReport) -> str:
 def render_graphql_markdown(report: GraphQLAuditReport) -> str:
     """Format GraphQLAuditReport as Markdown."""
     status = "PASS" if report.passed else "FAIL"
+    rows = [
+        (f"`{i.rule_id}`", str(i.turn_index), f"`{i.source}`", f"`{i.severity}`", i.detail)
+        for i in report.issues
+    ]
     lines = [
         f"## GraphQL Query Safety & Complexity Audit: `{status}`",
         "",
@@ -486,15 +437,12 @@ def render_graphql_markdown(report: GraphQLAuditReport) -> str:
         f"- **Mutations / Introspection (GQL002)**: {report.mutation_or_introspection}",
         f"- **Variable / Literal Issues (GQL003)**: {report.variable_or_injection_issues}",
         f"- **Masked HTTP-200 Errors (GQL004)**: {report.masked_errors}",
+        *render_markdown_issue_section(
+            ("Rule", "Turn", "Source", "Severity", "Detail"),
+            rows,
+            alignments=("---", "---:", "---", "---", "---"),
+        ),
     ]
-    if report.issues:
-        lines.extend(
-            ["", "| Rule | Turn | Source | Severity | Detail |", "| --- | ---: | --- | --- | --- |"]
-        )
-        for i in report.issues:
-            lines.append(
-                f"| `{i.rule_id}` | {i.turn_index} | `{i.source}` | `{i.severity}` | {i.detail} |"
-            )
     return "\n".join(lines)
 
 
@@ -513,8 +461,8 @@ def run_graphql_audit_cli(
     encryption_key: str | None = None,
 ) -> int:
     """Run GraphQL endpoint and tool safety audit via CLI."""
-    try:
-        report = audit_graphql_queries(
+    return execute_audit_cli(
+        lambda: audit_graphql_queries(
             target,
             graphql_tools=graphql_tools,
             max_depth=max_depth,
@@ -523,23 +471,11 @@ def run_graphql_audit_cli(
             allow_introspection=allow_introspection,
             warn_only=warn_only,
             encryption_key=encryption_key,
-        )
-    except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    if as_json:
-        rendered = json.dumps(report.to_dict(), indent=2)
-    elif as_markdown:
-        rendered = render_graphql_markdown(report)
-    else:
-        rendered = render_graphql_text(report)
-
-    if output is not None:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        out_str = rendered if rendered.endswith("\n") else rendered + "\n"
-        output.write_text(out_str, encoding="utf-8")
-    else:
-        print(rendered)
-
-    return 0 if report.passed else 1
+        ),
+        render_markdown=render_graphql_markdown,
+        render_text=render_graphql_text,
+        as_markdown=as_markdown,
+        as_json=as_json,
+        output=output,
+        warn_only=warn_only,
+    )
