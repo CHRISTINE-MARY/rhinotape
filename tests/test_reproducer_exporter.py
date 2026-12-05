@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import ast
 import json
+import re
+import shlex
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -89,3 +92,162 @@ def test_turn_bounds_and_repro_cli(tmp_path: Path, capsys: pytest.CaptureFixture
     assert rc_py == 0
     ast.parse(out_py.read_text(encoding="utf-8"))
     assert "export_to_curl" in rhinotape.__all__
+
+
+def test_export_curl_prevents_newline_comment_breakout_and_shell_injection() -> None:
+    cas = (
+        CassetteBuilder(Path("/tmp/evil\ntouch /tmp/pwned_path\rrm -rf /\x00name.tape.json"))
+        .add_openai_chat("hello", reply="world")
+        .build()
+    )
+    inter = cas.interactions[0]
+    req = replace(
+        inter.request,
+        method="POST\r\necho INJECTED_METHOD; $(id)\x00",
+        url="https://api.example.com/v1/chat\r\necho INJECTED_URL\x00?q='$(id)'",
+        headers={
+            "\r\nAuthorization\n\x00": "Bearer dummy\necho INJECTED_AUTH",
+            'X-Evil"\n$(echo INJECTED_KEY)`id`': "val'\"\r\necho INJECTED_VAL\x00$(id)",
+        },
+        body="line1\x00'$(echo INJECTED_BODY)'",
+    )
+    cas.interactions[0] = replace(inter, request=req)
+
+    curl_script = export_to_curl(cas)
+    assert "\x00" not in curl_script
+    assert "\r" not in curl_script
+
+    non_comment_lines: list[str] = []
+    for line in curl_script.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        assert line in {"set -euo pipefail", "curl \\"} or line.startswith("  ")
+        non_comment_lines.append(line)
+
+    unquoted_shell = re.sub(r"\\'|'[^']*'", "", "\n".join(non_comment_lines))
+    for marker in (
+        "INJECTED_METHOD",
+        "INJECTED_URL",
+        "INJECTED_AUTH",
+        "INJECTED_KEY",
+        "INJECTED_VAL",
+        "INJECTED_BODY",
+        "pwned_path",
+        "$(",
+        "`",
+    ):
+        assert marker not in unquoted_shell
+
+    tokens = shlex.split(curl_script, comments=True)
+    assert tokens[:3] == ["set", "-euo", "pipefail"]
+    assert tokens[3] == "curl"
+    subprocess.run(["bash", "-n"], input=curl_script, text=True, check=True)
+
+    harness = 'curl() { printf "%s\\n" "$@"; }\n' + curl_script
+    proc = subprocess.run(
+        ["/bin/bash", "-c", harness],
+        env={"OPENAI_API_KEY": "stub-env-val"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    argv_lines = proc.stdout.splitlines()
+    assert "Authorization: Bearer stub-env-val" in argv_lines
+    assert "line1'$(echo INJECTED_BODY)'" in argv_lines
+
+
+def test_export_httpx_prevents_comment_code_injection_and_nul_bytes() -> None:
+    cas = (
+        CassetteBuilder(
+            Path(
+                "/tmp/evil\n    os.system('echo PWNED_PATH')\r"
+                "    raise RuntimeError('CR_BREAKOUT')\x00/repro.tape.json"
+            )
+        )
+        .add_openai_chat("hello", reply="world")
+        .build()
+    )
+    inter = cas.interactions[0]
+    req = replace(
+        inter.request,
+        method="POST\nraise RuntimeError('METHOD')",
+        url=(
+            "https://api.example.com/v1/chat\n"
+            "        os.system('echo PWNED_URL')\r"
+            "        raise RuntimeError('URL_CR')\x00/end"
+        ),
+        headers={"X-Hdr\nEvil": "val\r\n\x00evil"},
+    )
+    cas.interactions[0] = replace(inter, request=req)
+
+    py_code = export_to_httpx_script(cas)
+    assert "\x00" not in py_code
+    compile(py_code, "<repro>", "exec")
+
+    tree = ast.parse(py_code)
+    main_defs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main"]
+    assert len(main_defs) == 1
+    assert len(main_defs[0].body) == 1
+    with_stmt = main_defs[0].body[0]
+    assert isinstance(with_stmt, ast.With)
+    for node in ast.walk(tree):
+        assert not isinstance(node, ast.Raise)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            assert node.func.attr != "system"
+
+
+def test_export_har_preserves_case_insensitive_content_type() -> None:
+    b = CassetteBuilder(Path("har_ci.tape.json"))
+    b.add_openai_chat("t0", reply="r0")
+    b.add_openai_chat("t1", reply="r1")
+    b.add_openai_chat("t2", reply="r2")
+    cas = b.build()
+
+    i0, i1, i2 = cas.interactions
+    cas.interactions[0] = replace(
+        i0,
+        request=replace(
+            i0.request,
+            headers={"Content-Type": "text/plain; charset=utf-8"},
+            body="hello plain",
+        ),
+        response=replace(
+            i0.response,
+            headers={"Content-Type": "text/markdown; charset=utf-8"},
+            body="# Title",
+        ),
+    )
+    cas.interactions[1] = replace(
+        i1,
+        request=replace(
+            i1.request,
+            headers={"CONTENT-TYPE": "application/x-www-form-urlencoded"},
+            body="a=1&b=2",
+        ),
+        response=replace(
+            i1.response,
+            headers={"cOnTeNt-TyPe": "application/problem+json"},
+            body=None,
+        ),
+    )
+    cas.interactions[2] = replace(
+        i2,
+        request=replace(
+            i2.request,
+            headers={"Content-Type": "application/vnd.api+json"},
+            body={"data": 1},
+        ),
+        response=replace(
+            i2.response,
+            headers={"Content-Type": "application/vnd.api+json"},
+            body={"ok": True},
+        ),
+    )
+
+    entries = export_to_har(cas)["log"]["entries"]
+    assert entries[0]["request"]["postData"]["mimeType"] == "text/plain; charset=utf-8"
+    assert entries[0]["response"]["content"]["mimeType"] == "text/markdown; charset=utf-8"
+    assert entries[1]["request"]["postData"]["mimeType"] == "application/x-www-form-urlencoded"
+    assert entries[1]["response"]["content"]["mimeType"] == "application/problem+json"
+    assert entries[2]["request"]["postData"]["mimeType"] == "application/vnd.api+json"
+    assert entries[2]["response"]["content"]["mimeType"] == "application/vnd.api+json"
