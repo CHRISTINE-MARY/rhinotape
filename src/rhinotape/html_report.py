@@ -51,17 +51,45 @@ _FILTER_JS = """
   const q = document.getElementById('tape-search');
   const prov = document.getElementById('tape-provider');
   const st = document.getElementById('tape-status');
+  const cards = document.querySelectorAll('.card');
+  const summary = document.getElementById('tape-filter-summary');
+  const empty = document.getElementById('tape-filter-empty');
+  const kpis = ['calls', 'tokens', 'cached-reasoning', 'cost', 'latency']
+    .map(name => document.getElementById('tape-kpi-' + name));
+  const totals = kpis.map(el => el.textContent);
+  const number = new Intl.NumberFormat('en-US');
   function apply() {
     const term = (q.value || '').toLowerCase();
     const p = prov.value;
     const s = st.value;
-    document.querySelectorAll('.card').forEach(el => {
-      const okQ = !term || (el.dataset.search || '').includes(term);
-      const okP = !p || el.dataset.provider === p;
-      const code = parseInt(el.dataset.status || '0', 10);
+    let calls = 0, tokens = 0, cached = 0, reasoning = 0, cost = 0, latency = 0;
+    cards.forEach(el => {
+      const row = el.dataset;
+      const okQ = !term || (row.search || '').includes(term);
+      const okP = !p || row.provider === p;
+      const code = parseInt(row.status || '0', 10);
       const okS = !s || (s === 'ok' ? code < 400 : code >= 400);
-      el.style.display = (okQ && okP && okS) ? '' : 'none';
+      const visible = okQ && okP && okS;
+      el.hidden = !visible;
+      if (!visible) return;
+      calls++;
+      tokens += Number(row.tokens);
+      cached += Number(row.cached);
+      reasoning += Number(row.reasoning);
+      cost += Number(row.cost);
+      latency += Number(row.latency);
     });
+    const filtered = [
+      String(calls),
+      number.format(tokens),
+      number.format(cached) + ' / ' + number.format(reasoning),
+      '$' + cost.toFixed(6),
+      latency.toFixed(1) + 'ms'
+    ];
+    const values = calls === cards.length ? totals : filtered;
+    kpis.forEach((el, i) => { el.textContent = values[i]; });
+    summary.textContent = 'Showing ' + calls + ' of ' + cards.length;
+    empty.hidden = calls !== 0 || cards.length === 0;
   }
   q.addEventListener('input', apply);
   prov.addEventListener('change', apply);
@@ -194,7 +222,10 @@ def _render_interaction_card(
     cost_val = inter.llm.estimated_cost_usd if math.isfinite(inter.llm.estimated_cost_usd) else 0.0
     return (
         f"<div class='card' data-provider='{provider}' data-status='{status}' "
-        f"data-search='{search_blob}'>"
+        f"data-search='{search_blob}' data-tokens='{inter.llm.usage.total_tokens}' "
+        f"data-cached='{inter.llm.usage.cached_input_tokens}' "
+        f"data-reasoning='{inter.llm.usage.reasoning_tokens}' "
+        f"data-cost='{cost_val}' data-latency='{safe_lat}'>"
         f"<details><summary>"
         f"{cassette_badge}"
         f"<span class='badge {status_cls}'>{status}</span>"
@@ -283,20 +314,23 @@ def render_html_report(
         "</head><body><div class='wrap'>",
         f"<h1>{esc_title}</h1>",
         "<div class='kpis'>",
-        f"<div class='kpi'><div class='label'>Cassettes</div>"
+        f"<div class='kpi'><div class='label'>Cassettes (total)</div>"
         f"<div class='val'>{len(cassettes)}</div></div>",
         f"<div class='kpi'><div class='label'>Calls</div>"
-        f"<div class='val'>{total_calls}</div></div>",
+        f"<div class='val' id='tape-kpi-calls'>{total_calls}</div></div>",
         f"<div class='kpi'><div class='label'>Tokens</div>"
-        f"<div class='val'>{total_tokens:,}</div></div>",
+        f"<div class='val' id='tape-kpi-tokens'>{total_tokens:,}</div></div>",
         f"<div class='kpi'><div class='label'>Cached / Reasoning</div>"
-        f"<div class='val'>{total_cached:,} / {total_reasoning:,}</div></div>",
+        "<div class='val' id='tape-kpi-cached-reasoning'>"
+        f"{total_cached:,} / {total_reasoning:,}</div></div>",
         f"<div class='kpi'><div class='label'>Est. Cost</div>"
-        f"<div class='val'>${total_cost:.6f}</div></div>",
+        f"<div class='val' id='tape-kpi-cost'>${total_cost:.6f}</div></div>",
         f"<div class='kpi'><div class='label'>Total Latency</div>"
-        f"<div class='val'>{total_latency:.1f}ms</div></div>",
+        f"<div class='val' id='tape-kpi-latency'>{total_latency:.1f}ms</div></div>",
         "</div>",
         controls_html,
+        f"<p id='tape-filter-summary' role='status'>Showing {total_calls} of {total_calls}</p>",
+        "<p id='tape-filter-empty' hidden>No interactions match the current filters.</p>",
         cards_html or "<p>No interactions recorded.</p>",
         f"</div><script>{_FILTER_JS}</script></body></html>\n",
     ]

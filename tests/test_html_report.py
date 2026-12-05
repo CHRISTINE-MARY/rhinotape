@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -110,6 +111,8 @@ def test_render_html_report_empty(tmp_path: Path) -> None:
     empty = Cassette(path=tmp_path / "empty.tape.json", interactions=[])
     doc = render_html_report([empty])
     assert "No interactions recorded." in doc
+    assert "id='tape-filter-summary' role='status'>Showing 0 of 0" in doc
+    assert "id='tape-filter-empty' hidden" in doc
     assert render_html_report([]).count("No interactions recorded.") == 1
 
 
@@ -227,3 +230,40 @@ def test_html_report_hides_negative_latency_and_searches_thinking_and_prompt(
     search = omitted.split("data-search='", 1)[1].split("'", 1)[0]
     assert "secret prompt" not in search
     assert "secret thinking" not in search
+
+
+def test_html_report_exposes_filtered_summary_and_card_metrics(tmp_path: Path) -> None:
+    cassette = _make_sample_cassette(tmp_path / "sample.tape.json")
+
+    doc = render_html_report([cassette])
+
+    for field in ("calls", "tokens", "cached-reasoning", "cost", "latency"):
+        assert doc.count(f"id='tape-kpi-{field}'") == 1
+    assert "id='tape-filter-summary' role='status'>Showing 2 of 2" in doc
+    assert "id='tape-filter-empty' hidden>No interactions match" in doc
+    assert (
+        "data-tokens='30' data-cached='5' data-reasoning='4' "
+        "data-cost='0.001234' data-latency='125.5'" in doc
+    )
+    assert (
+        "data-tokens='5' data-cached='0' data-reasoning='0' "
+        "data-cost='0.0001' data-latency='50.0'" in doc
+    )
+    assert "<script src=" not in doc
+    assert "<link rel=" not in doc
+
+
+def test_html_report_filter_metrics_normalize_invalid_numbers(tmp_path: Path) -> None:
+    cassette = _make_sample_cassette(tmp_path / "sample.tape.json")
+    inter = cassette.interactions[0]
+    cassette.interactions[0] = replace(
+        inter,
+        latency_ms=float("inf"),
+        llm=replace(inter.llm, estimated_cost_usd=float("nan")),
+    )
+
+    doc = render_html_report([cassette])
+
+    assert "data-cost='0.0' data-latency='0.0'" in doc
+    assert "id='tape-kpi-cost'>$0.000100" in doc
+    assert "id='tape-kpi-latency'>50.0ms" in doc
