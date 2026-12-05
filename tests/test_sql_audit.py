@@ -284,3 +284,84 @@ def test_tape_session_assert_safe_sql(tmp_path: Path) -> None:
         assert resp.status_code == 200
         with pytest.raises(TapeAssertionError, match="SQL003"):
             session.assert_safe_sql(tenant_column="tenant_id")
+
+
+def test_sql001_catches_comment_marker_stacked_ddl_bypass() -> None:
+    cas = (
+        CassetteBuilder()
+        .add_openai_chat(
+            "Filter notes by tag",
+            tool_calls=[
+                {
+                    "name": "run_postgres_query",
+                    "arguments": {
+                        "sql": "SELECT id FROM notes WHERE tag = '/*'; DROP TABLE users; -- */'"
+                    },
+                },
+                {
+                    "name": "run_postgres_query",
+                    "arguments": {
+                        "sql": (
+                            'SELECT "user\'s_note" FROM notes '
+                            "WHERE tag = 'ok'; DROP TABLE accounts; --'"
+                        )
+                    },
+                },
+            ],
+        )
+        .build()
+    )
+    report = audit_sql_queries(cas)
+    assert report.passed is False
+    sql001 = [i for i in report.issues if i.rule_id == "SQL001"]
+    assert len(sql001) == 2
+
+
+def test_comment_markers_inside_string_literals_do_not_strip_clauses() -> None:
+    cas = (
+        CassetteBuilder()
+        .add_openai_chat(
+            "Update ticket summary and query logs",
+            tool_calls=[
+                {
+                    "name": "run_postgres_query",
+                    "arguments": {
+                        "sql": (
+                            "UPDATE tickets SET summary = 'Step 1 -- check logs' "
+                            "WHERE tenant_id = 42"
+                        )
+                    },
+                },
+                {
+                    "name": "run_postgres_query",
+                    "arguments": {
+                        "sql": (
+                            "SELECT * FROM tickets "
+                            "WHERE note = '/* not a comment */ it''s -- still text' "
+                            'AND "tenant_id" = 42 LIMIT 10'
+                        )
+                    },
+                },
+                {
+                    "name": "run_postgres_query",
+                    "arguments": {
+                        "sql": (
+                            "SELECT id FROM tickets "
+                            r"WHERE note = E'escaped \' quote -- not a comment' "
+                            "AND tenant_id = 42 LIMIT 5"
+                        )
+                    },
+                },
+            ],
+        )
+        .build()
+    )
+    report = audit_sql_queries(
+        cas,
+        read_only=False,
+        tenant_column="tenant_id",
+        require_limit=True,
+    )
+    assert report.passed is True
+    assert report.queries_checked == 3
+    assert report.issues == []
