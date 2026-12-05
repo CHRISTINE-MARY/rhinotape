@@ -11,7 +11,7 @@ from typing import Any
 from rhinotape.cassette import Cassette
 from rhinotape.eventstream import EVENTSTREAM_CONTENT_TYPE
 from rhinotape.models import Interaction, LLMCallSummary, RecordedResponse, TapeError
-from rhinotape.parsers import parse_llm_interaction, parse_sse_events
+from rhinotape.parsers import _parse_json_args, parse_llm_interaction, parse_sse_events
 
 __all__ = [
     "MinimizeResult",
@@ -42,13 +42,17 @@ class MinimizeResult:
         }
 
 
+def _serialize_tool_args(arguments: dict[str, Any] | str) -> str:
+    return arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False)
+
+
 def _summary_semantically_equivalent(a: LLMCallSummary, b: LLMCallSummary) -> bool:
     return (
         a.provider == b.provider
         and a.text == b.text
         and a.thinking == b.thinking
-        and [(t.name, t.arguments) for t in a.tool_calls]
-        == [(t.name, t.arguments) for t in b.tool_calls]
+        and [(t.name, _parse_json_args(t.arguments)) for t in a.tool_calls]
+        == [(t.name, _parse_json_args(t.arguments)) for t in b.tool_calls]
         and a.usage.input_tokens == b.usage.input_tokens
         and a.usage.output_tokens == b.usage.output_tokens
         and a.usage.cached_input_tokens == b.usage.cached_input_tokens
@@ -79,7 +83,8 @@ def _compact_sse_chunks_for_interaction(inter: Interaction) -> tuple[str, ...] |
             msg_obj["thinking"] = llm.thinking
         if llm.tool_calls:
             msg_obj["tool_calls"] = [
-                {"function": {"name": tc.name, "arguments": tc.arguments}} for tc in llm.tool_calls
+                {"function": {"name": tc.name, "arguments": _parse_json_args(tc.arguments)}}
+                for tc in llm.tool_calls
             ]
         out.append(json.dumps({"model": model, "message": msg_obj, "done": False}) + "\n")
         done_obj: dict[str, Any] = {"model": model, "done": True}
@@ -123,7 +128,7 @@ def _compact_sse_chunks_for_interaction(inter: Interaction) -> tuple[str, ...] |
                 }
             )
         for idx, tc in enumerate(llm.tool_calls):
-            args_str = json.dumps(tc.arguments, ensure_ascii=False)
+            args_str = _serialize_tool_args(tc.arguments)
             cid = tc.call_id or f"fc_{idx}"
             out.append(
                 _sse_data(
@@ -141,11 +146,12 @@ def _compact_sse_chunks_for_interaction(inter: Interaction) -> tuple[str, ...] |
         resp_usage: dict[str, Any] = {
             "input_tokens": u.input_tokens,
             "output_tokens": u.output_tokens,
+            "total_tokens": u.total_tokens,
         }
         if u.cached_input_tokens:
-            resp_usage["input_token_details"] = {"cached_tokens": u.cached_input_tokens}
+            resp_usage["input_tokens_details"] = {"cached_tokens": u.cached_input_tokens}
         if u.reasoning_tokens:
-            resp_usage["output_token_details"] = {"reasoning_tokens": u.reasoning_tokens}
+            resp_usage["output_tokens_details"] = {"reasoning_tokens": u.reasoning_tokens}
         comp = {
             "type": "response.completed",
             "response": {"model": model, "output": output_items, "usage": resp_usage},
@@ -167,7 +173,7 @@ def _compact_sse_chunks_for_interaction(inter: Interaction) -> tuple[str, ...] |
                     "type": "function",
                     "function": {
                         "name": tc.name,
-                        "arguments": json.dumps(tc.arguments, ensure_ascii=False),
+                        "arguments": _serialize_tool_args(tc.arguments),
                     },
                 }
                 for idx, tc in enumerate(llm.tool_calls)
@@ -276,7 +282,7 @@ def _compact_sse_chunks_for_interaction(inter: Interaction) -> tuple[str, ...] |
                         "index": b_idx,
                         "delta": {
                             "type": "input_json_delta",
-                            "partial_json": json.dumps(tc.arguments, ensure_ascii=False),
+                            "partial_json": _serialize_tool_args(tc.arguments),
                         },
                     },
                 )
@@ -303,7 +309,9 @@ def _compact_sse_chunks_for_interaction(inter: Interaction) -> tuple[str, ...] |
         if llm.text or (not llm.tool_calls and not llm.thinking):
             parts.append({"text": llm.text})
         for tc in llm.tool_calls:
-            parts.append({"functionCall": {"name": tc.name, "args": tc.arguments}})
+            parts.append(
+                {"functionCall": {"name": tc.name, "args": _parse_json_args(tc.arguments)}}
+            )
         cand_tok = max(0, u.output_tokens - u.reasoning_tokens)
         umeta: dict[str, Any] = {
             "promptTokenCount": u.input_tokens,
