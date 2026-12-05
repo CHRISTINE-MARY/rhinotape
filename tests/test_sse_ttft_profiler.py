@@ -1571,3 +1571,68 @@ def test_adversarial_mixed_session_single_p95_compare_and_xss(
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html_doc
     assert "TTFT 55.0ms" in html_doc
     assert "150.0 tok/s" in html_doc
+
+
+def test_single_chunk_burst_stream_ignores_post_chunk_teardown_jitter() -> None:
+    """1-chunk burst streams must not divide output_tokens by 1-2ms of stream-close overhead."""
+    from rhinotape.session import _with_perf_metrics, replace_response
+
+    burst_chunks = (
+        'data: {"id":"1","model":"gpt-4o-mini","choices":[{"delta":{"content":"burst"}}],'
+        '"usage":{"prompt_tokens":4,"completion_tokens":10}}\n\n',
+    )
+    base_summary = LLMCallSummary(
+        provider="openai",
+        model="gpt-4o-mini",
+        usage=Usage(input_tokens=4, output_tokens=10),
+        text="burst",
+        is_stream=True,
+    )
+    # Exact timing observed on loaded macOS runners: ttft_ms=28.91ms, stream close at 30.72ms
+    with_metrics = _with_perf_metrics(
+        base_summary,
+        latency_ms=30.72,
+        ttft_ms=28.91,
+        stream_chunks=burst_chunks,
+    )
+    assert with_metrics.ttft_ms == pytest.approx(28.91)
+    assert with_metrics.tokens_per_second == pytest.approx(round(10 / 0.03072, 2))
+    assert with_metrics.tokens_per_second < 1000.0
+
+    # Multi-chunk streams still measure post-TTFT decode window (latency_ms - ttft_ms)
+    multi_chunks = (
+        'data: {"id":"1","model":"gpt-4o-mini","choices":[{"delta":{"content":"hel"}}]}\n\n',
+        'data: {"id":"1","model":"gpt-4o-mini","choices":[{"delta":{"content":"lo"}}],'
+        '"usage":{"prompt_tokens":4,"completion_tokens":10}}\n\n',
+        "data: [DONE]\n\n",
+    )
+    multi_metrics = _with_perf_metrics(
+        base_summary,
+        latency_ms=128.91,
+        ttft_ms=28.91,
+        stream_chunks=multi_chunks,
+    )
+    assert multi_metrics.tokens_per_second == pytest.approx(100.0)
+
+    # replace_response(latency_ms=...) preserves single-chunk burst semantics too
+    inter = Interaction(
+        request=RecordedRequest(
+            method="POST",
+            url="https://api.openai.com/v1/chat/completions",
+            headers={},
+            body={"model": "gpt-4o-mini"},
+            fingerprint="fp-burst",
+        ),
+        response=RecordedResponse(
+            status_code=200,
+            headers={"content-type": "text/event-stream"},
+            body=None,
+            body_encoding="stream",
+            stream_chunks=burst_chunks,
+            chunk_delays_ms=(28.91,),
+        ),
+        latency_ms=29.11,
+        llm=with_metrics,
+    )
+    updated = replace_response(inter, latency_ms=30.72)
+    assert updated.llm.tokens_per_second == pytest.approx(round(10 / 0.03072, 2))
