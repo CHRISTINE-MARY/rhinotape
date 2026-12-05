@@ -145,9 +145,14 @@ def test_ci_test_matrix_uses_sysmon_coverage_on_linux_and_xdist_elsewhere() -> N
     xdist_steps = [s for s in steps if "pytest -n auto" in s]
     assert len(xdist_steps) == 1
     xdist_step = xdist_steps[0]
-    assert "if: matrix.os != 'ubuntu-latest'" in xdist_step
+    assert "if: matrix.os == 'macos-latest'" in xdist_step
     assert "pytest -n auto --dist loadscope -q -W error" in xdist_step
     assert "coverage" not in xdist_step
+
+    win_steps = [s for s in steps if "if: matrix.os == 'windows-latest'" in s]
+    assert len(win_steps) == 1
+    assert "pytest -q -W error" in win_steps[0]
+    assert "coverage" not in win_steps[0]
 
     # Offline wheel build & smoke test remains intact on ubuntu-latest Python 3.12
     build_steps = [s for s in steps if "uv build" in s]
