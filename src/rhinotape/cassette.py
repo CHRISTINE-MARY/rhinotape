@@ -15,8 +15,9 @@ import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from rhinotape._filelock import advisory_file_lock
 from rhinotape.crypto import (
@@ -40,6 +41,14 @@ CASSETTE_EXTENSIONS: tuple[str, ...] = (
 )
 MAX_CASSETTE_BYTES = 100 * 1024 * 1024  # 100 MiB decompression safety cap
 _GZIP_MAGIC = b"\x1f\x8b"
+_DEFAULT_GZIP_COMPRESSLEVEL = 6
+
+
+class _AutoIndent(Enum):
+    AUTO = "auto"
+
+
+_AUTO_INDENT: Final = _AutoIndent.AUTO
 
 MERGE_DUPLICATE_STRATEGIES: tuple[str, ...] = (
     "keep-all",
@@ -776,7 +785,8 @@ class Cassette:
             },
             "interactions": [i.to_dict() for i in self.interactions],
         }
-        return json.dumps(payload, indent=indent, ensure_ascii=False) + "\n"
+        separators = (",", ":") if indent is None else None
+        return json.dumps(payload, indent=indent, separators=separators, ensure_ascii=False) + "\n"
 
     @classmethod
     def from_json(cls, raw: str, *, path: str | Path = Path("memory.tape.json")) -> Cassette:
@@ -860,21 +870,31 @@ class Cassette:
         self,
         *,
         compress: bool = False,
-        indent: int | None = 2,
+        indent: int | None | _AutoIndent = _AUTO_INDENT,
         encryption_key: str | bytes | None = None,
         encryption_alg: str = "auto",
     ) -> bytes:
         """Serialize this cassette to UTF-8 JSON, gzip-compressed, or encrypted bytes."""
-        serialized = self.to_json(indent=indent).encode("utf-8")
+        eff_indent: int | None = (
+            (None if (compress or encryption_key is not None) else 2)
+            if isinstance(indent, _AutoIndent)
+            else indent
+        )
+        serialized = self.to_json(indent=eff_indent).encode("utf-8")
         if encryption_key is not None:
+            env_indent: int | None = 2 if isinstance(indent, _AutoIndent) else indent
             return encrypt_bytes(
                 serialized,
                 encryption_key,
                 alg=encryption_alg,
                 compress_inner=True,
-                indent=indent,
+                indent=env_indent,
             )
-        return gzip.compress(serialized, mtime=0) if compress else serialized
+        return (
+            gzip.compress(serialized, compresslevel=_DEFAULT_GZIP_COMPRESSLEVEL, mtime=0)
+            if compress
+            else serialized
+        )
 
     @classmethod
     def from_bytes(
@@ -975,6 +995,7 @@ class Cassette:
         self,
         *,
         compress: bool | None = None,
+        indent: int | None | _AutoIndent = _AUTO_INDENT,
         encryption_key: str | bytes | None = None,
         encryption_alg: str = "auto",
     ) -> None:
@@ -984,12 +1005,13 @@ class Cassette:
             resolved_key = resolve_encryption_key(encryption_key)
             data_bytes = self.to_bytes(
                 compress=True,
+                indent=indent,
                 encryption_key=resolved_key,
                 encryption_alg=encryption_alg,
             )
         else:
             use_gzip = self.path.suffix.lower() == ".gz" if compress is None else compress
-            data_bytes = self.to_bytes(compress=use_gzip)
+            data_bytes = self.to_bytes(compress=use_gzip, indent=indent)
 
         tmp_path: str | None = None
         with advisory_file_lock(self.path):

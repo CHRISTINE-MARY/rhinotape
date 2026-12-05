@@ -105,7 +105,7 @@ from rhinotape.pricing import (
     load_pricing_file,
 )
 from rhinotape.pseudonymize import PSEUDO_SALT_ENV, Pseudonymizer
-from rhinotape.sarif import render_verify_sarif
+from rhinotape.sarif import SecretScanCache, render_verify_sarif
 from rhinotape.scrubbing import (
     BUILTIN_SECRET_PATTERNS as _BUILTIN_SECRET_PATTERNS,
 )
@@ -485,61 +485,11 @@ def _body_to_secret_scan_text(body: Any, encoding: str) -> str:
 def _scan_cassette_secrets(
     cassette: Cassette,
     patterns: list[tuple[str, re.Pattern[str]]],
+    *,
+    cache: SecretScanCache | None = None,
 ) -> list[dict[str, str]]:
-    findings: list[dict[str, str]] = []
-    if cassette.metadata:
-        findings.extend(
-            _scan_text_for_secrets(_body_to_scan_text(cassette.metadata), "metadata", patterns)
-        )
-    for idx, inter in enumerate(cassette.interactions):
-        prefix = f"interactions[{idx}]"
-        findings.extend(
-            _scan_text_for_secrets(inter.request.url, f"{prefix}.request.url", patterns)
-        )
-        for k, v in inter.request.headers.items():
-            if v != "[REDACTED]":
-                findings.extend(
-                    _scan_text_for_secrets(v, f"{prefix}.request.headers.{k}", patterns)
-                )
-        if inter.request.body_encoding != "empty":
-            findings.extend(
-                _scan_text_for_secrets(
-                    _body_to_secret_scan_text(inter.request.body, inter.request.body_encoding),
-                    f"{prefix}.request.body",
-                    patterns,
-                )
-            )
-        for k, v in inter.response.headers.items():
-            if v != "[REDACTED]":
-                findings.extend(
-                    _scan_text_for_secrets(v, f"{prefix}.response.headers.{k}", patterns)
-                )
-        if inter.response.body_encoding != "empty":
-            findings.extend(
-                _scan_text_for_secrets(
-                    _body_to_secret_scan_text(inter.response.body, inter.response.body_encoding),
-                    f"{prefix}.response.body",
-                    patterns,
-                )
-            )
-        if inter.response.stream_chunks:
-            joined = "".join(inter.response.stream_chunks)
-            findings.extend(
-                _scan_text_for_secrets(joined, f"{prefix}.response.stream_chunks", patterns)
-            )
-        findings.extend(_scan_text_for_secrets(inter.llm.text, f"{prefix}.llm.text", patterns))
-        findings.extend(
-            _scan_text_for_secrets(inter.llm.thinking, f"{prefix}.llm.thinking", patterns)
-        )
-        for tc_idx, tc in enumerate(inter.llm.tool_calls):
-            findings.extend(
-                _scan_text_for_secrets(
-                    _body_to_scan_text(tc.arguments),
-                    f"{prefix}.llm.tool_calls[{tc_idx}].arguments",
-                    patterns,
-                )
-            )
-    return findings
+    scanner = cache if cache is not None else SecretScanCache(patterns)
+    return scanner.scan_cassette(cassette)
 
 
 def _parse_age_to_timedelta(raw: str) -> timedelta:
@@ -643,6 +593,7 @@ def _cmd_verify(
     signature_errors: list[dict[str, str]] = []
     now_utc = datetime.now(timezone.utc)
     check_deprecated = warn_deprecated_models or fail_on_deprecated_models
+    secret_scanner = SecretScanCache(compiled_patterns) if compiled_patterns else None
 
     for file_path in files:
         try:
@@ -668,8 +619,8 @@ def _cmd_verify(
                 signature_errors.append({"path": str(file_path), "error": err_msg})
                 if not is_machine:
                     print(f"SIGNATURE FAIL {file_path}: {err_msg}", file=sys.stderr)
-        if compiled_patterns:
-            for hit in _scan_cassette_secrets(cassette, compiled_patterns):
+        if secret_scanner is not None:
+            for hit in secret_scanner.scan_cassette(cassette):
                 entry = {"path": str(file_path), **hit}
                 secret_findings.append(entry)
                 if not is_machine:
