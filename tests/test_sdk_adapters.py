@@ -313,8 +313,10 @@ async def test_sync_and_async_proxy_record_and_replay(tmp_path: Path) -> None:
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(body)
+            self.close_connection = True
 
         def log_message(self, *args: object) -> None:
             pass
@@ -339,6 +341,7 @@ async def test_sync_and_async_proxy_record_and_replay(tmp_path: Path) -> None:
     finally:
         srv.shutdown()
         srv.server_close()
+        thread.join(timeout=2.0)
 
     # Offline replay against unreachable proxy port proves proxy mount is intercepted
     dead_proxy = "http://127.0.0.1:9"
