@@ -3,18 +3,25 @@
 from __future__ import annotations
 
 import ipaddress
-import json
 import re
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from rhinotape.cassette import Cassette, iter_cassette_files
-from rhinotape.mcp import extract_mcp_tool_calls
-from rhinotape.models import Interaction, TapeError, TapeNotFoundError
+from rhinotape._audit_core import (
+    cassette_target_label,
+    execute_audit_cli,
+    first_int,
+    iter_interaction_tool_payloads,
+    load_audit_cassettes,
+    render_audit_markdown_summary,
+    render_audit_text_summary,
+    split_csv,
+)
+from rhinotape.cassette import Cassette
+from rhinotape.models import Interaction
 
 __all__ = [
     "APIGatewayIssue",
@@ -96,37 +103,6 @@ class APIGatewayReport:
         }
 
 
-def _resolve_cassettes(
-    target: Cassette | Path | str,
-    *,
-    encryption_key: str | bytes | None = None,
-) -> list[Cassette]:
-    if isinstance(target, Cassette):
-        return [target]
-    path = Path(target)
-    if not path.exists():
-        raise TapeNotFoundError(f"API gateway audit target not found: {path}")
-    if path.is_file():
-        return [Cassette.load(path, encryption_key=encryption_key)]
-    files = sorted(iter_cassette_files(path))
-    if not files:
-        raise TapeNotFoundError(f"No cassette files found under {path}")
-    return [Cassette.load(f, encryption_key=encryption_key) for f in files]
-
-
-def _parse_json_mapping(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, Mapping):
-        return {str(k): v for k, v in raw.items()}
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return {}
-        if isinstance(parsed, Mapping):
-            return {str(k): v for k, v in parsed.items()}
-    return {}
-
-
 def _route_label(args: Mapping[str, Any], fallback: str) -> str:
     for key in ("route_name", "route_path", "path", "api_name", "service", "stage", "route_id"):
         val = args.get(key)
@@ -162,15 +138,6 @@ def _upstream_allowed(host: str, allowed_upstreams: Sequence[str]) -> bool:
     return False
 
 
-def _first_int(mapping: Mapping[str, Any], keys: tuple[str, ...]) -> int | None:
-    for key in keys:
-        if key in mapping:
-            val = mapping[key]
-            if isinstance(val, int) and not isinstance(val, bool):
-                return val
-    return None
-
-
 def _audit_single_interaction(
     inter: Interaction,
     turn_index: int,
@@ -182,11 +149,8 @@ def _audit_single_interaction(
     routes = 0
     issues: list[APIGatewayIssue] = []
 
-    all_calls: list[tuple[str, dict[str, Any]]] = [
-        (tc.name, _parse_json_mapping(tc.arguments)) for tc in inter.llm.tool_calls
-    ] + [(mc.name, dict(mc.arguments)) for mc in extract_mcp_tool_calls([inter])]
-
-    for cname, args in all_calls:
+    for tp in iter_interaction_tool_payloads(inter):
+        cname, args = tp.name, tp.arguments
         has_gwy_arg = any(
             k in args
             for k in (
@@ -209,7 +173,6 @@ def _audit_single_interaction(
             routes += 1
         confirmed = any(bool(args.get(k)) for k in ("confirmed", "approved", "change_ticket"))
 
-        # GWY001: Auth bypass or public internal/debug paths
         auth_type = str(args.get("auth_type") or "").strip().lower()
         if (
             auth_type in ("none", "anonymous", "public")
@@ -242,7 +205,6 @@ def _audit_single_interaction(
                 )
             )
 
-        # GWY002: SSRF upstream host, cleartext HTTP upstream, or disallowed host
         upstream = str(
             args.get("upstream_url") or args.get("target_url") or args.get("backend_url") or ""
         ).strip()
@@ -281,9 +243,8 @@ def _audit_single_interaction(
                     )
                 )
 
-        # GWY003: Rate-limit / body cap disabled or unconfirmed route/stage deletion
-        burst = _first_int(args, ("burst_limit", "rate_limit_rpm"))
-        body_bytes = _first_int(args, ("max_body_bytes",))
+        burst = first_int(args, ("burst_limit", "rate_limit_rpm"))
+        body_bytes = first_int(args, ("max_body_bytes",))
         if (
             args.get("rate_limit_enabled") is False
             or args.get("disable_throttling") is True
@@ -312,8 +273,7 @@ def _audit_single_interaction(
                 )
             )
 
-        # GWY004: High timeout_ms, unprioritized catch-all wildcard path, or strip_xff
-        timeout_ms = _first_int(args, ("timeout_ms", "upstream_timeout_ms"))
+        timeout_ms = first_int(args, ("timeout_ms", "upstream_timeout_ms"))
         if timeout_ms is not None and timeout_ms > max_timeout_ms:
             issues.append(
                 APIGatewayIssue(
@@ -364,7 +324,9 @@ def audit_api_gateway(
     if max_timeout_ms < 1:
         raise ValueError("max_timeout_ms must be >= 1")
 
-    cassettes = _resolve_cassettes(target, encryption_key=encryption_key)
+    cassettes = load_audit_cassettes(
+        target, encryption_key=encryption_key, label="API gateway audit"
+    )
     ops = 0
     routes = 0
     issues: list[APIGatewayIssue] = []
@@ -381,9 +343,8 @@ def audit_api_gateway(
             routes += r
             issues.extend(found)
 
-    cpath = str(target.path) if isinstance(target, Cassette) else str(target)
     return APIGatewayReport(
-        cassette_path=cpath,
+        cassette_path=cassette_target_label(target),
         gateway_operations=ops,
         routes_inspected=routes,
         issues=issues,
@@ -392,53 +353,37 @@ def audit_api_gateway(
 
 def render_api_gateway_text(report: APIGatewayReport) -> str:
     """Render human-readable text summary for API gateway safety audit."""
-    status = "PASS" if report.passed else "FAIL"
-    lines = [
-        f"API Gateway & Ingress Security Audit [{status}] ({report.cassette_path})",
-        f"Gateway ops: {report.gateway_operations} | "
-        f"Routes inspected: {report.routes_inspected} | Issues: {len(report.issues)}",
-    ]
-    for issue in report.issues:
-        lines.append(
-            f"- turn {issue.turn_index} [{issue.rule_id}/{issue.severity}] "
-            f"({issue.route_or_service}): {issue.detail}"
-        )
-    return "\n".join(lines)
+    return render_audit_text_summary(
+        "API Gateway & Ingress Security Audit",
+        cassette_path=report.cassette_path,
+        passed=report.passed,
+        metrics=(
+            ("Gateway ops", report.gateway_operations),
+            ("Routes inspected", report.routes_inspected),
+        ),
+        issues=[
+            (i.turn_index, i.rule_id, i.severity, i.route_or_service, i.detail)
+            for i in report.issues
+        ],
+    )
 
 
 def render_api_gateway_markdown(report: APIGatewayReport) -> str:
     """Render Markdown summary for API gateway safety audit."""
-    status = "PASS" if report.passed else "FAIL"
-    lines = [
-        "## API Gateway, Ingress Auth & SSRF Upstream Audit",
-        "",
-        f"- **Target**: `{report.cassette_path}`",
-        f"- **Status**: **{status}**",
-        f"- **Gateway operations**: {report.gateway_operations}",
-        f"- **Routes inspected**: {report.routes_inspected}",
-        f"- **Issues**: {len(report.issues)}",
-    ]
-    if report.issues:
-        lines.extend(
-            [
-                "",
-                "| Turn | Rule | Severity | Route / Service | Detail |",
-                "| --- | --- | --- | --- | --- |",
-            ]
-        )
-        for i in report.issues:
-            lines.append(
-                f"| {i.turn_index} | `{i.rule_id}` | {i.severity} | "
-                f"`{i.route_or_service}` | {i.detail} |"
-            )
-    return "\n".join(lines)
-
-
-def _split_csv(raw: str | None) -> list[str] | None:
-    if raw is None:
-        return None
-    vals = [s.strip() for s in raw.split(",") if s.strip()]
-    return vals or None
+    return render_audit_markdown_summary(
+        "API Gateway, Ingress Auth & SSRF Upstream Audit",
+        cassette_path=report.cassette_path,
+        passed=report.passed,
+        metrics=(
+            ("Gateway operations", report.gateway_operations),
+            ("Routes inspected", report.routes_inspected),
+        ),
+        subject_header="Route / Service",
+        issues=[
+            (i.turn_index, i.rule_id, i.severity, i.route_or_service, i.detail)
+            for i in report.issues
+        ],
+    )
 
 
 def run_api_gateway_cli(
@@ -453,29 +398,17 @@ def run_api_gateway_cli(
     encryption_key: str | None = None,
 ) -> int:
     """CLI handler for `rhinotape gateway-audit`."""
-    try:
-        report = audit_api_gateway(
+    return execute_audit_cli(
+        lambda: audit_api_gateway(
             target,
-            allowed_upstreams=_split_csv(allowed_upstreams),
+            allowed_upstreams=split_csv(allowed_upstreams),
             max_timeout_ms=max_timeout_ms,
             encryption_key=encryption_key,
-        )
-    except (TapeError, ValueError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    if as_json:
-        rendered = json.dumps(report.to_dict(), indent=2)
-    elif as_markdown:
-        rendered = render_api_gateway_markdown(report)
-    else:
-        rendered = render_api_gateway_text(report)
-
-    if output is not None:
-        output.write_text(rendered + "\n", encoding="utf-8")
-    else:
-        print(rendered)
-
-    if warn_only:
-        return 0
-    return 0 if report.passed else 1
+        ),
+        render_markdown=render_api_gateway_markdown,
+        render_text=render_api_gateway_text,
+        as_markdown=as_markdown,
+        as_json=as_json,
+        output=output,
+        warn_only=warn_only,
+    )

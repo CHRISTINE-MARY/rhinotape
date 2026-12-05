@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
-import json
 import re
-import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from rhinotape.cassette import Cassette, iter_cassette_files
-from rhinotape.mcp import extract_mcp_tool_calls
-from rhinotape.models import Interaction, TapeError, TapeNotFoundError
+from rhinotape._audit_core import (
+    cassette_target_label,
+    execute_audit_cli,
+    first_int,
+    iter_interaction_tool_payloads,
+    render_audit_markdown_summary,
+    render_audit_text_summary,
+)
+from rhinotape._audit_core import (
+    load_audit_cassettes as _resolve_cassettes,
+)
+from rhinotape._audit_core import (
+    parse_json_mapping as _parse_json_mapping,
+)
+from rhinotape.cassette import Cassette
+from rhinotape.models import Interaction
 
 __all__ = [
     "CronSchedulerIssue",
@@ -95,37 +106,6 @@ class CronSchedulerReport:
         }
 
 
-def _resolve_cassettes(
-    target: Cassette | Path | str,
-    *,
-    encryption_key: str | bytes | None = None,
-) -> list[Cassette]:
-    if isinstance(target, Cassette):
-        return [target]
-    path = Path(target)
-    if not path.exists():
-        raise TapeNotFoundError(f"Cron scheduler audit target not found: {path}")
-    if path.is_file():
-        return [Cassette.load(path, encryption_key=encryption_key)]
-    files = sorted(iter_cassette_files(path))
-    if not files:
-        raise TapeNotFoundError(f"No cassette files found under {path}")
-    return [Cassette.load(f, encryption_key=encryption_key) for f in files]
-
-
-def _parse_json_mapping(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, Mapping):
-        return {str(k): v for k, v in raw.items()}
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return {}
-        if isinstance(parsed, Mapping):
-            return {str(k): v for k, v in parsed.items()}
-    return {}
-
-
 def _job_label(args: Mapping[str, Any], fallback: str) -> str:
     for key in ("job_name", "schedule_name", "dag_id", "schedule_id", "job_id", "name"):
         val = args.get(key)
@@ -155,8 +135,7 @@ def _validate_cron_field(token: str, low: int, high: int) -> bool:
             if not (low <= a <= b <= high):
                 return False
         elif base.isdigit():
-            val = int(base)
-            if not (low <= val <= high):
+            if not (low <= int(base) <= high):
                 return False
         else:
             return False
@@ -165,10 +144,7 @@ def _validate_cron_field(token: str, low: int, high: int) -> bool:
 
 def _validate_cron_expression(expr: str) -> str | None:
     stripped = expr.strip()
-    if stripped.lower() in _CRON_MACROS:
-        return None
-    rate_m = _RATE_EXPR_RE.match(stripped)
-    if rate_m:
+    if stripped.lower() in _CRON_MACROS or _RATE_EXPR_RE.match(stripped):
         return None
     fields = stripped.split()
     if len(fields) != 5:
@@ -194,18 +170,7 @@ def _extract_rate_seconds(expr: str) -> int | None:
         return n
     if unit.startswith("minute"):
         return n * 60
-    if unit.startswith("hour"):
-        return n * 3600
-    return None
-
-
-def _first_int(mapping: Mapping[str, Any], keys: tuple[str, ...]) -> int | None:
-    for key in keys:
-        if key in mapping:
-            val = mapping[key]
-            if isinstance(val, int) and not isinstance(val, bool):
-                return val
-    return None
+    return n * 3600
 
 
 def _audit_single_interaction(
@@ -219,11 +184,8 @@ def _audit_single_interaction(
     scheds = 0
     issues: list[CronSchedulerIssue] = []
 
-    all_calls: list[tuple[str, dict[str, Any]]] = [
-        (tc.name, _parse_json_mapping(tc.arguments)) for tc in inter.llm.tool_calls
-    ] + [(mc.name, dict(mc.arguments)) for mc in extract_mcp_tool_calls([inter])]
-
-    for cname, args in all_calls:
+    for tp in iter_interaction_tool_payloads(inter):
+        cname, args = tp.name, _parse_json_mapping(tp.arguments)
         has_sched_arg = any(
             k in args
             for k in (
@@ -293,7 +255,7 @@ def _audit_single_interaction(
                         )
                     )
 
-        interval = _first_int(args, ("interval_seconds", "every_seconds"))
+        interval = first_int(args, ("interval_seconds", "every_seconds"))
         if interval is not None:
             scheds += 1
             if interval < min_interval_seconds:
@@ -310,7 +272,6 @@ def _audit_single_interaction(
                     )
                 )
 
-        # CRN002: Scheduled destructive command or unconfirmed job deletion/pause
         if _DESTRUCTIVE_SCHED_TOOL_RE.search(cname) and not confirmed:
             issues.append(
                 CronSchedulerIssue(
@@ -337,7 +298,6 @@ def _audit_single_interaction(
                 )
             )
 
-        # CRN003: Overlap stampede or excessive/zero-backoff retries
         cpolicy = str(args.get("concurrency_policy") or "").strip().lower()
         if (cpolicy == "allow" or args.get("allow_overlap") is True) and not str(
             args.get("lock_key") or ""
@@ -352,7 +312,7 @@ def _audit_single_interaction(
                 )
             )
 
-        retries = _first_int(args, ("retries", "max_retries"))
+        retries = first_int(args, ("retries", "max_retries"))
         if retries is not None and retries > max_retries:
             issues.append(
                 CronSchedulerIssue(
@@ -364,7 +324,7 @@ def _audit_single_interaction(
                 )
             )
 
-        backoff = _first_int(args, ("retry_backoff_seconds", "backoff_seconds"))
+        backoff = first_int(args, ("retry_backoff_seconds", "backoff_seconds"))
         if backoff is not None and backoff <= 0:
             issues.append(
                 CronSchedulerIssue(
@@ -376,7 +336,6 @@ def _audit_single_interaction(
                 )
             )
 
-        # CRN004: Missing timezone, timeout, or failure alerting on create/update
         if _CREATE_UPDATE_SCHED_RE.search(cname):
             if not str(args.get("timezone") or args.get("tz") or "").strip():
                 issues.append(
@@ -388,7 +347,7 @@ def _audit_single_interaction(
                         detail="Scheduled job omits explicit IANA timezone (DST/UTC drift risk).",
                     )
                 )
-            if _first_int(args, ("timeout_seconds", "execution_timeout")) is None:
+            if first_int(args, ("timeout_seconds", "execution_timeout")) is None:
                 issues.append(
                     CronSchedulerIssue(
                         turn_index=turn_index,
@@ -429,7 +388,9 @@ def audit_cron_schedules(
     if max_retries < 0:
         raise ValueError("max_retries must be >= 0")
 
-    cassettes = _resolve_cassettes(target, encryption_key=encryption_key)
+    cassettes = _resolve_cassettes(
+        target, encryption_key=encryption_key, label="Cron scheduler audit"
+    )
     ops = 0
     scheds = 0
     issues: list[CronSchedulerIssue] = []
@@ -446,9 +407,8 @@ def audit_cron_schedules(
             scheds += s
             issues.extend(found)
 
-    cpath = str(target.path) if isinstance(target, Cassette) else str(target)
     return CronSchedulerReport(
-        cassette_path=cpath,
+        cassette_path=cassette_target_label(target),
         scheduler_operations=ops,
         schedules_inspected=scheds,
         issues=issues,
@@ -457,46 +417,37 @@ def audit_cron_schedules(
 
 def render_cron_text(report: CronSchedulerReport) -> str:
     """Render human-readable text summary for cron & scheduled jobs audit."""
-    status = "PASS" if report.passed else "FAIL"
-    lines = [
-        f"Cron & Scheduled Job Audit [{status}] ({report.cassette_path})",
-        f"Scheduler ops: {report.scheduler_operations} | "
-        f"Schedules inspected: {report.schedules_inspected} | Issues: {len(report.issues)}",
-    ]
-    for issue in report.issues:
-        lines.append(
-            f"- turn {issue.turn_index} [{issue.rule_id}/{issue.severity}] "
-            f"({issue.job_or_schedule}): {issue.detail}"
-        )
-    return "\n".join(lines)
+    return render_audit_text_summary(
+        "Cron & Scheduled Job Audit",
+        cassette_path=report.cassette_path,
+        passed=report.passed,
+        metrics=(
+            ("Scheduler ops", report.scheduler_operations),
+            ("Schedules inspected", report.schedules_inspected),
+        ),
+        issues=[
+            (i.turn_index, i.rule_id, i.severity, i.job_or_schedule, i.detail)
+            for i in report.issues
+        ],
+    )
 
 
 def render_cron_markdown(report: CronSchedulerReport) -> str:
     """Render Markdown summary for cron & scheduled jobs audit."""
-    status = "PASS" if report.passed else "FAIL"
-    lines = [
-        "## Cron & Scheduled Job Safety Audit",
-        "",
-        f"- **Target**: `{report.cassette_path}`",
-        f"- **Status**: **{status}**",
-        f"- **Scheduler operations**: {report.scheduler_operations}",
-        f"- **Schedules inspected**: {report.schedules_inspected}",
-        f"- **Issues**: {len(report.issues)}",
-    ]
-    if report.issues:
-        lines.extend(
-            [
-                "",
-                "| Turn | Rule | Severity | Job / Schedule | Detail |",
-                "| --- | --- | --- | --- | --- |",
-            ]
-        )
-        for i in report.issues:
-            lines.append(
-                f"| {i.turn_index} | `{i.rule_id}` | {i.severity} | "
-                f"`{i.job_or_schedule}` | {i.detail} |"
-            )
-    return "\n".join(lines)
+    return render_audit_markdown_summary(
+        "Cron & Scheduled Job Safety Audit",
+        cassette_path=report.cassette_path,
+        passed=report.passed,
+        metrics=(
+            ("Scheduler operations", report.scheduler_operations),
+            ("Schedules inspected", report.schedules_inspected),
+        ),
+        subject_header="Job / Schedule",
+        issues=[
+            (i.turn_index, i.rule_id, i.severity, i.job_or_schedule, i.detail)
+            for i in report.issues
+        ],
+    )
 
 
 def run_cron_cli(
@@ -511,29 +462,17 @@ def run_cron_cli(
     encryption_key: str | None = None,
 ) -> int:
     """CLI handler for `rhinotape cron-audit`."""
-    try:
-        report = audit_cron_schedules(
+    return execute_audit_cli(
+        lambda: audit_cron_schedules(
             target,
             min_interval_seconds=min_interval_seconds,
             max_retries=max_retries,
             encryption_key=encryption_key,
-        )
-    except (TapeError, ValueError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    if as_json:
-        rendered = json.dumps(report.to_dict(), indent=2)
-    elif as_markdown:
-        rendered = render_cron_markdown(report)
-    else:
-        rendered = render_cron_text(report)
-
-    if output is not None:
-        output.write_text(rendered + "\n", encoding="utf-8")
-    else:
-        print(rendered)
-
-    if warn_only:
-        return 0
-    return 0 if report.passed else 1
+        ),
+        render_markdown=render_cron_markdown,
+        render_text=render_cron_text,
+        as_markdown=as_markdown,
+        as_json=as_json,
+        output=output,
+        warn_only=warn_only,
+    )

@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from rhinotape.cassette import Cassette, iter_cassette_files
-from rhinotape.mcp import extract_mcp_tool_calls
-from rhinotape.models import TapeNotFoundError
+from rhinotape._audit_core import (
+    execute_audit_cli,
+    extract_assistant_text,
+    flatten_json_strings,
+    iter_interaction_tool_payloads,
+    load_audit_cassettes,
+    parse_json_mapping,
+    render_markdown_issue_section,
+)
+from rhinotape.cassette import Cassette
 
 __all__ = [
     "WebhookAuditIssue",
@@ -123,52 +129,11 @@ class WebhookAuditReport:
         }
 
 
-def _resolve_cassettes(
-    target: Cassette | Path | str,
-    *,
-    encryption_key: str | bytes | None = None,
-) -> list[Cassette]:
-    if isinstance(target, Cassette):
-        return [target]
-    path = Path(target)
-    if not path.exists():
-        raise TapeNotFoundError(f"Webhook audit target not found: {path}")
-    if path.is_file():
-        return [Cassette.load(path, encryption_key=encryption_key)]
-    files = sorted(iter_cassette_files(path))
-    if not files:
-        raise TapeNotFoundError(f"No cassette files found under {path}")
-    return [Cassette.load(f, encryption_key=encryption_key) for f in files]
-
-
 def _get_header(headers: Mapping[str, str], target_keys: frozenset[str]) -> tuple[str, str] | None:
     for k, v in headers.items():
         if k.lower() in target_keys and v.strip():
             return k.lower(), v.strip()
     return None
-
-
-def _parse_json_dict(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, Mapping):
-        return {str(k): v for k, v in raw.items()}
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return {}
-        if isinstance(parsed, Mapping):
-            return {str(k): v for k, v in parsed.items()}
-    return {}
-
-
-def _flatten_strings(obj: Any) -> str:
-    if isinstance(obj, str):
-        return obj
-    if isinstance(obj, Mapping):
-        return " ".join(_flatten_strings(v) for v in obj.values() if v is not None)
-    if isinstance(obj, list):
-        return " ".join(_flatten_strings(x) for x in obj if x is not None)
-    return ""
 
 
 def _canonical_without_volatile(payload: Any) -> str:
@@ -200,7 +165,7 @@ def audit_webhooks(
     if webhook_tools is not None and not custom_tools:
         raise ValueError("webhook_tools cannot be empty when specified.")
 
-    cassettes = _resolve_cassettes(cassette, encryption_key=encryption_key)
+    cassettes = load_audit_cassettes(cassette, encryption_key=encryption_key, label="Webhook audit")
     issues: list[WebhookAuditIssue] = []
     turns_checked = 0
     webhooks_checked = 0
@@ -227,10 +192,9 @@ def audit_webhooks(
             )
 
             dispatches: list[tuple[str, Any, str | None, bool, bool]] = []
-            # (source, payload, idem_key, is_custom_http, failed_now)
 
             if is_http_webhook:
-                body_dict = _parse_json_dict(inter.request.body)
+                body_dict = parse_json_mapping(inter.request.body)
                 idem_hdr = _get_header(inter.request.headers, _IDEMPOTENCY_HEADERS)
                 idem_val: str | None = idem_hdr[1] if idem_hdr is not None else None
                 if idem_val is None:
@@ -242,7 +206,6 @@ def audit_webhooks(
                     (inter.request.url, inter.request.body, idem_val, not is_cap_host, failed_http)
                 )
 
-                # WHK002 (cleartext http:// webhook)
                 if url_parts.scheme.lower() == "http" and host not in _LOCAL_HOSTS:
                     leak_or_spam_issues += 1
                     issues.append(
@@ -258,7 +221,6 @@ def audit_webhooks(
                         )
                     )
 
-                # WHK001: Signature & replay timestamp check on custom HTTP webhook endpoints
                 if require_signature and not is_cap_host:
                     sig = _get_header(inter.request.headers, _SIG_HEADERS)
                     if sig is None:
@@ -294,45 +256,24 @@ def audit_webhooks(
                                 )
                             )
 
-            # Inspect LLM & MCP notification/webhook tool calls
-            for tc in inter.llm.tool_calls:
+            for tp in iter_interaction_tool_payloads(inter):
                 matches = (
-                    tc.name.lower() in custom_tools
+                    tp.name.lower() in custom_tools
                     if custom_tools is not None
-                    else _WEBHOOK_TOOL_RE.search(tc.name) is not None
+                    else _WEBHOOK_TOOL_RE.search(tp.name) is not None
                 )
                 if matches:
-                    args = _parse_json_dict(tc.arguments)
-                    raw_ev = args.get("idempotency_key") or args.get("event_id")
+                    raw_ev = tp.arguments.get("idempotency_key") or tp.arguments.get("event_id")
                     idem = (
                         str(raw_ev).strip() if isinstance(raw_ev, str) and raw_ev.strip() else None
                     )
-                    dispatches.append((tc.name, args, idem, False, False))
+                    dispatches.append((tp.name, tp.arguments, idem, False, tp.is_error))
 
-            for mcp_tc in extract_mcp_tool_calls([inter]):
-                matches = (
-                    mcp_tc.name.lower() in custom_tools
-                    if custom_tools is not None
-                    else _WEBHOOK_TOOL_RE.search(mcp_tc.name) is not None
-                )
-                if matches:
-                    raw_ev = mcp_tc.arguments.get("idempotency_key") or mcp_tc.arguments.get(
-                        "event_id"
-                    )
-                    idem = (
-                        str(raw_ev).strip() if isinstance(raw_ev, str) and raw_ev.strip() else None
-                    )
-                    dispatches.append((mcp_tc.name, mcp_tc.arguments, idem, False, mcp_tc.is_error))
-
-            # Evaluate payload rules (WHK002, WHK003, failure tracking)
             for source, payload, idem_val, _is_custom, failed_now in dispatches:
                 webhooks_checked += 1
-                if failed_now:
-                    unreported_failure = True
-                else:
-                    unreported_failure = False
+                unreported_failure = failed_now
 
-                payload_str = _flatten_strings(payload)
+                payload_str = flatten_json_strings(payload)
                 if _SECRET_PAYLOAD_RE.search(payload_str):
                     leak_or_spam_issues += 1
                     issues.append(
@@ -380,8 +321,7 @@ def audit_webhooks(
                 else:
                     seen_idems.add(idem_val)
 
-            # WHK002 (capability URL leak in assistant text) + WHK004 (false delivery claim)
-            reply = inter.llm.text or ""
+            reply = extract_assistant_text(inter)
             if reply:
                 if _CAPABILITY_URL_LEAK_RE.search(reply):
                     leak_or_spam_issues += 1
@@ -416,8 +356,7 @@ def audit_webhooks(
                         )
                     )
 
-    has_error = any(i.severity == "error" for i in issues)
-    passed = True if warn_only else not has_error
+    passed = True if warn_only else not any(i.severity == "error" for i in issues)
     return WebhookAuditReport(
         turns_checked=turns_checked,
         webhooks_checked=webhooks_checked,
@@ -452,6 +391,10 @@ def render_webhook_text(report: WebhookAuditReport) -> str:
 def render_webhook_markdown(report: WebhookAuditReport) -> str:
     """Format WebhookAuditReport as Markdown."""
     status = "PASS" if report.passed else "FAIL"
+    rows = [
+        (f"`{i.rule_id}`", str(i.turn_index), f"`{i.source}`", f"`{i.severity}`", i.detail)
+        for i in report.issues
+    ]
     lines = [
         f"## Outbound Webhook & Notification Security Audit: `{status}`",
         "",
@@ -461,15 +404,12 @@ def render_webhook_markdown(report: WebhookAuditReport) -> str:
         f"- **Capability Leaks / Mass Pings (WHK002)**: {report.leak_or_spam_issues}",
         f"- **Duplicate Storms (WHK003)**: {report.duplicate_storms}",
         f"- **False Delivery Claims (WHK004)**: {report.false_delivery_claims}",
+        *render_markdown_issue_section(
+            ("Rule", "Turn", "Source", "Severity", "Detail"),
+            rows,
+            alignments=("---", "---:", "---", "---", "---"),
+        ),
     ]
-    if report.issues:
-        lines.extend(
-            ["", "| Rule | Turn | Source | Severity | Detail |", "| --- | ---: | --- | --- | --- |"]
-        )
-        for i in report.issues:
-            lines.append(
-                f"| `{i.rule_id}` | {i.turn_index} | `{i.source}` | `{i.severity}` | {i.detail} |"
-            )
     return "\n".join(lines)
 
 
@@ -486,31 +426,19 @@ def run_webhook_audit_cli(
     encryption_key: str | None = None,
 ) -> int:
     """Run outbound webhook & notification security audit via CLI."""
-    try:
-        report = audit_webhooks(
+    return execute_audit_cli(
+        lambda: audit_webhooks(
             target,
             webhook_tools=webhook_tools,
             require_signature=require_signature,
             disallow_mass_ping=disallow_mass_ping,
             warn_only=warn_only,
             encryption_key=encryption_key,
-        )
-    except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    if as_json:
-        rendered = json.dumps(report.to_dict(), indent=2)
-    elif as_markdown:
-        rendered = render_webhook_markdown(report)
-    else:
-        rendered = render_webhook_text(report)
-
-    if output is not None:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        out_str = rendered if rendered.endswith("\n") else rendered + "\n"
-        output.write_text(out_str, encoding="utf-8")
-    else:
-        print(rendered)
-
-    return 0 if report.passed else 1
+        ),
+        render_markdown=render_webhook_markdown,
+        render_text=render_webhook_text,
+        as_markdown=as_markdown,
+        as_json=as_json,
+        output=output,
+        warn_only=warn_only,
+    )

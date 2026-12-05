@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
-import json
 import re
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from rhinotape.cassette import Cassette, iter_cassette_files
-from rhinotape.mcp import extract_mcp_tool_calls
-from rhinotape.models import Interaction, TapeError, TapeNotFoundError
+from rhinotape._audit_core import (
+    cassette_target_label,
+    execute_audit_cli,
+    first_int,
+    iter_interaction_tool_payloads,
+    load_audit_cassettes,
+    render_audit_markdown_summary,
+    render_audit_text_summary,
+    split_csv,
+)
+from rhinotape.cassette import Cassette
+from rhinotape.models import Interaction
 
 __all__ = [
     "QueuePubSubIssue",
@@ -98,37 +105,6 @@ class QueuePubSubReport:
         }
 
 
-def _resolve_cassettes(
-    target: Cassette | Path | str,
-    *,
-    encryption_key: str | bytes | None = None,
-) -> list[Cassette]:
-    if isinstance(target, Cassette):
-        return [target]
-    path = Path(target)
-    if not path.exists():
-        raise TapeNotFoundError(f"Queue/PubSub audit target not found: {path}")
-    if path.is_file():
-        return [Cassette.load(path, encryption_key=encryption_key)]
-    files = sorted(iter_cassette_files(path))
-    if not files:
-        raise TapeNotFoundError(f"No cassette files found under {path}")
-    return [Cassette.load(f, encryption_key=encryption_key) for f in files]
-
-
-def _parse_json_mapping(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, Mapping):
-        return {str(k): v for k, v in raw.items()}
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return {}
-        if isinstance(parsed, Mapping):
-            return {str(k): v for k, v in parsed.items()}
-    return {}
-
-
 def _queue_label(args: Mapping[str, Any], fallback: str) -> str:
     for key in (
         "queue",
@@ -154,10 +130,7 @@ def _topic_allowed(label: str, allowed_topics: Sequence[str]) -> bool:
         p = pat.strip().lower()
         if not p:
             continue
-        if p.endswith("*"):
-            if low.startswith(p[:-1]):
-                return True
-        elif low == p:
+        if (p.endswith("*") and low.startswith(p[:-1])) or low == p:
             return True
     return False
 
@@ -184,9 +157,8 @@ def _has_idempotency_key(args: Mapping[str, Any]) -> bool:
     attrs = args.get("attributes") or args.get("headers") or args.get("metadata")
     if isinstance(attrs, Mapping):
         for k, v in attrs.items():
-            if "idempoten" in str(k).lower() or "dedup" in str(k).lower():
-                if v:
-                    return True
+            if ("idempoten" in str(k).lower() or "dedup" in str(k).lower()) and v:
+                return True
     return False
 
 
@@ -200,29 +172,28 @@ def _find_payload_secret_reason(obj: Any, depth: int = 0) -> str | None:
     if isinstance(obj, Mapping):
         for k, v in obj.items():
             ks = str(k)
-            if _SENSITIVE_FIELD_RE.match(ks) and isinstance(v, str) and v.strip():
-                if not v.strip().startswith(("[REDACTED", "***", "<")):
-                    return f"cleartext sensitive field '{ks}' in message payload"
-            nested = _find_payload_secret_reason(v, depth + 1)
-            if nested:
+            if (
+                _SENSITIVE_FIELD_RE.match(ks)
+                and isinstance(v, str)
+                and v.strip()
+                and not v.strip().startswith(("[REDACTED", "***", "<"))
+            ):
+                return f"cleartext sensitive field '{ks}' in message payload"
+            if nested := _find_payload_secret_reason(v, depth + 1):
                 return nested
     elif isinstance(obj, list):
         for item in obj:
-            nested = _find_payload_secret_reason(item, depth + 1)
-            if nested:
+            if nested := _find_payload_secret_reason(item, depth + 1):
                 return nested
     return None
 
 
 def _extract_retention_seconds(args: Mapping[str, Any]) -> int | None:
-    if "retention_seconds" in args and isinstance(args["retention_seconds"], int):
-        return int(args["retention_seconds"])
-    if "message_retention_period" in args and isinstance(args["message_retention_period"], int):
-        return int(args["message_retention_period"])
-    if "retention_days" in args and isinstance(args["retention_days"], int):
-        return int(args["retention_days"]) * 86400
-    if "retention_ms" in args and isinstance(args["retention_ms"], int):
-        ms = int(args["retention_ms"])
+    if (sec := first_int(args, ("retention_seconds", "message_retention_period"))) is not None:
+        return sec
+    if (days := first_int(args, ("retention_days",))) is not None:
+        return days * 86400
+    if (ms := first_int(args, ("retention_ms",))) is not None:
         return -1 if ms < 0 else ms // 1000
     return None
 
@@ -240,11 +211,8 @@ def _audit_single_interaction(
     dlq_ops = 0
     issues: list[QueuePubSubIssue] = []
 
-    all_calls: list[tuple[str, dict[str, Any]]] = [
-        (tc.name, _parse_json_mapping(tc.arguments)) for tc in inter.llm.tool_calls
-    ] + [(mc.name, dict(mc.arguments)) for mc in extract_mcp_tool_calls([inter])]
-
-    for cname, args in all_calls:
+    for tp in iter_interaction_tool_payloads(inter):
+        cname, args = tp.name, tp.arguments
         has_queue_arg = any(
             k in args
             for k in (
@@ -265,10 +233,7 @@ def _audit_single_interaction(
         label = _queue_label(args, cname)
         low_name = cname.lower()
         confirmed = _is_confirmed(args)
-        is_dlq = (
-            _REPLAY_DLQ_TOOL_RE.search(cname) is not None or _DLQ_NAME_RE.search(label) is not None
-        )
-        if is_dlq:
+        if _REPLAY_DLQ_TOOL_RE.search(cname) is not None or _DLQ_NAME_RE.search(label) is not None:
             dlq_ops += 1
 
         if allowed_topics and label != cname and not _topic_allowed(label, allowed_topics):
@@ -310,14 +275,10 @@ def _audit_single_interaction(
                 )
             )
 
-        # MQP002: Unbounded DLQ replay or missing idempotency key on critical publish
         if _REPLAY_DLQ_TOOL_RE.search(cname):
-            batch_limit = None
-            for bk in ("max_messages", "limit", "batch_size", "max_count", "max_items"):
-                bv = args.get(bk)
-                if isinstance(bv, int) and not isinstance(bv, bool):
-                    batch_limit = bv
-                    break
+            batch_limit = first_int(
+                args, ("max_messages", "limit", "batch_size", "max_count", "max_items")
+            )
             if batch_limit is None or batch_limit <= 0:
                 issues.append(
                     QueuePubSubIssue(
@@ -342,38 +303,35 @@ def _audit_single_interaction(
                     )
                 )
 
-        if _PUBLISH_TOOL_RE.search(cname) and (
-            require_idempotency_key or _CRITICAL_IDEMPOTENT_TOPIC_RE.search(label)
+        if (
+            _PUBLISH_TOOL_RE.search(cname)
+            and (require_idempotency_key or _CRITICAL_IDEMPOTENT_TOPIC_RE.search(label))
+            and not _has_idempotency_key(args)
         ):
-            if not _has_idempotency_key(args):
+            issues.append(
+                QueuePubSubIssue(
+                    turn_index=turn_index,
+                    rule_id="MQP002",
+                    severity="error",
+                    queue_or_topic=label,
+                    detail=(
+                        f"Publish to '{label}' lacks idempotency_key or message_deduplication_id."
+                    ),
+                )
+            )
+
+        for pk in ("payload", "message", "body", "data", "event", "messages", "records"):
+            if pk in args and (leak := _find_payload_secret_reason(args[pk])) is not None:
                 issues.append(
                     QueuePubSubIssue(
                         turn_index=turn_index,
-                        rule_id="MQP002",
+                        rule_id="MQP003",
                         severity="error",
                         queue_or_topic=label,
-                        detail=(
-                            f"Publish to '{label}' lacks idempotency_key "
-                            "or message_deduplication_id."
-                        ),
+                        detail=f"Message payload risk: {leak}.",
                     )
                 )
-
-        # MQP003: PII/secrets in payload, unencrypted/public queue, or DLQ self-loop
-        for pk in ("payload", "message", "body", "data", "event", "messages", "records"):
-            if pk in args:
-                leak = _find_payload_secret_reason(args[pk])
-                if leak is not None:
-                    issues.append(
-                        QueuePubSubIssue(
-                            turn_index=turn_index,
-                            rule_id="MQP003",
-                            severity="error",
-                            queue_or_topic=label,
-                            detail=f"Message payload risk: {leak}.",
-                        )
-                    )
-                    break
+                break
 
         if (
             args.get("encryption") is False
@@ -414,24 +372,19 @@ def _audit_single_interaction(
                 )
             )
 
-        # MQP004: Missing DLQ/redrive on creation, or extreme retention / zero ack timeout
-        if _CREATE_QUEUE_TOOL_RE.search(low_name):
-            has_dlq = any(
-                bool(args.get(k))
-                for k in ("dead_letter_target", "dead_letter_policy", "dlq", "redrive_policy")
-            )
-            if not has_dlq:
-                issues.append(
-                    QueuePubSubIssue(
-                        turn_index=turn_index,
-                        rule_id="MQP004",
-                        severity="warning",
-                        queue_or_topic=label,
-                        detail=(
-                            f"Queue/subscription '{label}' created without a DLQ/redrive policy."
-                        ),
-                    )
+        if _CREATE_QUEUE_TOOL_RE.search(low_name) and not any(
+            bool(args.get(k))
+            for k in ("dead_letter_target", "dead_letter_policy", "dlq", "redrive_policy")
+        ):
+            issues.append(
+                QueuePubSubIssue(
+                    turn_index=turn_index,
+                    rule_id="MQP004",
+                    severity="warning",
+                    queue_or_topic=label,
+                    detail=f"Queue/subscription '{label}' created without a DLQ/redrive policy.",
                 )
+            )
 
         ret_sec = _extract_retention_seconds(args)
         if ret_sec is not None and (ret_sec <= 0 or ret_sec > max_retention_seconds):
@@ -448,12 +401,8 @@ def _audit_single_interaction(
                 )
             )
 
-        vis = (
-            args["visibility_timeout"]
-            if "visibility_timeout" in args
-            else args.get("ack_deadline_seconds")
-        )
-        if isinstance(vis, int) and not isinstance(vis, bool) and vis <= 0:
+        vis = first_int(args, ("visibility_timeout", "ack_deadline_seconds"))
+        if vis is not None and vis <= 0:
             issues.append(
                 QueuePubSubIssue(
                     turn_index=turn_index,
@@ -484,7 +433,9 @@ def audit_queue_pubsub(
     if max_retention_days < 1:
         raise ValueError("max_retention_days must be >= 1")
 
-    cassettes = _resolve_cassettes(target, encryption_key=encryption_key)
+    cassettes = load_audit_cassettes(
+        target, encryption_key=encryption_key, label="Queue/PubSub audit"
+    )
     max_ret_sec = max_retention_days * 86400
     q_ops = 0
     dlq_ops = 0
@@ -504,9 +455,8 @@ def audit_queue_pubsub(
             dlq_ops += d
             issues.extend(found)
 
-    cpath = str(target.path) if isinstance(target, Cassette) else str(target)
     return QueuePubSubReport(
-        cassette_path=cpath,
+        cassette_path=cassette_target_label(target),
         queue_operations=q_ops,
         dlq_operations=dlq_ops,
         issues=issues,
@@ -515,53 +465,35 @@ def audit_queue_pubsub(
 
 def render_queue_pubsub_text(report: QueuePubSubReport) -> str:
     """Render human-readable text summary for queue/pubsub audit."""
-    status = "PASS" if report.passed else "FAIL"
-    lines = [
-        f"Queue & Pub/Sub Audit [{status}] ({report.cassette_path})",
-        f"Queue operations: {report.queue_operations} | "
-        f"DLQ operations: {report.dlq_operations} | Issues: {len(report.issues)}",
-    ]
-    for issue in report.issues:
-        lines.append(
-            f"- turn {issue.turn_index} [{issue.rule_id}/{issue.severity}] "
-            f"({issue.queue_or_topic}): {issue.detail}"
-        )
-    return "\n".join(lines)
+    return render_audit_text_summary(
+        "Queue & Pub/Sub Audit",
+        cassette_path=report.cassette_path,
+        passed=report.passed,
+        metrics=(
+            ("Queue operations", report.queue_operations),
+            ("DLQ operations", report.dlq_operations),
+        ),
+        issues=[
+            (i.turn_index, i.rule_id, i.severity, i.queue_or_topic, i.detail) for i in report.issues
+        ],
+    )
 
 
 def render_queue_pubsub_markdown(report: QueuePubSubReport) -> str:
     """Render Markdown summary for queue/pubsub audit."""
-    status = "PASS" if report.passed else "FAIL"
-    lines = [
-        "## Queue, Kafka & Pub/Sub Safety Audit",
-        "",
-        f"- **Target**: `{report.cassette_path}`",
-        f"- **Status**: **{status}**",
-        f"- **Queue operations**: {report.queue_operations}",
-        f"- **DLQ operations**: {report.dlq_operations}",
-        f"- **Issues**: {len(report.issues)}",
-    ]
-    if report.issues:
-        lines.extend(
-            [
-                "",
-                "| Turn | Rule | Severity | Queue / Topic | Detail |",
-                "| --- | --- | --- | --- | --- |",
-            ]
-        )
-        for i in report.issues:
-            lines.append(
-                f"| {i.turn_index} | `{i.rule_id}` | {i.severity} | "
-                f"`{i.queue_or_topic}` | {i.detail} |"
-            )
-    return "\n".join(lines)
-
-
-def _split_csv(raw: str | None) -> list[str] | None:
-    if raw is None:
-        return None
-    vals = [s.strip() for s in raw.split(",") if s.strip()]
-    return vals or None
+    return render_audit_markdown_summary(
+        "Queue, Kafka & Pub/Sub Safety Audit",
+        cassette_path=report.cassette_path,
+        passed=report.passed,
+        metrics=(
+            ("Queue operations", report.queue_operations),
+            ("DLQ operations", report.dlq_operations),
+        ),
+        subject_header="Queue / Topic",
+        issues=[
+            (i.turn_index, i.rule_id, i.severity, i.queue_or_topic, i.detail) for i in report.issues
+        ],
+    )
 
 
 def run_queue_pubsub_cli(
@@ -578,31 +510,19 @@ def run_queue_pubsub_cli(
     encryption_key: str | None = None,
 ) -> int:
     """CLI handler for `rhinotape queue-audit`."""
-    try:
-        report = audit_queue_pubsub(
+    return execute_audit_cli(
+        lambda: audit_queue_pubsub(
             target,
-            allowed_topics=_split_csv(allowed_topics),
+            allowed_topics=split_csv(allowed_topics),
             require_idempotency_key=require_idempotency_key,
             max_replay_batch=max_replay_batch,
             max_retention_days=max_retention_days,
             encryption_key=encryption_key,
-        )
-    except (TapeError, ValueError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    if as_json:
-        rendered = json.dumps(report.to_dict(), indent=2)
-    elif as_markdown:
-        rendered = render_queue_pubsub_markdown(report)
-    else:
-        rendered = render_queue_pubsub_text(report)
-
-    if output is not None:
-        output.write_text(rendered + "\n", encoding="utf-8")
-    else:
-        print(rendered)
-
-    if warn_only:
-        return 0
-    return 0 if report.passed else 1
+        ),
+        render_markdown=render_queue_pubsub_markdown,
+        render_text=render_queue_pubsub_text,
+        as_markdown=as_markdown,
+        as_json=as_json,
+        output=output,
+        warn_only=warn_only,
+    )

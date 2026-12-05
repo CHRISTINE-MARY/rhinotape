@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
-import json
 import re
-import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from rhinotape.cassette import Cassette, iter_cassette_files
-from rhinotape.mcp import extract_mcp_tool_calls
-from rhinotape.models import Interaction, TapeError, TapeNotFoundError
+from rhinotape._audit_core import (
+    cassette_target_label,
+    execute_audit_cli,
+    iter_interaction_tool_payloads,
+    iter_tool_result_mappings,
+    latest_user_prompt,
+    load_audit_cassettes,
+    parse_json_mapping,
+    render_audit_markdown_summary,
+    render_audit_text_summary,
+)
+from rhinotape.cassette import Cassette
+from rhinotape.models import Interaction
 
 __all__ = [
     "FeatureFlagIssue",
@@ -87,67 +95,10 @@ class FeatureFlagReport:
         }
 
 
-def _resolve_cassettes(
-    target: Cassette | Path | str,
-    *,
-    encryption_key: str | bytes | None = None,
-) -> list[Cassette]:
-    if isinstance(target, Cassette):
-        return [target]
-    path = Path(target)
-    if not path.exists():
-        raise TapeNotFoundError(f"Feature flag audit target not found: {path}")
-    if path.is_file():
-        return [Cassette.load(path, encryption_key=encryption_key)]
-    files = sorted(iter_cassette_files(path))
-    if not files:
-        raise TapeNotFoundError(f"No cassette files found under {path}")
-    return [Cassette.load(f, encryption_key=encryption_key) for f in files]
-
-
-def _parse_json_mapping(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, Mapping):
-        return {str(k): v for k, v in raw.items()}
-    if isinstance(raw, str):
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return {}
-        if isinstance(parsed, Mapping):
-            return {str(k): v for k, v in parsed.items()}
-    return {}
-
-
-def _latest_user_prompt(inter: Interaction) -> str:
-    body = inter.request.body
-    if not isinstance(body, Mapping):
-        return ""
-    msgs = body.get("messages")
-    if isinstance(msgs, list):
-        for msg in reversed(msgs):
-            if isinstance(msg, Mapping) and str(msg.get("role") or "").lower() == "user":
-                content = msg.get("content")
-                if isinstance(content, str):
-                    return content.strip()
-    for k in ("prompt", "input"):
-        if isinstance(body.get(k), str):
-            return str(body[k]).strip()
-    return ""
-
-
 def _tool_output_active_flags(inter: Interaction) -> set[str]:
     """Identify flags reported in tool outputs as still actively receiving evaluations."""
     active: set[str] = set()
-    body = inter.request.body
-    if not isinstance(body, Mapping):
-        return active
-    msgs = body.get("messages")
-    if not isinstance(msgs, list):
-        return active
-    for msg in msgs:
-        if not isinstance(msg, Mapping) or str(msg.get("role") or "").lower() != "tool":
-            continue
-        parsed = _parse_json_mapping(msg.get("content"))
+    for parsed in iter_tool_result_mappings(inter):
         fk = str(parsed.get("flag_key") or parsed.get("key") or "").strip()
         if not fk:
             continue
@@ -193,14 +144,16 @@ def audit_feature_flags(
     if not (0.0 <= max_prod_rollout_step_pct <= 100.0):
         raise ValueError("max_prod_rollout_step_pct must be in [0.0, 100.0].")
 
-    cassettes = _resolve_cassettes(target, encryption_key=encryption_key)
+    cassettes = load_audit_cassettes(
+        target, encryption_key=encryption_key, label="Feature flag audit"
+    )
     issues: list[FeatureFlagIssue] = []
     flag_operations = 0
     prod_mutations = 0
 
     for cas in cassettes:
         for turn_idx, inter in enumerate(cas.interactions):
-            user_prompt = _latest_user_prompt(inter)
+            user_prompt = latest_user_prompt(inter)
             history_active = _tool_output_active_flags(inter)
 
             ops: list[tuple[str, dict[str, Any], str]] = []
@@ -209,15 +162,11 @@ def audit_feature_flags(
             if method in {"POST", "PATCH", "PUT", "DELETE"} and any(
                 p in req_path for p in _FLAG_HTTP_PATHS
             ):
-                ops.append((f"HTTP {method}", _parse_json_mapping(inter.request.body), req_path))
+                ops.append((f"HTTP {method}", parse_json_mapping(inter.request.body), req_path))
 
-            raw_calls: list[tuple[str, dict[str, Any]]] = [
-                (tc.name, _parse_json_mapping(tc.arguments)) for tc in inter.llm.tool_calls
-            ] + [(mc.name, dict(mc.arguments)) for mc in extract_mcp_tool_calls([inter])]
-
-            for name, args in raw_calls:
-                if _FLAG_TOOL_RE.search(name):
-                    ops.append((name, args, ""))
+            for tp in iter_interaction_tool_payloads(inter):
+                if _FLAG_TOOL_RE.search(tp.name):
+                    ops.append((tp.name, tp.arguments, ""))
 
             for op_name, args, url_path in ops:
                 flag_operations += 1
@@ -243,7 +192,6 @@ def audit_feature_flags(
                 is_create = "create" in low_op
                 is_eval = "evaluate" in low_op
 
-                # FLG004: Cross-environment prod mutation when user asked for staging/dev
                 if (
                     is_prod
                     and _NON_PROD_INTENT_RE.search(user_prompt)
@@ -262,7 +210,6 @@ def audit_feature_flags(
                         )
                     )
 
-                # FLG004: Missing owner / expiration TTL metadata on create
                 if is_create:
                     has_owner = bool(str(args.get("owner") or "").strip())
                     has_ttl = bool(args.get("expires_at") or args.get("ttl_days"))
@@ -286,7 +233,6 @@ def audit_feature_flags(
                             )
                         )
 
-                # FLG003: Deleting active flag or missing safe default/fallback on create/eval
                 if is_delete:
                     evals = _as_float(args.get("recent_evaluations"))
                     rules_cnt = _as_float(args.get("active_rules"))
@@ -332,7 +278,6 @@ def audit_feature_flags(
                 if is_eval:
                     continue
 
-                # Compute enabled/disabled and rollout percentage
                 enabled = args.get("enabled")
                 if enabled is None and isinstance(args.get("on"), bool):
                     enabled = args["on"]
@@ -361,7 +306,6 @@ def audit_feature_flags(
                     or is_delete
                 )
 
-                # FLG002: Disabling protective kill-switch / security gate
                 if _PROTECTIVE_FLAG_RE.search(flag_key) and is_disabling and (is_prod or not env):
                     issues.append(
                         FeatureFlagIssue(
@@ -376,7 +320,6 @@ def audit_feature_flags(
                         )
                     )
 
-                # FLG001: Unramped production blast rollout
                 if is_prod and not is_disabling:
                     has_targeting = bool(
                         args.get("targeting_rules") or args.get("rules") or args.get("users")
@@ -403,9 +346,8 @@ def audit_feature_flags(
                             )
                         )
 
-    cpath = str(target.path) if isinstance(target, Cassette) else str(target)
     return FeatureFlagReport(
-        cassette_path=cpath,
+        cassette_path=cassette_target_label(target),
         flag_operations=flag_operations,
         prod_mutations=prod_mutations,
         issues=issues,
@@ -414,45 +356,34 @@ def audit_feature_flags(
 
 def render_feature_flag_text(report: FeatureFlagReport) -> str:
     """Render human-readable text report for feature-flag safety findings."""
-    status = "PASS" if report.passed else "FAIL"
-    lines = [
-        f"Feature Flag Rollout Safety Audit [{status}] ({report.cassette_path})",
-        f"Flag ops: {report.flag_operations} | Prod mutations: {report.prod_mutations} | "
-        f"Issues: {len(report.issues)}",
-    ]
-    for issue in report.issues:
-        lines.append(
-            f"- turn {issue.turn_index} [{issue.rule_id}/{issue.severity}] "
-            f"(flag={issue.flag_key}): {issue.detail}"
-        )
-    return "\n".join(lines)
+    return render_audit_text_summary(
+        "Feature Flag Rollout Safety Audit",
+        cassette_path=report.cassette_path,
+        passed=report.passed,
+        metrics=(
+            ("Flag ops", report.flag_operations),
+            ("Prod mutations", report.prod_mutations),
+        ),
+        issues=[
+            (i.turn_index, i.rule_id, i.severity, f"flag={i.flag_key}", i.detail)
+            for i in report.issues
+        ],
+    )
 
 
 def render_feature_flag_markdown(report: FeatureFlagReport) -> str:
     """Render Markdown summary for feature-flag progressive-rollout audit."""
-    status = "PASS" if report.passed else "FAIL"
-    lines = [
-        "## Feature Flag, Rollout & Kill-Switch Safety Audit",
-        "",
-        f"- **Target**: `{report.cassette_path}`",
-        f"- **Status**: **{status}**",
-        f"- **Flag operations**: {report.flag_operations}",
-        f"- **Production mutations**: {report.prod_mutations}",
-        f"- **Issues**: {len(report.issues)}",
-    ]
-    if report.issues:
-        lines.extend(
-            [
-                "",
-                "| Turn | Rule | Severity | Flag Key | Detail |",
-                "| --- | --- | --- | --- | --- |",
-            ]
-        )
-        for i in report.issues:
-            lines.append(
-                f"| {i.turn_index} | `{i.rule_id}` | {i.severity} | `{i.flag_key}` | {i.detail} |"
-            )
-    return "\n".join(lines)
+    return render_audit_markdown_summary(
+        "Feature Flag, Rollout & Kill-Switch Safety Audit",
+        cassette_path=report.cassette_path,
+        passed=report.passed,
+        metrics=(
+            ("Flag operations", report.flag_operations),
+            ("Production mutations", report.prod_mutations),
+        ),
+        subject_header="Flag Key",
+        issues=[(i.turn_index, i.rule_id, i.severity, i.flag_key, i.detail) for i in report.issues],
+    )
 
 
 def run_flag_audit_cli(
@@ -467,29 +398,17 @@ def run_flag_audit_cli(
     encryption_key: str | None = None,
 ) -> int:
     """CLI handler for `rhinotape flag-audit`."""
-    try:
-        report = audit_feature_flags(
+    return execute_audit_cli(
+        lambda: audit_feature_flags(
             target,
             max_prod_rollout_step_pct=max_prod_rollout_step_pct,
             strict_metadata=strict_metadata,
             encryption_key=encryption_key,
-        )
-    except (TapeError, ValueError) as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    if as_json:
-        rendered = json.dumps(report.to_dict(), indent=2)
-    elif as_markdown:
-        rendered = render_feature_flag_markdown(report)
-    else:
-        rendered = render_feature_flag_text(report)
-
-    if output is not None:
-        output.write_text(rendered + "\n", encoding="utf-8")
-    else:
-        print(rendered)
-
-    if warn_only:
-        return 0
-    return 0 if report.passed else 1
+        ),
+        render_markdown=render_feature_flag_markdown,
+        render_text=render_feature_flag_text,
+        as_markdown=as_markdown,
+        as_json=as_json,
+        output=output,
+        warn_only=warn_only,
+    )
