@@ -30,6 +30,7 @@ _NONCE_LEN_STDLIB = 16
 _NONCE_LEN_GCM = 12
 _TAG_LEN_STDLIB = 32
 _TAG_LEN_GCM = 16
+_DEFAULT_GZIP_COMPRESSLEVEL = 6
 
 __all__ = [
     "DEFAULT_PBKDF2_ITERATIONS",
@@ -198,7 +199,11 @@ def encrypt_bytes(
         raise ValueError(f"Unsupported encryption algorithm {alg!r}; expected 'auto' or: {valid}")
 
     inner_encoding = "gzip" if compress_inner else "raw"
-    inner_bytes = gzip.compress(plaintext, mtime=0) if compress_inner else plaintext
+    inner_bytes = (
+        gzip.compress(plaintext, compresslevel=_DEFAULT_GZIP_COMPRESSLEVEL, mtime=0)
+        if compress_inner
+        else plaintext
+    )
 
     salt = os.urandom(_SALT_LEN)
     nonce = os.urandom(_NONCE_LEN_GCM if chosen_alg == "aes-256-gcm" else _NONCE_LEN_STDLIB)
@@ -243,7 +248,10 @@ def encrypt_bytes(
         "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
         "tag": base64.b64encode(tag).decode("ascii"),
     }
-    return (json.dumps(envelope, indent=indent, ensure_ascii=True) + "\n").encode("utf-8")
+    separators = (",", ":") if indent is None else None
+    return (
+        json.dumps(envelope, indent=indent, separators=separators, ensure_ascii=True) + "\n"
+    ).encode("utf-8")
 
 
 def decrypt_bytes(
