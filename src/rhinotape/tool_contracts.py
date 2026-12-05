@@ -21,6 +21,11 @@ __all__ = [
 ]
 
 _OPENAPI_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
+_EMPTY_OBJECT_SCHEMA: dict[str, Any] = {"type": "object", "properties": {}}
+
+
+def _reject_nonfinite_json(constant: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant {constant!r} is not allowed in tool arguments.")
 
 
 @dataclass(frozen=True)
@@ -271,11 +276,12 @@ def validate_tool_contracts(
 
     for idx, inter in enumerate(cas.interactions):
         specs = _extract_declared_tool_specs(inter.request.body)
+        turn_declared: set[str] = set()
         turn_schemas: dict[str, dict[str, Any] | bool] = {}
 
         for name, desc, raw_schema in specs:
             declared_unique.add(name)
-            if name in turn_schemas:
+            if name in turn_declared:
                 issues.append(
                     ToolContractIssue(
                         kind="duplicate_declaration",
@@ -285,6 +291,7 @@ def validate_tool_contracts(
                         message=f"Tool {name!r} declared multiple times in turn {idx}.",
                     )
                 )
+            turn_declared.add(name)
             if require_descriptions and not desc.strip():
                 issues.append(
                     ToolContractIssue(
@@ -297,6 +304,7 @@ def validate_tool_contracts(
                 )
 
             if raw_schema is None:
+                turn_schemas.setdefault(name, _EMPTY_OBJECT_SCHEMA)
                 continue
             if not isinstance(raw_schema, (dict, bool)):
                 issues.append(
@@ -377,7 +385,7 @@ def validate_tool_contracts(
 
         for tc in inter.llm.tool_calls:
             tool_calls_checked += 1
-            if turn_schemas and tc.name not in turn_schemas:
+            if turn_declared and tc.name not in turn_declared:
                 issues.append(
                     ToolContractIssue(
                         kind="undeclared_tool_call",
@@ -388,12 +396,58 @@ def validate_tool_contracts(
                     )
                 )
                 continue
+
+            if isinstance(tc.arguments, str):
+                try:
+                    loaded_args = json.loads(tc.arguments, parse_constant=_reject_nonfinite_json)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    issues.append(
+                        ToolContractIssue(
+                            kind="argument_schema_violation",
+                            severity="error",
+                            turn_index=idx,
+                            tool_name=tc.name,
+                            message=f"Tool {tc.name!r} arguments are invalid JSON: {exc}",
+                        )
+                    )
+                    continue
+                if not isinstance(loaded_args, dict):
+                    issues.append(
+                        ToolContractIssue(
+                            kind="argument_schema_violation",
+                            severity="error",
+                            turn_index=idx,
+                            tool_name=tc.name,
+                            message=(
+                                f"Tool {tc.name!r} arguments JSON must decode to an object, "
+                                f"got {type(loaded_args).__name__}."
+                            ),
+                        )
+                    )
+                    continue
+                parsed_args: dict[str, Any] = loaded_args
+            else:
+                parsed_args = tc.arguments
+
             if tc.name in turn_schemas:
                 sch = turn_schemas[tc.name]
                 eff_sch: dict[str, Any] | bool = sch
                 if strict_schema and isinstance(sch, dict) and "additionalProperties" not in sch:
                     eff_sch = {**sch, "additionalProperties": False}
-                for v_iss in validate_json_schema(tc.arguments, eff_sch):
+                try:
+                    schema_issues = validate_json_schema(parsed_args, eff_sch)
+                except (ValueError, TypeError) as exc:
+                    issues.append(
+                        ToolContractIssue(
+                            kind="malformed_tool_schema",
+                            severity="error",
+                            turn_index=idx,
+                            tool_name=tc.name,
+                            message=f"Tool {tc.name!r} has malformed JSON schema: {exc}",
+                        )
+                    )
+                    continue
+                for v_iss in schema_issues:
                     issues.append(
                         ToolContractIssue(
                             kind="argument_schema_violation",
