@@ -28,6 +28,10 @@ export RHINOTAPE_IGNORE_FIELDS=request_id,timestamp
 export RHINOTAPE_REDACT_PII=email,phone,ssn
 export RHINOTAPE_MAX_COST=0.25
 export RHINOTAPE_MAX_INTERACTIONS=10
+export RHINOTAPE_PATCH_BOTOCORE=false       # opt in to global Bedrock interception
+export RHINOTAPE_HEAL=false                # opt in to replaying across prompt drift
+export RHINOTAPE_EXTRA_SENSITIVE_HEADERS=x-internal-token
+export RHINOTAPE_EXTRA_SENSITIVE_QUERY_PARAMS=ticket
 ```
 
 ```python
@@ -43,6 +47,19 @@ async def run_checkout_agent(prompt: str) -> str:
     session.assert_cost_under(0.05)
     return "done"
 ```
+
+`TapeConfig` also accepts `patch_botocore`, `heal`, `signing_key`,
+`extra_sensitive_headers`, and `extra_sensitive_query_params` directly. To sign recordings
+from environment-driven configuration, supply `RHINOTAPE_SIGNING_KEY` from your secret manager;
+an unset or empty value disables signing, and nonempty key material is used without stripping
+whitespace. The key is omitted from the configuration's representation. `from_env(prefix="APP_")`
+uses that prefix for these variables too. Sensitive-header and query-parameter lists are
+comma-separated, with surrounding whitespace and empty entries removed.
+
+Per-session keywords override the configured values, including `False`, empty tuples, and
+`signing_key=None`. For example, `config.session("checkout", tape_dir="tapes/other", heal=False)`
+resolves the cassette name in the other directory without changing `config`. An explicit `Path`
+continues to select that path directly.
 
 ---
 

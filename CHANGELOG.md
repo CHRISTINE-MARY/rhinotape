@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Expose botocore patching, signing, healing, and extra sensitive header/query settings through `TapeConfig` and its environment bootstrap; resolve per-session `tape_dir` overrides without forwarding them to `TapeSession` (#83).
 - Show `n/a` instead of a negative latency on HTML trace viewer cards, and make thinking text and request bodies searchable in the viewer (rest of #71).
 - Delegate `CassetteBuilder.save(compress=...)` to `Cassette.save()` so an explicit `compress=True` on an encrypted path such as `x.tape.json.gz.enc` is encrypted and file-locked instead of written as plain gzip (#66).
 - Render non-ASCII tool call arguments as UTF-8 in the HTML trace viewer instead of `\uXXXX` escapes, matching the request and response bodies (part of #71).
