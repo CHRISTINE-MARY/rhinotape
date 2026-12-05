@@ -35,6 +35,7 @@ from rhinotape.models import (
 )
 from rhinotape.scrubbing import (
     BUILTIN_SECRET_PATTERNS,
+    fingerprint_request,
     redact_body,
     redact_text,
     resolve_pii_patterns,
@@ -170,12 +171,18 @@ def _scrub_cassette_for_bundle(cassette: Cassette) -> Cassette:
             clean_req_body = redact_body(copy.deepcopy(req.body), redact_patterns=patterns)
         else:
             clean_req_body = copy.deepcopy(req.body)
+        if clean_url != req.url or clean_req_body != req.body or clean_req_headers != req.headers:
+            clean_fp = fingerprint_request(
+                req.method, clean_url, clean_req_body, headers=clean_req_headers
+            )
+        else:
+            clean_fp = req.fingerprint
         new_req = RecordedRequest(
             method=req.method,
             url=clean_url,
             headers=clean_req_headers,
             body=clean_req_body,
-            fingerprint=req.fingerprint,
+            fingerprint=clean_fp,
             body_encoding=req.body_encoding,
         )
 
@@ -221,11 +228,15 @@ def _scrub_cassette_for_bundle(cassette: Cassette) -> Cassette:
             )
         )
 
+    unsigned_metadata = {k: v for k, v in cassette.metadata.items() if k != "signature"}
+    clean_metadata: dict[str, Any] = redact_body(
+        copy.deepcopy(unsigned_metadata), redact_patterns=patterns
+    )
     return Cassette(
         path=cassette.path,
         interactions=cleaned,
         recorded_at=cassette.recorded_at,
-        metadata={k: v for k, v in cassette.metadata.items() if k != "signature"},
+        metadata=clean_metadata,
     )
 
 
