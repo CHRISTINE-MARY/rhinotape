@@ -11,8 +11,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 from typing import Any
 
-from rhinotape.cassette import Cassette
-from rhinotape.heal import rehash_cassette
+from rhinotape.cassette import Cassette, _unsigned_metadata
 from rhinotape.models import Interaction, RecordedRequest, RecordedResponse, TapeError
 from rhinotape.parsers import parse_llm_interaction
 from rhinotape.scrubbing import (
@@ -22,6 +21,7 @@ from rhinotape.scrubbing import (
     PII_JWT,
     PII_PHONE,
     PII_SSN,
+    fingerprint_request,
 )
 
 __all__ = [
@@ -130,28 +130,64 @@ class Pseudonymizer:
             return f"{full16[0:4]}-{full16[4:8]}-{full16[8:12]}-{full16[12:16]}"
         if category == "jwt":
             return f"eyJhbGciOiJub25lIn0.eyJsub_{h[:12]}.sig_{h[12:24]}"
-        # category == "uuid": deterministic RFC 4122 version-5 variant bits
-        raw16 = bytearray(d[:16])
-        raw16[6] = (raw16[6] & 0x0F) | 0x50
-        raw16[8] = (raw16[8] & 0x3F) | 0x80
-        uh = bytes(raw16).hex()
-        return f"{uh[0:8]}-{uh[8:12]}-{uh[12:16]}-{uh[16:20]}-{uh[20:32]}"
+        # category == "uuid": deterministic RFC 4122 version-5 variant bits.
+        # Re-key if hex groups happen to form 16 decimal digits matching credit_card/phone PII.
+        attempt = 0
+        while True:
+            seed = (
+                d
+                if attempt == 0
+                else hmac.new(self._salt, d + attempt.to_bytes(2, "big"), hashlib.sha256).digest()
+            )
+            raw16 = bytearray(seed[:16])
+            raw16[6] = (raw16[6] & 0x0F) | 0x50
+            raw16[8] = (raw16[8] & 0x3F) | 0x80
+            uh = bytes(raw16).hex()
+            candidate = f"{uh[0:8]}-{uh[8:12]}-{uh[12:16]}-{uh[16:20]}-{uh[20:32]}"
+            if not PII_CREDIT_CARD.search(candidate) and not PII_PHONE.search(candidate):
+                return candidate
+            attempt += 1
 
     def pseudonymize_text(self, text: str) -> tuple[str, int]:
         """Pseudonymize all configured PII categories in `text`, returning (new_text, count)."""
         if not text or not self._categories:
             return text, 0
+        pending: list[tuple[int, str, re.Pattern[str], re.Match[str]]] = []
+        for idx, (cat, pat) in enumerate(self._categories):
+            m = pat.search(text, 0)
+            if m is not None:
+                pending.append((idx, cat, pat, m))
+        if not pending:
+            return text, 0
+
+        pieces: list[str] = []
+        pos = 0
         total = 0
-        out = text
-        for cat, pat in self._categories:
+        while pending:
+            next_pending: list[tuple[int, str, re.Pattern[str], re.Match[str]]] = []
+            best: tuple[int, str, re.Pattern[str], re.Match[str]] | None = None
+            for idx, cat, pat, m in pending:
+                if m.start() < pos:
+                    m2 = pat.search(text, pos)
+                    if m2 is None:
+                        continue
+                    m = m2
+                next_pending.append((idx, cat, pat, m))
+                if best is None or (m.start(), idx) < (best[3].start(), best[0]):
+                    best = (idx, cat, pat, m)
+            if best is None:
+                break
+            pending = next_pending
+            _, win_cat, _, win_m = best
+            pieces.append(text[pos : win_m.start()])
+            pieces.append(self._replacement(win_cat, win_m.group(0)))
+            total += 1
+            pos = win_m.end()
+            if pos >= len(text):
+                break
 
-            def _sub(match: re.Match[str], _cat: str = cat) -> str:
-                nonlocal total
-                total += 1
-                return self._replacement(_cat, match.group(0))
-
-            out = pat.sub(_sub, out)
-        return out, total
+        pieces.append(text[pos:])
+        return "".join(pieces), total
 
     def pseudonymize_value(self, value: Any) -> tuple[Any, int]:
         """Recursively pseudonymize strings, nested JSON strings, lists, and dicts."""
@@ -195,44 +231,57 @@ class Pseudonymizer:
     ) -> tuple[Cassette, int]:
         """Pseudonymize every interaction and metadata in `cassette`, re-parsing LLM metadata."""
         total = 0
-        new_meta, meta_cnt = self.pseudonymize_value(cassette.metadata)
+        new_meta, meta_cnt = self.pseudonymize_value(_unsigned_metadata(cassette.metadata))
         total += meta_cnt
 
         new_interactions: list[Interaction] = []
         for inter in cassette.interactions:
-            inter_cnt = 0
-            new_url, cnt = self.pseudonymize_text(inter.request.url)
-            inter_cnt += cnt
-            new_req_hdrs, cnt = self.pseudonymize_value(inter.request.headers)
-            inter_cnt += cnt
-            new_req_body, cnt = self.pseudonymize_value(inter.request.body)
-            inter_cnt += cnt
+            new_url, c_url = self.pseudonymize_text(inter.request.url)
+            new_req_hdrs, c_rh = self.pseudonymize_value(inter.request.headers)
+            if inter.request.body_encoding in {"base64", "empty"}:
+                new_req_body, c_rb = inter.request.body, 0
+            else:
+                new_req_body, c_rb = self.pseudonymize_value(inter.request.body)
+            req_cnt = c_url + c_rh + c_rb
 
-            new_resp_hdrs, cnt = self.pseudonymize_value(inter.response.headers)
-            inter_cnt += cnt
-            new_resp_body, cnt = self.pseudonymize_value(inter.response.body)
-            inter_cnt += cnt
+            new_resp_hdrs, c_rsh = self.pseudonymize_value(inter.response.headers)
+            if inter.response.body_encoding in {"base64", "empty"}:
+                new_resp_body, c_rsb = inter.response.body, 0
+            else:
+                new_resp_body, c_rsb = self.pseudonymize_value(inter.response.body)
+            resp_cnt = c_rsh + c_rsb
 
             new_chunks: tuple[str, ...] | None = None
             if inter.response.stream_chunks is not None:
                 chunk_list: list[str] = []
                 for chunk in inter.response.stream_chunks:
                     p_chunk, cnt = self.pseudonymize_text(chunk)
-                    inter_cnt += cnt
+                    resp_cnt += cnt
                     chunk_list.append(p_chunk)
                 new_chunks = tuple(chunk_list)
 
+            inter_cnt = req_cnt + resp_cnt
             total += inter_cnt
             if inter_cnt == 0:
                 new_interactions.append(inter)
                 continue
 
+            new_fp = (
+                fingerprint_request(
+                    inter.request.method,
+                    new_url,
+                    new_req_body,
+                    headers=new_req_hdrs,
+                )
+                if rehash and req_cnt > 0
+                else inter.request.fingerprint
+            )
             new_req = RecordedRequest(
                 method=inter.request.method,
                 url=new_url,
                 headers=new_req_hdrs,
                 body=new_req_body,
-                fingerprint=inter.request.fingerprint,
+                fingerprint=new_fp,
                 body_encoding=inter.request.body_encoding,
             )
             new_resp = RecordedResponse(
@@ -275,6 +324,4 @@ class Pseudonymizer:
             recorded_at=cassette.recorded_at,
             metadata=new_meta if isinstance(new_meta, dict) else {},
         )
-        if rehash and total > 0:
-            updated, _ = rehash_cassette(updated)
         return updated, total
