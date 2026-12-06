@@ -352,6 +352,51 @@ def audit_media(
     )
 
 
+def _has_compactable_media(node: Any, min_bytes: int) -> bool:
+    if isinstance(node, list):
+        return any(_has_compactable_media(item, min_bytes) for item in node)
+    if not isinstance(node, dict):
+        return False
+
+    if "image_url" in node:
+        raw_iu = node["image_url"]
+        url_str = (
+            raw_iu.get("url")
+            if isinstance(raw_iu, dict)
+            else (raw_iu if isinstance(raw_iu, str) else None)
+        )
+        if isinstance(url_str, str) and "base64," in url_str:
+            m = _DATA_URI_RE.match(url_str.strip())
+            if m:
+                raw_bytes = _decode_b64_safe(m.group(2))
+                if raw_bytes is not None and len(raw_bytes) >= min_bytes:
+                    return True
+
+    if node.get("type") == "input_audio" and isinstance(node.get("input_audio"), dict):
+        b64_data = node["input_audio"].get("data")
+        if isinstance(b64_data, str):
+            raw_bytes = _decode_b64_safe(b64_data)
+            if raw_bytes is not None and len(raw_bytes) >= min_bytes:
+                return True
+
+    if node.get("type") == "base64" and isinstance(node.get("data"), str):
+        raw_bytes = _decode_b64_safe(node["data"])
+        if raw_bytes is not None and len(raw_bytes) >= min_bytes:
+            return True
+
+    for gd_key in ("inlineData", "inline_data"):
+        if gd_key in node and isinstance(node[gd_key], dict):
+            b64_data = node[gd_key].get("data")
+            if isinstance(b64_data, str):
+                raw_bytes = _decode_b64_safe(b64_data)
+                if raw_bytes is not None and len(raw_bytes) >= min_bytes:
+                    return True
+
+    return any(
+        _has_compactable_media(v, min_bytes) for v in node.values() if isinstance(v, (dict, list))
+    )
+
+
 def compact_inline_media(
     cassette: Cassette,
     *,
@@ -369,7 +414,11 @@ def compact_inline_media(
 
     for idx, inter in enumerate(cassette.interactions):
         req = inter.request
-        if req.body_encoding in {"empty", "base64"} or not isinstance(req.body, (dict, list)):
+        if (
+            req.body_encoding in {"empty", "base64"}
+            or not isinstance(req.body, (dict, list))
+            or not _has_compactable_media(req.body, min_bytes)
+        ):
             new_interactions.append(inter)
             continue
 
