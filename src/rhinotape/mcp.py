@@ -205,12 +205,19 @@ def extract_mcp_tool_calls(interactions: Sequence[Interaction]) -> tuple[MCPTool
     return tuple(extracted)
 
 
+def _clone_rpc_id(raw_id: Any) -> Any:
+    if raw_id is None or isinstance(raw_id, (str, int, float, bool)):
+        return raw_id
+    return copy.deepcopy(raw_id)
+
+
 def _normalize_rpc_item(item: dict[str, Any], *, ignore_rpc_id: bool) -> dict[str, Any]:
-    out = copy.deepcopy(item)
-    if ignore_rpc_id:
-        out.pop("id", None)
-    params = out.get("params")
-    if params is None:
+    out = {
+        k: ({} if k == "params" and v is None else v)
+        for k, v in item.items()
+        if not (ignore_rpc_id and k == "id")
+    }
+    if "params" not in out:
         out["params"] = {}
     return out
 
@@ -270,10 +277,10 @@ def _rewrite_rpc_payload(
     if not isinstance(payload, dict) or payload.get("jsonrpc") != "2.0" or "id" not in payload:
         return payload, False
     if id_pairs is None:
-        return {**payload, "id": copy.deepcopy(request_id)}, True
+        return {**payload, "id": _clone_rpc_id(request_id)}, True
     for old_id, new_id in id_pairs:
         if _ids_equal(old_id, payload["id"]):
-            return {**payload, "id": copy.deepcopy(new_id)}, True
+            return {**payload, "id": _clone_rpc_id(new_id)}, True
     return payload, False
 
 
@@ -346,7 +353,7 @@ def rewrite_mcp_interaction_id(interaction: Interaction, request_id: Any) -> Int
         copied_batch = list(req.body)
         for idx, (old, new) in enumerate(zip(req.body, request_id, strict=False)):
             if isinstance(old, dict) and isinstance(new, dict) and "id" in old and "id" in new:
-                copied_batch[idx] = {**old, "id": copy.deepcopy(new["id"])}
+                copied_batch[idx] = {**old, "id": _clone_rpc_id(new["id"])}
         if copied_batch != req.body:
             new_req = RecordedRequest(
                 method=req.method,
@@ -357,8 +364,7 @@ def rewrite_mcp_interaction_id(interaction: Interaction, request_id: Any) -> Int
                 body_encoding=req.body_encoding,
             )
     elif isinstance(req.body, dict) and req.body.get("jsonrpc") == "2.0" and "id" in req.body:
-        copied_req_body = copy.deepcopy(req.body)
-        copied_req_body["id"] = copy.deepcopy(request_id)
+        copied_req_body = {**req.body, "id": _clone_rpc_id(request_id)}
         new_req = RecordedRequest(
             method=req.method,
             url=req.url,
@@ -373,9 +379,7 @@ def rewrite_mcp_interaction_id(interaction: Interaction, request_id: Any) -> Int
         id_pairs is not None
         or (isinstance(resp.body, dict) and resp.body.get("jsonrpc") == "2.0" and "id" in resp.body)
     ):
-        copied_resp_body, changed = _rewrite_rpc_payload(
-            copy.deepcopy(resp.body), request_id, id_pairs
-        )
+        copied_resp_body, changed = _rewrite_rpc_payload(resp.body, request_id, id_pairs)
         if changed:
             new_resp = RecordedResponse(
                 status_code=resp.status_code,
