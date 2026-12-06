@@ -116,6 +116,10 @@ def _inspect_sse_framing(chunks: Sequence[str]) -> tuple[int, bool]:
     saw_anthropic_stop = False
     saw_gemini_finish = False
     saw_ollama_done = False
+    saw_responses_event = False
+    saw_responses_end = False
+    saw_cohere_event = False
+    saw_cohere_end = False
 
     for piece in events:
         for raw_line in piece.splitlines():
@@ -125,6 +129,22 @@ def _inspect_sse_framing(chunks: Sequence[str]) -> tuple[int, bool]:
             low = line.lower()
             if low.startswith("event:"):
                 ev_name = line[6:].strip()
+                if ev_name.startswith("response."):
+                    saw_responses_event = True
+                    saw_responses_end |= ev_name in {
+                        "response.completed",
+                        "response.failed",
+                        "response.incomplete",
+                    }
+                elif ev_name in {
+                    "message-start",
+                    "content-start",
+                    "content-delta",
+                    "content-end",
+                    "message-end",
+                }:
+                    saw_cohere_event = True
+                    saw_cohere_end |= ev_name == "message-end"
                 if ev_name in {"message_start", "content_block_start", "content_block_delta"}:
                     saw_anthropic_ev = True
                 elif ev_name == "message_stop":
@@ -157,6 +177,22 @@ def _inspect_sse_framing(chunks: Sequence[str]) -> tuple[int, bool]:
             if not isinstance(obj, dict):
                 continue
             ev_type = obj.get("type")
+            if isinstance(ev_type, str) and ev_type.startswith("response."):
+                saw_responses_event = True
+                saw_responses_end |= ev_type in {
+                    "response.completed",
+                    "response.failed",
+                    "response.incomplete",
+                }
+            elif ev_type in {
+                "message-start",
+                "content-start",
+                "content-delta",
+                "content-end",
+                "message-end",
+            }:
+                saw_cohere_event = True
+                saw_cohere_end |= ev_type == "message-end"
             if ev_type in {"message_start", "content_block_start", "content_block_delta"}:
                 saw_anthropic_ev = True
             elif ev_type == "message_stop":
@@ -178,7 +214,11 @@ def _inspect_sse_framing(chunks: Sequence[str]) -> tuple[int, bool]:
             if obj.get("done") is True:
                 saw_ollama_done = True
 
-    if saw_anthropic_ev:
+    if saw_responses_event:
+        missing_term = not saw_responses_end
+    elif saw_cohere_event:
+        missing_term = not saw_cohere_end
+    elif saw_anthropic_ev:
         missing_term = not saw_anthropic_stop
     elif saw_openai_choices:
         missing_term = not (saw_done or saw_openai_finish)

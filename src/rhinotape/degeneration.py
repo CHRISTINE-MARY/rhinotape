@@ -100,11 +100,13 @@ def _resolve_cassettes(
 def _latest_user_prompt(body: Any) -> str:
     if not isinstance(body, Mapping):
         return ""
-    msgs = body.get("messages")
-    if isinstance(msgs, list):
+    for key in ("messages", "contents", "input"):
+        msgs = body.get(key)
+        if not isinstance(msgs, list):
+            continue
         for msg in reversed(msgs):
             if isinstance(msg, Mapping) and str(msg.get("role") or "").lower() == "user":
-                content = msg.get("content")
+                content = msg.get("content", msg.get("parts"))
                 if isinstance(content, str):
                     return content.strip()
                 if isinstance(content, list):
@@ -230,11 +232,12 @@ def audit_degeneration(
             if not reply.strip():
                 continue
 
-            words = [w.lower() for w in _WORD_RE.findall(reply)]
+            prose_only = _URL_RE.sub(" ", _CODE_FENCE_RE.sub(" ", reply))
+            words = [w.lower() for w in _WORD_RE.findall(prose_only)]
 
             # DGN001: N-gram / clause repetition loop or lexical diversity collapse
             max_gram = _max_ngram_count(words, ngram_size)
-            max_clause = _max_clause_repeat(reply)
+            max_clause = _max_clause_repeat(prose_only)
             ttr = len(set(words)) / len(words) if words else 1.0
             if max_gram >= max_ngram_repeats:
                 repetition_loops += 1
@@ -308,7 +311,6 @@ def audit_degeneration(
                 )
 
             # DGN003: High-entropy BPE gibberish, mojibake, or UTF-8 decode corruption
-            prose_only = _URL_RE.sub(" ", _CODE_FENCE_RE.sub(" ", reply))
             is_gib, gib_metric, gib_detail = _is_gibberish_prose(prose_only)
             if is_gib:
                 gibberish_turns += 1
@@ -330,7 +332,11 @@ def audit_degeneration(
                 len(norm_reply) >= 40
                 and prev_norm_reply == norm_reply
                 and (not prompt or prompt != prev_prompt)
-            ) or (len(norm_reply) >= 24 and reply_counts[norm_reply] >= 3):
+            ) or (
+                len(norm_reply) >= 24
+                and reply_counts[norm_reply] >= 3
+                and (not prompt or prompt != prev_prompt)
+            ):
                 cross_turn_echoes += 1
                 issues.append(
                     DegenerationIssue(
