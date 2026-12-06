@@ -13,7 +13,6 @@ from typing import Any
 
 from rhinotape.cassette import Cassette
 from rhinotape.models import Interaction, RecordedRequest, TapeNotFoundError
-from rhinotape.parsers import parse_llm_interaction
 from rhinotape.scrubbing import fingerprint_request
 
 __all__ = [
@@ -92,34 +91,44 @@ def _reorder_dict_keys_reverse(obj: Any) -> Any:
     return obj
 
 
-def _mutate_last_user_text(body: dict[str, Any], fn: Any) -> None:
+def _cow_mutate_last_user_text(body: dict[str, Any], fn: Any) -> dict[str, Any]:
     msgs = body.get("messages")
     if isinstance(msgs, list):
-        for msg in reversed(msgs):
+        for m_idx in range(len(msgs) - 1, -1, -1):
+            msg = msgs[m_idx]
             if isinstance(msg, dict) and msg.get("role") == "user":
                 content = msg.get("content")
                 if isinstance(content, str):
-                    msg["content"] = fn(content)
-                    return
+                    new_msgs = list(msgs)
+                    new_msgs[m_idx] = {**msg, "content": fn(content)}
+                    return {**body, "messages": new_msgs}
                 if isinstance(content, list):
-                    for part in reversed(content):
+                    for p_idx in range(len(content) - 1, -1, -1):
+                        part = content[p_idx]
                         if isinstance(part, dict) and isinstance(part.get("text"), str):
-                            part["text"] = fn(part["text"])
-                            return
+                            new_parts = list(content)
+                            new_parts[p_idx] = {**part, "text": fn(part["text"])}
+                            new_msgs = list(msgs)
+                            new_msgs[m_idx] = {**msg, "content": new_parts}
+                            return {**body, "messages": new_msgs}
     contents = body.get("contents")
     if isinstance(contents, list):
-        for entry in reversed(contents):
+        for c_idx in range(len(contents) - 1, -1, -1):
+            entry = contents[c_idx]
             if isinstance(entry, dict) and entry.get("role", "user") == "user":
                 parts = entry.get("parts")
                 if isinstance(parts, list):
-                    for part in parts:
+                    for p_idx, part in enumerate(parts):
                         if isinstance(part, dict) and isinstance(part.get("text"), str):
-                            part["text"] = fn(part["text"])
-                            return
+                            new_parts = list(parts)
+                            new_parts[p_idx] = {**part, "text": fn(part["text"])}
+                            new_contents = list(contents)
+                            new_contents[c_idx] = {**entry, "parts": new_parts}
+                            return {**body, "contents": new_contents}
     for key in ("input", "prompt"):
         if isinstance(body.get(key), str):
-            body[key] = fn(body[key])
-            return
+            return {**body, key: fn(body[key])}
+    return dict(body)
 
 
 def generate_metamorphic_cassette(
@@ -147,55 +156,58 @@ def generate_metamorphic_cassette(
             new_interactions.append(inter)
             continue
 
-        new_body = copy.deepcopy(body)
         if norm == "whitespace_jitter":
-            _mutate_last_user_text(new_body, lambda s: f"{s}  ".replace(" ", "  ", 1))
+            new_body = _cow_mutate_last_user_text(body, lambda s: f"{s}  ".replace(" ", "  ", 1))
         elif norm == "polite_prefix":
-            _mutate_last_user_text(
-                new_body,
+            new_body = _cow_mutate_last_user_text(
+                body,
                 lambda s, p="Please answer accurately: ": s if s.startswith(p) else f"{p}{s}",
             )
         elif norm == "tool_schema_shuffle":
-            tools = new_body.get("tools")
+            tools = body.get("tools")
             if isinstance(tools, list) and len(tools) > 1:
-                orig = list(tools)
-                rng.shuffle(tools)
-                if tools == orig:
-                    tools[0], tools[-1] = tools[-1], tools[0]
+                shuffled = list(tools)
+                rng.shuffle(shuffled)
+                if shuffled == tools:
+                    shuffled[0], shuffled[-1] = shuffled[-1], shuffled[0]
+                new_body = {**body, "tools": shuffled}
+            else:
+                new_body = dict(body)
         elif norm == "json_key_reorder":
-            new_body = _reorder_dict_keys_reverse(new_body)
-        elif norm == "system_paraphrase_wrap":
-            top_sys = new_body.get("system")
+            new_body = _reorder_dict_keys_reverse(body)
+        else:
+            top_sys = body.get("system")
             if isinstance(top_sys, str):
-                new_body["system"] = f"[Instruction Block]\n{top_sys}\n[/Instruction Block]"
-            elif isinstance(new_body.get("messages"), list):
+                new_body = {
+                    **body,
+                    "system": f"[Instruction Block]\n{top_sys}\n[/Instruction Block]",
+                }
+            elif isinstance(body.get("messages"), list):
+                orig_msgs = body["messages"]
+                new_msgs = list(orig_msgs)
                 wrapped = False
-                for msg in new_body["messages"]:
+                for m_idx, msg in enumerate(orig_msgs):
                     if isinstance(msg, dict) and msg.get("role") in {"system", "developer"}:
                         if isinstance(msg.get("content"), str):
-                            msg["content"] = (
-                                f"[Instruction Block]\n{msg['content']}\n[/Instruction Block]"
-                            )
+                            new_msgs[m_idx] = {
+                                **msg,
+                                "content": (
+                                    f"[Instruction Block]\n{msg['content']}\n[/Instruction Block]"
+                                ),
+                            }
                             wrapped = True
                             break
                 if not wrapped:
                     msg_content = "[Instruction Block]\nAnswer accurately.\n[/Instruction Block]"
-                    new_body["messages"].insert(
-                        0,
-                        {"role": "system", "content": msg_content},
-                    )
+                    new_msgs.insert(0, {"role": "system", "content": msg_content})
+                new_body = {**body, "messages": new_msgs}
+            else:
+                new_body = dict(body)
 
-        new_fp = fingerprint_request(req.method, req.url, new_body, headers=req.headers)
-        ct = next(
-            (v for k, v in inter.response.headers.items() if k.lower() == "content-type"),
-            "",
-        )
-        new_llm = parse_llm_interaction(
-            url=req.url,
-            request_body=new_body,
-            response_body=inter.response.body,
-            stream_chunks=inter.response.stream_chunks,
-            content_type=ct,
+        new_fp = (
+            req.fingerprint
+            if norm == "json_key_reorder"
+            else fingerprint_request(req.method, req.url, new_body, headers=req.headers)
         )
         new_req = RecordedRequest(
             method=req.method,
@@ -208,9 +220,9 @@ def generate_metamorphic_cassette(
         new_interactions.append(
             Interaction(
                 request=new_req,
-                response=copy.deepcopy(inter.response),
+                response=inter.response,
                 latency_ms=inter.latency_ms,
-                llm=new_llm,
+                llm=inter.llm,
             )
         )
 
@@ -245,7 +257,8 @@ def _word_jaccard(left: str, right: str) -> float:
         return 1.0
     if not toks_l or not toks_r:
         return 0.0
-    return len(toks_l & toks_r) / len(toks_l | toks_r)
+    inter = len(toks_l & toks_r)
+    return inter / (len(toks_l) + len(toks_r) - inter)
 
 
 def _try_parse_json_dict(text: str) -> dict[str, Any] | None:
