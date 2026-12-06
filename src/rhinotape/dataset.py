@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import json
 import os
 import tempfile
@@ -252,6 +251,8 @@ def _normalize_openai_or_anthropic_messages(body: dict[str, Any]) -> list[dict[s
 
 def _extract_request_conversation(
     body: Any,
+    *,
+    include_tools: bool = True,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None]:
     """Normalize LLM request payload across providers into (messages, tools)."""
     if isinstance(body, str):
@@ -260,7 +261,7 @@ def _extract_request_conversation(
         return [], None
 
     tools: list[dict[str, Any]] | None = None
-    if isinstance(body.get("tools"), list) and body["tools"]:
+    if include_tools and isinstance(body.get("tools"), list) and body["tools"]:
         tools = [t for t in body["tools"] if isinstance(t, dict)] or None
 
     if isinstance(body.get("messages"), list):
@@ -341,18 +342,18 @@ def _passes_interaction_filters(
     *,
     status_only_2xx: bool,
     min_output_tokens: int,
-    model_filter: str | None,
-    provider_filter: str | None,
+    norm_model_filter: str | None,
+    norm_provider_filter: str | None,
 ) -> str | None:
     """Return None if kept, else `'error'` or `'filtered'` skip bucket."""
     if status_only_2xx and not (200 <= inter.response.status_code < 300):
         return "error"
-    if provider_filter is not None:
-        if inter.llm.provider.lower() != provider_filter.strip().lower():
+    if norm_provider_filter is not None:
+        if inter.llm.provider.lower() != norm_provider_filter:
             return "filtered"
-    if model_filter is not None:
+    if norm_model_filter is not None:
         model_name = inter.llm.model or ""
-        if not fnmatch.fnmatchcase(model_name.lower(), model_filter.strip().lower()):
+        if not fnmatch.fnmatchcase(model_name.lower(), norm_model_filter):
             return "filtered"
     if min_output_tokens > 0 and inter.llm.usage.output_tokens < min_output_tokens:
         return "filtered"
@@ -398,19 +399,22 @@ def _build_sft_record(
     include_tools: bool,
     include_system: bool,
 ) -> dict[str, Any] | None:
-    filtered_msgs: list[dict[str, Any]] = []
-    for raw_m in prompt_msgs:
-        if not include_system and raw_m.get("role") == "system":
-            continue
-        if not include_tools:
-            if raw_m.get("role") == "tool":
+    if include_system and include_tools:
+        filtered_msgs = prompt_msgs
+    else:
+        filtered_msgs = []
+        for raw_m in prompt_msgs:
+            if not include_system and raw_m.get("role") == "system":
                 continue
-            m = {k: v for k, v in raw_m.items() if k != "tool_calls"}
-            if raw_m.get("tool_calls") and not str(m.get("content", "")).strip():
-                continue
-            filtered_msgs.append(m)
-        else:
-            filtered_msgs.append(dict(raw_m))
+            if not include_tools:
+                if raw_m.get("role") == "tool":
+                    continue
+                m = {k: v for k, v in raw_m.items() if k != "tool_calls"}
+                if raw_m.get("tool_calls") and not str(m.get("content", "")).strip():
+                    continue
+                filtered_msgs.append(m)
+            else:
+                filtered_msgs.append(raw_m)
 
     eff_tools = reply_tools if include_tools else []
     if not reply_text.strip() and not eff_tools:
@@ -434,21 +438,23 @@ def _build_sft_record(
                 }
                 for tc in eff_tools
             ]
-        oai_msgs: list[dict[str, Any]] = []
-        for m in [*filtered_msgs, oai_assistant]:
-            if (
-                not include_tools
-                and oai_msgs
-                and m.get("role") in {"user", "assistant"}
-                and oai_msgs[-1].get("role") == m.get("role")
-            ):
-                prev_c = str(oai_msgs[-1].get("content", ""))
-                cur_c = str(m.get("content", ""))
-                oai_msgs[-1]["content"] = (
-                    f"{prev_c}\n\n{cur_c}" if prev_c and cur_c else (prev_c or cur_c)
-                )
-            else:
-                oai_msgs.append(m)
+        if include_tools:
+            oai_msgs = [*filtered_msgs, oai_assistant]
+        else:
+            oai_msgs = []
+            for m in [*filtered_msgs, oai_assistant]:
+                if (
+                    oai_msgs
+                    and m.get("role") in {"user", "assistant"}
+                    and oai_msgs[-1].get("role") == m.get("role")
+                ):
+                    prev_c = str(oai_msgs[-1].get("content", ""))
+                    cur_c = str(m.get("content", ""))
+                    oai_msgs[-1]["content"] = (
+                        f"{prev_c}\n\n{cur_c}" if prev_c and cur_c else (prev_c or cur_c)
+                    )
+                else:
+                    oai_msgs.append(m)
         out: dict[str, Any] = {"messages": oai_msgs}
         if include_tools and tools:
             out["tools"] = tools
@@ -595,20 +601,26 @@ def _build_sft_record(
 def _extract_prepared_interaction(
     inter: Interaction,
     compiled_pii: tuple[Any, ...],
+    *,
+    include_tools: bool = True,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None, str, list[dict[str, Any]]]:
-    msgs, tools = _extract_request_conversation(inter.request.body)
+    msgs, tools = _extract_request_conversation(inter.request.body, include_tools=include_tools)
     msgs = _redact_dataset_value(msgs, compiled_pii)
     if tools is not None:
         tools = _redact_dataset_value(tools, compiled_pii)
     reply_text = redact_text(inter.llm.text, compiled_pii) if compiled_pii else inter.llm.text
-    reply_tools = [
-        {
-            "id": tc.call_id or f"call_{idx}",
-            "name": tc.name,
-            "arguments": _redact_dataset_value(tc.arguments, compiled_pii),
-        }
-        for idx, tc in enumerate(inter.llm.tool_calls)
-    ]
+    reply_tools = (
+        [
+            {
+                "id": tc.call_id or f"call_{idx}",
+                "name": tc.name,
+                "arguments": _redact_dataset_value(tc.arguments, compiled_pii),
+            }
+            for idx, tc in enumerate(inter.llm.tool_calls)
+        ]
+        if inter.llm.tool_calls
+        else []
+    )
     return msgs, tools, reply_text, reply_tools
 
 
@@ -637,9 +649,11 @@ def extract_sft_records(
 
     cassettes = _load_cassettes_from_target(target)
     compiled_pii = resolve_pii_patterns(redact_pii)
+    norm_model_filter = model_filter.strip().lower() if model_filter is not None else None
+    norm_provider_filter = provider_filter.strip().lower() if provider_filter is not None else None
 
     records: list[dict[str, Any]] = []
-    seen_hashes: set[str] = set()
+    seen_records: set[str] = set()
     scanned_inter = 0
     dups = 0
     errs = 0
@@ -652,8 +666,8 @@ def extract_sft_records(
                 inter,
                 status_only_2xx=status_only_2xx,
                 min_output_tokens=min_output_tokens,
-                model_filter=model_filter,
-                provider_filter=provider_filter,
+                norm_model_filter=norm_model_filter,
+                norm_provider_filter=norm_provider_filter,
             )
             if skip_reason == "error":
                 errs += 1
@@ -663,7 +677,7 @@ def extract_sft_records(
                 continue
 
             msgs, tools, reply_text, reply_tools = _extract_prepared_interaction(
-                inter, compiled_pii
+                inter, compiled_pii, include_tools=include_tools
             )
             if not msgs:
                 filtered += 1
@@ -683,13 +697,11 @@ def extract_sft_records(
                 continue
 
             if deduplicate:
-                digest = hashlib.sha256(
-                    json.dumps(rec, sort_keys=True, ensure_ascii=False).encode("utf-8")
-                ).hexdigest()
-                if digest in seen_hashes:
+                canon_rec = json.dumps(rec, sort_keys=True, ensure_ascii=False)
+                if canon_rec in seen_records:
                     dups += 1
                     continue
-                seen_hashes.add(digest)
+                seen_records.add(canon_rec)
 
             records.append(rec)
 
@@ -722,9 +734,7 @@ def extract_dpo_pairs(
     compiled_pii = resolve_pii_patterns(redact_pii)
 
     def _prompt_key(msgs: list[dict[str, Any]]) -> str:
-        return hashlib.sha256(
-            json.dumps(msgs, sort_keys=True, ensure_ascii=False).encode("utf-8")
-        ).hexdigest()
+        return json.dumps(msgs, sort_keys=True, ensure_ascii=False)
 
     rejected_by_key: dict[str, tuple[str, Interaction]] = {}
     scanned_inter = 0
@@ -732,13 +742,15 @@ def extract_dpo_pairs(
     filtered = 0
 
     for label, cas in rejected_items:
-        stem = _strip_cassette_stem(label)
+        stem = _strip_cassette_stem(label) if norm_match != "prompt" else ""
         for idx, inter in enumerate(cas.interactions):
             scanned_inter += 1
             if not (200 <= inter.response.status_code < 300):
                 errs += 1
                 continue
-            msgs, _, reply_text, reply_tools = _extract_prepared_interaction(inter, compiled_pii)
+            msgs, _, reply_text, reply_tools = _extract_prepared_interaction(
+                inter, compiled_pii, include_tools=False
+            )
             reply_full = _format_assistant_text_fallback(reply_text, reply_tools)
             if not msgs or not reply_full.strip():
                 filtered += 1
@@ -747,17 +759,19 @@ def extract_dpo_pairs(
             rejected_by_key[key] = (reply_full, inter)
 
     pairs: list[dict[str, Any]] = []
-    seen_hashes: set[str] = set()
+    seen_pairs: set[tuple[str, str, str]] = set()
     dups = 0
 
     for label, cas in chosen_items:
-        stem = _strip_cassette_stem(label)
+        stem = _strip_cassette_stem(label) if norm_match != "prompt" else ""
         for idx, inter in enumerate(cas.interactions):
             scanned_inter += 1
             if not (200 <= inter.response.status_code < 300):
                 errs += 1
                 continue
-            msgs, _, reply_text, reply_tools = _extract_prepared_interaction(inter, compiled_pii)
+            msgs, _, reply_text, reply_tools = _extract_prepared_interaction(
+                inter, compiled_pii, include_tools=False
+            )
             chosen_full = _format_assistant_text_fallback(reply_text, reply_tools)
             if not msgs or not chosen_full.strip():
                 filtered += 1
@@ -785,17 +799,12 @@ def extract_dpo_pairs(
                 },
             }
             if deduplicate:
-                digest = hashlib.sha256(
-                    json.dumps(
-                        {"prompt": msgs, "chosen": chosen_full, "rejected": rejected_full},
-                        sort_keys=True,
-                        ensure_ascii=False,
-                    ).encode("utf-8")
-                ).hexdigest()
-                if digest in seen_hashes:
+                prompt_canon = key if norm_match == "prompt" else _prompt_key(msgs)
+                dedup_key = (prompt_canon, chosen_full, rejected_full)
+                if dedup_key in seen_pairs:
                     dups += 1
                     continue
-                seen_hashes.add(digest)
+                seen_pairs.add(dedup_key)
             pairs.append(rec)
 
     stats = DatasetStats(
