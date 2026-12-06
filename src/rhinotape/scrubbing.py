@@ -119,7 +119,7 @@ BUILTIN_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "bearer_token",
-        re.compile(r"(?i)\bBearer\s+(?!\[REDACTED\]|REDACTED|<REDACTED>)[A-Za-z0-9._~+/=-]{16,}"),
+        re.compile(r"(?i:\bBearer\s+(?!\[REDACTED\]|REDACTED|<REDACTED>))[A-Za-z0-9._~+/=-]{16,}"),
     ),
 )
 
@@ -340,7 +340,39 @@ def compile_patterns(patterns: Iterable[str | re.Pattern[str]]) -> tuple[re.Patt
     return tuple(compiled)
 
 
-_UNSAFE_COMBINE_RE = re.compile(r"(?<!\\)\\[1-9]|(?<!\\)\(\?P[<=]|(?<!\\)\(\?[aiLmsux-]+[:)]")
+_UNSAFE_COMBINE_RE = re.compile(r"(?<!\\)\\[1-9]|(?<!\\)\(\?P[<=]|(?<!\\)\(\?[aiLmsux-]+\)")
+
+# C-level charset/prefix prefilters without leading lookbehinds so CPython's sre engine uses
+# fast memchr/charset skipping instead of stepping lookbehind bytecode at every character.
+_BEARER_GUARD_RE = re.compile(r"[Bb][Ee][Aa][Rr][Ee][Rr]\s")
+_DIGITS3_GUARD_RE = re.compile(r"[0-9]{3}")
+_IPV4_GUARD_RE = re.compile(r"[0-9]\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]")
+
+_BUILTIN_BY_NAME: dict[str, re.Pattern[str]] = dict(BUILTIN_SECRET_PATTERNS)
+_SINGLE_SUBSTR_GUARDS: dict[re.Pattern[str], str] = {
+    _BUILTIN_BY_NAME["anthropic_key"]: "sk-ant-",
+    _BUILTIN_BY_NAME["openai_key"]: "sk-",
+    _BUILTIN_BY_NAME["google_api_key"]: "AIza",
+    _BUILTIN_BY_NAME["huggingface_token"]: "hf_",
+    _BUILTIN_BY_NAME["groq_key"]: "gsk_",
+    _BUILTIN_BY_NAME["perplexity_key"]: "pplx-",
+    _BUILTIN_BY_NAME["xai_key"]: "xai-",
+    _BUILTIN_BY_NAME["pem_private_key"]: "PRIVATE KEY-----",
+    PII_EMAIL: "@",
+    PII_JWT: "eyJ",
+}
+_MULTI_SUBSTR_GUARDS: dict[re.Pattern[str], tuple[str, ...]] = {
+    _BUILTIN_BY_NAME["aws_access_key"]: ("AKIA", "ASIA"),
+    _BUILTIN_BY_NAME["github_token"]: ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"),
+    _BUILTIN_BY_NAME["slack_token"]: ("xoxb-", "xoxa-", "xoxp-", "xoxr-", "xoxs-"),
+}
+_BEARER_PATTERN = _BUILTIN_BY_NAME["bearer_token"]
+_DIGIT3_PII_PATTERNS: frozenset[re.Pattern[str]] = frozenset({PII_PHONE, PII_SSN, PII_CREDIT_CARD})
+
+# Plan opcodes:
+# 0 = single substring guard, 1 = multi substring guard, 2 = bearer guard,
+# 3 = digit3 PII guard (arg is "-" for SSN else ""), 4 = ipv4 guard, 5 = unguarded pattern
+_RedactionStep = tuple[int, Any, re.Pattern[str]]
 
 
 @functools.lru_cache(maxsize=64)
@@ -360,14 +392,88 @@ def _combine_patterns(
         return None
 
 
-def _apply_compiled_patterns(text: str, compiled: tuple[re.Pattern[str], ...]) -> str:
-    combined = _combine_patterns(compiled)
-    if combined is not None:
-        return combined.sub(REDACTED, text)
-    result = text
+@functools.lru_cache(maxsize=64)
+def _compile_redaction_plan(
+    compiled: tuple[re.Pattern[str], ...],
+) -> tuple[_RedactionStep, ...]:
+    """Compile an ordered tuple of regexes into guarded fast-skip execution steps."""
+    steps: list[_RedactionStep] = []
+    custom_run: list[re.Pattern[str]] = []
+
+    def _flush_custom() -> None:
+        if not custom_run:
+            return
+        combined = _combine_patterns(tuple(custom_run))
+        if combined is not None:
+            steps.append((5, None, combined))
+        else:
+            for cpat in custom_run:
+                steps.append((5, None, cpat))
+        custom_run.clear()
+
     for pat in compiled:
-        result = pat.sub(REDACTED, result)
-    return result
+        single_tok = _SINGLE_SUBSTR_GUARDS.get(pat)
+        if single_tok is not None:
+            _flush_custom()
+            steps.append((0, single_tok, pat))
+            continue
+        multi_toks = _MULTI_SUBSTR_GUARDS.get(pat)
+        if multi_toks is not None:
+            _flush_custom()
+            steps.append((1, multi_toks, pat))
+            continue
+        if pat is _BEARER_PATTERN:
+            _flush_custom()
+            steps.append((2, None, pat))
+            continue
+        if pat in _DIGIT3_PII_PATTERNS:
+            _flush_custom()
+            steps.append((3, "-" if pat is PII_SSN else "", pat))
+            continue
+        if pat is PII_IPV4:
+            _flush_custom()
+            steps.append((4, None, pat))
+            continue
+        custom_run.append(pat)
+
+    _flush_custom()
+    return tuple(steps)
+
+
+def _execute_redaction_plan(text: str, plan: tuple[_RedactionStep, ...]) -> str:
+    if not text:
+        return text
+    res = text
+    has_d3 = -1  # -1 = unchecked, 0 = False, 1 = True
+    for op, guard, pat in plan:
+        if op == 0:
+            if guard not in res:
+                continue
+        elif op == 1:
+            if not any(tok in res for tok in guard):
+                continue
+        elif op == 2:
+            if _BEARER_GUARD_RE.search(res) is None:
+                continue
+        elif op == 3:
+            if guard and guard not in res:
+                continue
+            if has_d3 < 0:
+                has_d3 = 1 if _DIGITS3_GUARD_RE.search(res) is not None else 0
+            if not has_d3:
+                continue
+        elif op == 4:
+            if "." not in res or _IPV4_GUARD_RE.search(res) is None:
+                continue
+        new_res = pat.sub(REDACTED, res)
+        if new_res != res:
+            res = new_res
+            has_d3 = -1
+    return res
+
+
+def _apply_compiled_patterns(text: str, compiled: tuple[re.Pattern[str], ...]) -> str:
+    return _execute_redaction_plan(text, _compile_redaction_plan(compiled))
 
 
 def redact_text(text: str, redact_patterns: Iterable[str | re.Pattern[str]]) -> str:
@@ -377,33 +483,21 @@ def redact_text(text: str, redact_patterns: Iterable[str | re.Pattern[str]]) -> 
     compiled = compile_patterns(redact_patterns)
     if not compiled:
         return text
-    return _apply_compiled_patterns(text, compiled)
+    return _execute_redaction_plan(text, _compile_redaction_plan(compiled))
+
+
+def _redact_plan_in_node(node: Any, plan: tuple[_RedactionStep, ...]) -> Any:
+    if isinstance(node, str):
+        return _execute_redaction_plan(node, plan)
+    if isinstance(node, list):
+        return [_redact_plan_in_node(item, plan) for item in node]
+    if isinstance(node, dict):
+        return {k: _redact_plan_in_node(v, plan) for k, v in node.items()}
+    return node
 
 
 def _redact_patterns_in_node(node: Any, compiled: tuple[re.Pattern[str], ...]) -> Any:
-    combined = _combine_patterns(compiled)
-    if combined is not None:
-        return _redact_single_pattern_in_node(node, combined)
-    if isinstance(node, str):
-        result = node
-        for pat in compiled:
-            result = pat.sub(REDACTED, result)
-        return result
-    if isinstance(node, list):
-        return [_redact_patterns_in_node(item, compiled) for item in node]
-    if isinstance(node, dict):
-        return {k: _redact_patterns_in_node(v, compiled) for k, v in node.items()}
-    return node
-
-
-def _redact_single_pattern_in_node(node: Any, pattern: re.Pattern[str]) -> Any:
-    if isinstance(node, str):
-        return pattern.sub(REDACTED, node)
-    if isinstance(node, list):
-        return [_redact_single_pattern_in_node(item, pattern) for item in node]
-    if isinstance(node, dict):
-        return {k: _redact_single_pattern_in_node(v, pattern) for k, v in node.items()}
-    return node
+    return _redact_plan_in_node(node, _compile_redaction_plan(compiled))
 
 
 def redact_body(
@@ -601,28 +695,31 @@ def fingerprint_request(
         if ignore_query_params
         else scrubbed_url
     )
-    filtered_body = strip_ignored_fields(body, ignore_fields)
-    if ignore_json_array_order:
-        filtered_body = normalize_json_array_order(filtered_body, ignore_json_array_order)
-    canonical_body = (
-        json.dumps(filtered_body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        if isinstance(filtered_body, (dict, list))
-        else ("" if filtered_body is None else str(filtered_body))
-    )
+
+    def _canonicalize_body() -> str:
+        filtered_body = strip_ignored_fields(body, ignore_fields)
+        if ignore_json_array_order:
+            filtered_body = normalize_json_array_order(filtered_body, ignore_json_array_order)
+        if isinstance(filtered_body, (dict, list)):
+            return json.dumps(
+                filtered_body, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+        return "" if filtered_body is None else str(filtered_body)
 
     if match_on is DEFAULT_MATCH_ON and not match_headers:
         # Fast path: preserve exact v0.1/v0.2 fingerprint hash format without re-validating
-        payload = f"{method.upper()}\n{normalized_url}\n{canonical_body}"
+        payload = f"{method.upper()}\n{normalized_url}\n{_canonicalize_body()}"
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
     keys = validate_match_on(match_on)
     header_filter = frozenset(h.lower().strip() for h in match_headers if h.strip())
     if keys == DEFAULT_MATCH_ON and not header_filter:
         # Preserve exact v0.1/v0.2 fingerprint hash format for full backwards compatibility
-        payload = f"{method.upper()}\n{normalized_url}\n{canonical_body}"
+        payload = f"{method.upper()}\n{normalized_url}\n{_canonicalize_body()}"
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
     effective_keys = keys if ("headers" in keys or not header_filter) else (*keys, "headers")
+    canonical_body = _canonicalize_body() if "body" in effective_keys else ""
     url_parts = urlsplit(normalized_url)
     pieces: list[str] = []
     for key in effective_keys:
