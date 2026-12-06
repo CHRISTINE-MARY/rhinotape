@@ -523,6 +523,12 @@ from rhinotape.fuzz import (
     fuzz_tool_arguments,
     inject_prompt_injection,
 )
+from rhinotape.gc import (
+    CassetteGCReport,
+    collect_unused_cassettes,
+    render_gc_markdown,
+    render_gc_text,
+)
 from rhinotape.gdpr_erasure import (
     GDPRErasureReport,
     GDPRMatch,
@@ -1505,6 +1511,7 @@ __all__ = [
     "CassetteBuilder",
     "CassetteCoverageEntry",
     "CassetteDashboardRow",
+    "CassetteGCReport",
     "CassettePairComparison",
     "CassetteSearchHit",
     "CassetteSemanticDiff",
@@ -2001,6 +2008,7 @@ __all__ = [
     "classify_workload",
     "cohen_kappa",
     "collect_ci_report",
+    "collect_unused_cassettes",
     "compact_cassette_embeddings",
     "compact_cassette_history",
     "compact_inline_media",
@@ -2252,6 +2260,8 @@ __all__ = [
     "render_finops_text",
     "render_format_safety_markdown",
     "render_format_safety_text",
+    "render_gc_markdown",
+    "render_gc_text",
     "render_gdpr_markdown",
     "render_gdpr_text",
     "render_git_ops_markdown",
