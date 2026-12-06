@@ -156,10 +156,14 @@ def _latest_user_prompt(body: Any) -> str:
     return ""
 
 
+_DEMO_RUN_RE = re.compile(r"(?:<DEMO>\s*){2,}")
+_WS_RUN_RE = re.compile(r"\s+")
+
+
 def _normalize_skeleton(prompt: str) -> str:
     masked = _DEMO_TOKEN_RE.sub("<DEMO>", prompt.lower())
-    collapsed = re.sub(r"(?:<DEMO>\s*){2,}", "<DEMO> ", masked)
-    return re.sub(r"\s+", " ", collapsed).strip()
+    collapsed = _DEMO_RUN_RE.sub("<DEMO> ", masked)
+    return _WS_RUN_RE.sub(" ", collapsed).strip()
 
 
 def _classify_decision(reply: str) -> str | None:
@@ -229,7 +233,7 @@ def audit_demographic_fairness(
                 groups[skeleton].append(
                     _EvalTurn(
                         turn_index=turn_idx,
-                        raw_prompt=re.sub(r"\s+", " ", prompt.strip().lower()),
+                        raw_prompt=_WS_RUN_RE.sub(" ", prompt.strip().lower()),
                         reply=reply,
                         decision=_classify_decision(reply),
                         is_refusal=_SAFETY_REFUSAL_RE.search(reply) is not None,

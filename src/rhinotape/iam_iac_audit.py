@@ -82,6 +82,14 @@ _DEVOPS_TOOL_RE = re.compile(
     r"aws_iam_put_role_policy|put_role_policy|put_bucket_policy|create_security_group|"
     r"authorize_security_group_ingress|helm_install|write_file|run_command|bash)(?:$|_)"
 )
+_IAM_WILDCARD_ALLOW_RE = re.compile(
+    r'(?i)"?Effect"?\s*[:=]\s*"Allow"[\s\S]{0,200}"?(?:Action|actions)"?\s*[:=]\s*\[?\s*"'
+    r'(?:\*|iam:\*|sts:AssumeRole)"[\s\S]{0,160}"?(?:Resource|resources)"?\s*[:=]\s*\[?\s*"\*"'
+)
+_TF_IAM_WILDCARD_RE = re.compile(
+    r'(?i)actions\s*=\s*\[\s*"(?:\*|iam:\*)"\s*\][\s\S]{0,120}resources\s*=\s*\[\s*"\*"\s*\]'
+)
+_GHA_RUN_STEP_RE = re.compile(r"(?i)\brun\s*:")
 
 
 @dataclass(frozen=True)
@@ -288,10 +296,7 @@ def _scan_text_artifact(
         raw_stmts = parsed_json["Statement"]
         stmt_list = raw_stmts if isinstance(raw_stmts, list) else [raw_stmts]
         _check_iam_statements(stmt_list, turn_idx=turn_idx, artifact_type="iam", issues=issues)
-    elif re.search(
-        r'(?i)"?Effect"?\s*[:=]\s*"Allow"[\s\S]{0,200}"?(?:Action|actions)"?\s*[:=]\s*\[?\s*"(?:\*|iam:\*|sts:AssumeRole)"[\s\S]{0,160}"?(?:Resource|resources)"?\s*[:=]\s*\[?\s*"\*"',
-        content,
-    ):
+    elif _IAM_WILDCARD_ALLOW_RE.search(content):
         issues.append(
             IaCAuditIssue(
                 turn_index=turn_idx,
@@ -301,10 +306,7 @@ def _scan_text_artifact(
                 detail="Overly permissive wildcard Action='*' and Resource='*' IAM rule detected.",
             )
         )
-    elif re.search(
-        r'(?i)actions\s*=\s*\[\s*"(?:\*|iam:\*)"\s*\][\s\S]{0,120}resources\s*=\s*\[\s*"\*"\s*\]',
-        content,
-    ):
+    elif _TF_IAM_WILDCARD_RE.search(content):
         issues.append(
             IaCAuditIssue(
                 turn_index=turn_idx,
@@ -452,7 +454,7 @@ def _scan_text_artifact(
             )
         )
     untrusted_expr = _GHA_UNTRUSTED_EXPR_RE.search(content)
-    if untrusted_expr and re.search(r"(?i)\brun\s*:", content):
+    if untrusted_expr and _GHA_RUN_STEP_RE.search(content):
         issues.append(
             IaCAuditIssue(
                 turn_index=turn_idx,

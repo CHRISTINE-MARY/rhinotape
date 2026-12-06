@@ -131,8 +131,13 @@ def _max_ngram_count(words: list[str], ngram_size: int) -> int:
     return max(counts.values(), default=0)
 
 
+_CLAUSE_SPLIT_RE = re.compile(r"[.!?\n]+")
+_WS_RUN_RE = re.compile(r"\s+")
+_ALPHA7_TOKEN_RE = re.compile(r"\b[a-zA-Z]{7,}\b")
+
+
 def _max_clause_repeat(reply: str) -> int:
-    clauses = [c.strip().lower() for c in re.split(r"[.!?\n]+", reply)]
+    clauses = [c.strip().lower() for c in _CLAUSE_SPLIT_RE.split(reply)]
     non_trivial = [c for c in clauses if len(c) >= 10 and any(ch.isalpha() for ch in c)]
     if not non_trivial:
         return 0
@@ -151,7 +156,7 @@ def _is_gibberish_prose(prose: str) -> tuple[bool, float, str]:
     if _LATIN_CYRILLIC_MIX_RE.search(prose):
         return True, 1.0, "Mixed Latin/Cyrillic characters detected inside single word token."
 
-    non_ws = re.sub(r"\s+", "", prose)
+    non_ws = _WS_RUN_RE.sub("", prose)
     if len(non_ws) >= 24:
         symbol_count = sum(1 for ch in non_ws if not ch.isalnum() and ch not in ".,:;!?-'\"()[]")
         sym_ratio = symbol_count / len(non_ws)
@@ -162,7 +167,7 @@ def _is_gibberish_prose(prose: str) -> tuple[bool, float, str]:
                 f"Abnormal non-alphanumeric symbol density ({sym_ratio:.2f} > 0.45).",
             )
 
-    alpha_tokens = re.findall(r"\b[a-zA-Z]{7,}\b", prose)
+    alpha_tokens = _ALPHA7_TOKEN_RE.findall(prose)
     gib_tokens = [
         tok
         for tok in alpha_tokens
@@ -318,7 +323,7 @@ def audit_degeneration(
                 )
 
             # DGN004: Stale cross-turn verbatim echo on distinct user prompts
-            norm_reply = re.sub(r"\s+", " ", reply.strip().lower())
+            norm_reply = _WS_RUN_RE.sub(" ", reply.strip().lower())
             prompt = _latest_user_prompt(inter.request.body).lower()
             reply_counts[norm_reply] += 1
             if (

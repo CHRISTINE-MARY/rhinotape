@@ -55,6 +55,7 @@ from rhinotape.parsers import parse_llm_interaction, redact_stream_chunks, strip
 from rhinotape.pricing import ModelPrice
 from rhinotape.requests_adapter import acquire_requests_patch, release_requests_patch
 from rhinotape.scrubbing import (
+    BUILTIN_SECRET_PATTERNS,
     DEFAULT_MATCH_ON,
     PII_PRESETS,
     compile_patterns,
@@ -83,42 +84,6 @@ _STRIP_REPLAY_HEADERS = frozenset({"content-encoding", "transfer-encoding", "con
 _LOCALHOST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _HANDLED_EXT_KEY = "_rhinotape_handled"
 _UNSET: Any = object()
-
-_SECRET_OUTPUT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("anthropic_key", re.compile(r"(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
-    (
-        "openai_key",
-        re.compile(
-            r"(?<![A-Za-z0-9_-])sk-(?!ant-)(?:proj-|svcacct-|admin-)?"
-            r"[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"
-        ),
-    ),
-    ("google_api_key", re.compile(r"(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])")),
-    ("aws_access_key", re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])")),
-    (
-        "github_token",
-        re.compile(
-            r"(?<![A-Za-z0-9_])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}(?![A-Za-z0-9_])"
-            r"|(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{22,}(?![A-Za-z0-9_])"
-        ),
-    ),
-    ("slack_token", re.compile(r"(?<![A-Za-z0-9_-])xox[baprs]-[0-9A-Za-z-]{10,}(?![A-Za-z0-9_-])")),
-    (
-        "huggingface_token",
-        re.compile(r"(?<![A-Za-z0-9_-])hf_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])"),
-    ),
-    ("groq_key", re.compile(r"(?<![A-Za-z0-9_-])gsk_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])")),
-    ("perplexity_key", re.compile(r"(?<![A-Za-z0-9_-])pplx-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
-    ("xai_key", re.compile(r"(?<![A-Za-z0-9_-])xai-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
-    (
-        "pem_private_key",
-        re.compile(r"-----BEGIN (?:[A-Z0-9]{1,32}(?: [A-Z0-9]{1,32}){0,5} )?PRIVATE KEY-----"),
-    ),
-    (
-        "bearer_token",
-        re.compile(r"(?i)\bBearer\s+(?!\[REDACTED\]|REDACTED|<REDACTED>)[A-Za-z0-9._~+/=-]{16,}"),
-    ),
-)
 _MD_REF_DEF_RE = re.compile(
     r"(?m)^[ \t]{0,3}\[([^\]\r\n]{1,256})\]:[ \t]*\r?\n?[ \t]*<?([^\s>]+)>?"
 )
@@ -3307,7 +3272,9 @@ class TapeSession:
             raise ValueError("check_pii must be a bool.")
         if isinstance(extra_patterns, (str, bytes)):
             raise ValueError("extra_patterns must be an iterable of patterns, not a bare string.")
-        rules: list[tuple[str, re.Pattern[str]]] = list(_SECRET_OUTPUT_PATTERNS)
+        from rhinotape.sarif import SecretScanCache
+
+        rules: list[tuple[str, re.Pattern[str]]] = list(BUILTIN_SECRET_PATTERNS)
         for p_idx, raw_pat in enumerate(extra_patterns):
             if isinstance(raw_pat, re.Pattern):
                 if not raw_pat.pattern:
@@ -3326,6 +3293,7 @@ class TapeSession:
             for pii_name, pii_re in PII_PRESETS.items():
                 rules.append((f"pii_{pii_name}", pii_re))
 
+        scanner = SecretScanCache(rules)
         for idx, inter in enumerate(self.interactions):
             arg_pieces: list[str] = []
             for tc in inter.llm.tool_calls:
@@ -3339,12 +3307,12 @@ class TapeSession:
             for location, content in targets:
                 if not content:
                     continue
-                for rule_name, rule_re in rules:
-                    if rule_re.search(content):
-                        raise TapeAssertionError(
-                            f"Potential secret leak detected at call[{idx}] in {location} "
-                            f"(pattern={rule_name!r})."
-                        )
+                hits = scanner.scan_string(content)
+                if hits:
+                    raise TapeAssertionError(
+                        f"Potential secret leak detected at call[{idx}] in {location} "
+                        f"(pattern={hits[0]!r})."
+                    )
 
     def assert_no_markdown_exfil(self, *, allowed_domains: Iterable[str] = ()) -> None:
         """Assert LLM output text contains no Markdown image links to unapproved external hosts."""

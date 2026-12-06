@@ -43,6 +43,9 @@ _HANDLED_EXT_KEY = "_rhinotape_handled"
 _RETRYABLE_STATUSES = frozenset({502, 503, 504})
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
+_WIN_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_WIN_DRIVE_ONLY_RE = re.compile(r"^[A-Za-z]:$")
+_SLASH_WIN_DRIVE_RE = re.compile(r"^/[A-Za-z]:")
 _XML_DTD_RE = re.compile(r"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 
 
@@ -871,7 +874,7 @@ def make_remote_blob_callbacks(
 ) -> tuple[Callable[[str], bytes], Callable[[str, bytes], None]]:
     """Build `(get_blob, put_blob)` CAS callbacks for `http(s)://`, `s3://`, or `file://`."""
     raw_uri = remote_uri.strip()
-    if re.match(r"^[A-Za-z]:[\\/]", raw_uri):
+    if _WIN_DRIVE_PATH_RE.match(raw_uri):
         parsed = urlsplit("")
         scheme = ""
     else:
@@ -924,11 +927,11 @@ def make_remote_blob_callbacks(
     if scheme in {"", "file"}:
         if scheme == "file":
             raw_dir = unquote(parsed.path)
-            if re.match(r"^[A-Za-z]:$", parsed.netloc):
+            if _WIN_DRIVE_ONLY_RE.match(parsed.netloc):
                 raw_dir = f"{parsed.netloc}{raw_dir}"
             elif parsed.netloc and parsed.netloc not in {"", "localhost"}:
                 raw_dir = f"//{parsed.netloc}{raw_dir}"
-            elif re.match(r"^/[A-Za-z]:", raw_dir):
+            elif _SLASH_WIN_DRIVE_RE.match(raw_dir):
                 raw_dir = raw_dir[1:]
             base_dir = Path(raw_dir).resolve()
         else:
