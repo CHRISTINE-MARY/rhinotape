@@ -336,7 +336,9 @@ def audit_degeneration(
             reply_counts[norm_reply] += 1
             # Compare with prompts that produced this reply, even across intervening turns.
             prior_prompts = reply_prompts.setdefault(norm_reply, set())
-            different_prompt = not prompt or any(p != prompt for p in prior_prompts)
+            different_prompt = not prompt or (
+                bool(prior_prompts) and (len(prior_prompts) > 1 or prompt not in prior_prompts)
+            )
             # Repeating a deterministic answer to the same prompt is not a stale echo.
             if (
                 len(norm_reply) >= 40
