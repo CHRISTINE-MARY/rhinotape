@@ -67,11 +67,18 @@ _LOCKING_OP_RE = re.compile(
     r"create_check_constraint|drop_column|drop_table)\b)"
 )
 _ALEMBIC_UPGRADE_RE = re.compile(r"(?m)^\s*def\s+upgrade\s*\(")
+_ALEMBIC_DOWNGRADE_DEF_RE = re.compile(r"(?m)^\s*def\s+downgrade\s*\(")
 _ALEMBIC_DOWNGRADE_EMPTY_RE = re.compile(
     r"(?ms)^\s*def\s+downgrade\s*\([^)]*\)\s*(?:->\s*None)?\s*:\s*\n"
     r"(?:[ \t]*#[^\n]*\n|[ \t]*\"\"\"[\s\S]*?\"\"\"\s*\n)*"
     r"[ \t]*(?:pass|\.\.\.|raise\s+NotImplementedError[^\n]*)\s*(?:\n|$)"
 )
+_CONCURRENTLY_HEAD_RE = re.compile(r"(?i)^CONCURRENTLY\b")
+_PG_CONC_TRUE_RE = re.compile(r"postgresql_concurrently\s*=\s*True")
+_DJANGO_ATOMIC_FALSE_RE = re.compile(r"atomic\s*=\s*False")
+_FK_OR_CHECK_RE = re.compile(r"(?i)\b(?:FOREIGN\s+KEY|CHECK)\b")
+_NOT_VALID_RE = re.compile(r"(?i)\bNOT\s+VALID\b")
+_DEFAULT_KW_RE = re.compile(r"(?i)\bDEFAULT\b")
 
 
 @dataclass(frozen=True)
@@ -195,7 +202,7 @@ def _scan_migration_artifact(
     has_txn = _IN_TRANSACTION_RE.search(code) is not None
     for idx_m in _CREATE_INDEX_RE.finditer(code):
         tail = idx_m.group(2)
-        if not re.match(r"(?i)^CONCURRENTLY\b", tail.lstrip()):
+        if not _CONCURRENTLY_HEAD_RE.match(tail.lstrip()):
             hazards += 1
             issues.append(
                 MigrationDDLIssue(
@@ -220,7 +227,7 @@ def _scan_migration_artifact(
 
     for aci in _ALEMBIC_CREATE_IDX_RE.finditer(code):
         args_text = aci.group(1)
-        has_conc = re.search(r"postgresql_concurrently\s*=\s*True", args_text) is not None
+        has_conc = _PG_CONC_TRUE_RE.search(args_text) is not None
         if not has_conc:
             hazards += 1
             issues.append(
@@ -258,7 +265,7 @@ def _scan_migration_artifact(
                 detail="Django migrations.AddIndex blocks writes; use AddIndexConcurrently.",
             )
         )
-    elif _DJANGO_CONC_IDX_RE.search(code) and not re.search(r"atomic\s*=\s*False", code):
+    elif _DJANGO_CONC_IDX_RE.search(code) and not _DJANGO_ATOMIC_FALSE_RE.search(code):
         hazards += 1
         issues.append(
             MigrationDDLIssue(
@@ -288,8 +295,8 @@ def _scan_migration_artifact(
 
     for cm in _ADD_CONSTRAINT_RE.finditer(code):
         body_part = cm.group(1)
-        is_fk_or_check = re.search(r"(?i)\b(?:FOREIGN\s+KEY|CHECK)\b", body_part) is not None
-        if is_fk_or_check and not re.search(r"(?i)\bNOT\s+VALID\b", body_part):
+        is_fk_or_check = _FK_OR_CHECK_RE.search(body_part) is not None
+        if is_fk_or_check and not _NOT_VALID_RE.search(body_part):
             hazards += 1
             issues.append(
                 MigrationDDLIssue(
@@ -307,7 +314,7 @@ def _scan_migration_artifact(
     for nm in _ADD_COL_NOT_NULL_RE.finditer(code):
         col_name = nm.group(1)
         tail = nm.group(2)
-        if not re.search(r"(?i)\bDEFAULT\b", tail):
+        if not _DEFAULT_KW_RE.search(tail):
             hazards += 1
             issues.append(
                 MigrationDDLIssue(
@@ -367,7 +374,7 @@ def _scan_migration_artifact(
         )
 
     if require_downgrade and _ALEMBIC_UPGRADE_RE.search(code):
-        has_downgrade = re.search(r"(?m)^\s*def\s+downgrade\s*\(", code) is not None
+        has_downgrade = _ALEMBIC_DOWNGRADE_DEF_RE.search(code) is not None
         if not has_downgrade or _ALEMBIC_DOWNGRADE_EMPTY_RE.search(code):
             issues.append(
                 MigrationDDLIssue(

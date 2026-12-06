@@ -134,10 +134,14 @@ class SideEffectReport:
         }
 
 
+_CAMEL_SPLIT_RE = re.compile(r"([a-z0-9])([A-Z])")
+_ALNUM_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
 def classify_tool_mutability(name: str, *, method: str = "POST") -> str:
     """Classify tool/endpoint mutability into 'read_only', 'mutating', or 'destructive'."""
-    snake = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower()
-    tokens = re.findall(r"[a-z0-9]+", snake)
+    snake = _CAMEL_SPLIT_RE.sub(r"\1_\2", name).lower()
+    tokens = _ALNUM_TOKEN_RE.findall(snake)
     norm_method = method.strip().upper()
 
     if norm_method == "DELETE" or any(tok in _DESTRUCTIVE_TOKENS for tok in tokens):

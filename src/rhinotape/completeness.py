@@ -40,6 +40,7 @@ _DANGLING_TAIL_RE = re.compile(r"(?:\n|^)\s*(?:\d+\.|[-*]|#{1,6})\s*$")
 _TRAILING_STOPWORD_RE = re.compile(r"(?:\b(?:and|or)|[,:])\s*$")
 _NUMBERED_QUESTION_RE = re.compile(r"^\s*\d+[.)]\s+.+\?", re.MULTILINE)
 _LIST_ITEM_RE = re.compile(r"^\s*(?:\d+[.)]|[-*])\s+\S+", re.MULTILINE)
+_PARA_SPLIT_RE = re.compile(r"\n\s*\n")
 
 
 @dataclass(frozen=True)
@@ -228,8 +229,8 @@ def audit_response_completeness(
             k = len(questions)
             if k >= 2:
                 list_items = len(_LIST_ITEM_RE.findall(reply))
-                paras = len([p for p in re.split(r"\n\s*\n", reply.strip()) if p.strip()])
-                word_cnt = len(re.findall(r"\S+", reply))
+                paras = len([p for p in _PARA_SPLIT_RE.split(reply.strip()) if p.strip()])
+                word_cnt = len(reply.split())
                 if max(list_items, paras) < k and word_cnt < k * 12:
                     issues.append(
                         CompletenessIssue(
