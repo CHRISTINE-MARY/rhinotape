@@ -356,31 +356,53 @@ def diff_cassettes(
             continue
 
         assert l_inter is not None and r_inter is not None
-        l_prompt = _extract_prompt_lines(l_inter)
-        r_prompt = _extract_prompt_lines(r_inter)
-        req_diff = tuple(
-            difflib.unified_diff(
-                l_prompt,
-                r_prompt,
-                fromfile=f"left[{idx}]/request",
-                tofile=f"right[{idx}]/request",
-                n=context_lines,
-                lineterm="",
+        if l_inter.request.body == r_inter.request.body:
+            req_diff: tuple[str, ...] = ()
+        else:
+            l_prompt = _extract_prompt_lines(l_inter)
+            r_prompt = _extract_prompt_lines(r_inter)
+            req_diff = (
+                ()
+                if l_prompt == r_prompt
+                else tuple(
+                    difflib.unified_diff(
+                        l_prompt,
+                        r_prompt,
+                        fromfile=f"left[{idx}]/request",
+                        tofile=f"right[{idx}]/request",
+                        n=context_lines,
+                        lineterm="",
+                    )
+                )
             )
-        )
 
-        l_resp = _extract_response_lines(l_inter)
-        r_resp = _extract_response_lines(r_inter)
-        resp_diff = tuple(
-            difflib.unified_diff(
-                l_resp,
-                r_resp,
-                fromfile=f"left[{idx}]/response",
-                tofile=f"right[{idx}]/response",
-                n=context_lines,
-                lineterm="",
+        if (
+            l_inter.llm.text == r_inter.llm.text
+            and l_inter.llm.thinking == r_inter.llm.thinking
+            and (
+                bool(l_inter.llm.text.strip())
+                or bool(l_inter.llm.tool_calls)
+                or l_inter.response.body == r_inter.response.body
             )
-        )
+        ):
+            resp_diff: tuple[str, ...] = ()
+        else:
+            l_resp = _extract_response_lines(l_inter)
+            r_resp = _extract_response_lines(r_inter)
+            resp_diff = (
+                ()
+                if l_resp == r_resp
+                else tuple(
+                    difflib.unified_diff(
+                        l_resp,
+                        r_resp,
+                        fromfile=f"left[{idx}]/response",
+                        tofile=f"right[{idx}]/response",
+                        n=context_lines,
+                        lineterm="",
+                    )
+                )
+            )
 
         l_prov = l_inter.llm.provider
         r_prov = r_inter.llm.provider
