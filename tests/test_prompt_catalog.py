@@ -82,3 +82,25 @@ def test_prompts_cli_json_output(tmp_path: Path, capsys: pytest.CaptureFixture[s
     out = json.loads(capsys.readouterr().out)
     assert out["unique_prompts"] == 1
     assert out["entries"][0]["occurrences"] == 1
+
+
+def test_catalog_prompts_repeated_system_prompt_across_turns(tmp_path: Path) -> None:
+    cas_path = tmp_path / "multi_turn.tape.json"
+    sys_msg = "You are a helpful coding assistant. Follow PEP 8 strictly."
+    b = CassetteBuilder(cas_path)
+    for idx in range(25):
+        b.add_openai_chat(
+            [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": f"Turn {idx}"},
+            ],
+            reply=f"Reply {idx}",
+            model="gpt-4o",
+        )
+    cas = b.build()
+    cas.save()
+
+    rep = catalog_prompts(cas)
+    assert rep.unique_prompts == 1
+    assert rep.entries[0].occurrences == 25
+    assert rep.entries[0].models == ("gpt-4o",)

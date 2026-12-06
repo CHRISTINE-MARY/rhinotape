@@ -77,7 +77,7 @@ class ConsistencyReport:
         }
 
 
-def _extract_user_prompt_key(inter: Interaction) -> str:
+def _extract_raw_user_prompt(inter: Interaction) -> str:
     body = inter.request.body
     raw = ""
     if isinstance(body, str):
@@ -100,8 +100,20 @@ def _extract_user_prompt_key(inter: Interaction) -> str:
                 if isinstance(body.get(k), str):
                     raw = body[k]
                     break
+    return raw
+
+
+def _extract_user_prompt_key(inter: Interaction, memo: dict[str, str] | None = None) -> str:
+    raw = _extract_raw_user_prompt(inter)
+    if memo is not None:
+        cached = memo.get(raw)
+        if cached is not None:
+            return cached
     norm = normalize_dynamic_prompt(raw)
-    return _WS_RE.sub(" ", norm).strip().lower()
+    out = _WS_RE.sub(" ", norm).strip().lower()
+    if memo is not None:
+        memo[raw] = out
+    return out
 
 
 def _try_parse_json_keys(text: str) -> tuple[str, ...] | None:
@@ -164,8 +176,9 @@ def analyze_consistency(
     label, interactions = _load_interactions(target, encryption_key=encryption_key)
     grouped: dict[str, list[Interaction]] = defaultdict(list)
     order: list[str] = []
+    prompt_key_memo: dict[str, str] = {}
     for idx, inter in enumerate(interactions):
-        key = _extract_user_prompt_key(inter) or f"<empty-{idx}>"
+        key = _extract_user_prompt_key(inter, prompt_key_memo) or f"<empty-{idx}>"
         if key not in grouped:
             order.append(key)
         grouped[key].append(inter)
@@ -201,28 +214,38 @@ def analyze_consistency(
             4,
         )
 
-        word_sets = [set(_WORD_RE.findall(r.lower())) for r in replies]
-        pair_scores: list[float] = []
-        for i in range(trials):
-            for j in range(i + 1, trials):
-                a, b = word_sets[i], word_sets[j]
-                if not a and not b:
-                    pair_scores.append(1.0)
-                else:
-                    union = a | b
-                    pair_scores.append(len(a & b) / len(union) if union else 0.0)
-        mean_jaccard = round(sum(pair_scores) / len(pair_scores), 4) if pair_scores else 1.0
+        if len(r_counts) == 1:
+            mean_jaccard = 1.0
+            json_stable = True
+        else:
+            unique_words = [(set(_WORD_RE.findall(r.lower())), cnt) for r, cnt in r_counts.items()]
+            total_pairs = trials * (trials - 1) // 2
+            score_sum = float(sum(cnt * (cnt - 1) // 2 for _, cnt in unique_words))
+            n_unique = len(unique_words)
+            for u in range(n_unique):
+                a, cnt_a = unique_words[u]
+                len_a = len(a)
+                for v in range(u + 1, n_unique):
+                    b, cnt_b = unique_words[v]
+                    weight = cnt_a * cnt_b
+                    if not a and not b:
+                        score_sum += weight
+                    elif a and b:
+                        inter_len = len(a & b)
+                        if inter_len:
+                            score_sum += weight * (inter_len / (len_a + len(b) - inter_len))
+            mean_jaccard = round(score_sum / total_pairs, 4) if total_pairs else 1.0
+
+            unique_pks = [_try_parse_json_keys(r) for r in r_counts]
+            if any(pk is not None for pk in unique_pks):
+                first = unique_pks[0]
+                json_stable = first is not None and all(pk == first for pk in unique_pks)
+            else:
+                json_stable = True
 
         tool_sigs = [tuple(tc.name for tc in inter.llm.tool_calls) for inter in items]
         t_counts = Counter(tool_sigs)
         tool_agr = round(max(t_counts.values()) / trials, 4)
-
-        parsed_keys = [_try_parse_json_keys(r) for r in replies]
-        if any(pk is not None for pk in parsed_keys):
-            first = parsed_keys[0]
-            json_stable = first is not None and all(pk == first for pk in parsed_keys)
-        else:
-            json_stable = True
 
         if (
             max(exact_rate, mean_jaccard) < min_agreement
