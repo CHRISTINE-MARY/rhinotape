@@ -262,23 +262,96 @@ class MigrationReport:
         }
 
 
+def _summarize_cassette_for_compare(
+    cas: Cassette,
+) -> tuple[
+    list[str],
+    int,
+    int,
+    float,
+    float,
+    list[str],
+    int,
+    float,
+    int,
+    float,
+    int,
+]:
+    models_set: set[str] = set()
+    tokens = 0
+    cost_sum = 0.0
+    lat_sum = 0.0
+    tools: list[str] = []
+    errs = 0
+    ttft_sum = 0.0
+    ttft_cnt = 0
+    tps_sum = 0.0
+    tps_cnt = 0
+
+    for inter in cas.interactions:
+        llm = inter.llm
+        if llm.model:
+            models_set.add(llm.model)
+        tokens += llm.usage.total_tokens
+        if math.isfinite(llm.estimated_cost_usd):
+            cost_sum += llm.estimated_cost_usd
+        if math.isfinite(inter.latency_ms):
+            lat_sum += inter.latency_ms
+        for tc in llm.tool_calls:
+            tools.append(tc.name)
+        if inter.response.status_code >= 400:
+            errs += 1
+        if llm.ttft_ms is not None and math.isfinite(llm.ttft_ms):
+            ttft_sum += llm.ttft_ms
+            ttft_cnt += 1
+        if llm.tokens_per_second is not None and math.isfinite(llm.tokens_per_second):
+            tps_sum += llm.tokens_per_second
+            tps_cnt += 1
+
+    return (
+        sorted(models_set),
+        len(cas.interactions),
+        tokens,
+        round(cost_sum, 8),
+        round(lat_sum, 2),
+        tools,
+        errs,
+        ttft_sum,
+        ttft_cnt,
+        tps_sum,
+        tps_cnt,
+    )
+
+
 def _compare_pair(name: str, base: Cassette, cand: Cassette) -> CassettePairComparison:
-    b_models = sorted({i.llm.model for i in base.interactions if i.llm.model})
-    c_models = sorted({i.llm.model for i in cand.interactions if i.llm.model})
-    b_calls = len(base.interactions)
-    c_calls = len(cand.interactions)
-    b_tokens = sum(i.llm.usage.total_tokens for i in base.interactions)
-    c_tokens = sum(i.llm.usage.total_tokens for i in cand.interactions)
-    b_cost = _finite_sum((i.llm.estimated_cost_usd for i in base.interactions), 8)
-    c_cost = _finite_sum((i.llm.estimated_cost_usd for i in cand.interactions), 8)
+    (
+        b_models,
+        b_calls,
+        b_tokens,
+        b_cost,
+        b_lat,
+        b_tools,
+        b_errs,
+        b_ttft_sum,
+        b_ttft_cnt,
+        b_tps_sum,
+        b_tps_cnt,
+    ) = _summarize_cassette_for_compare(base)
+    (
+        c_models,
+        c_calls,
+        c_tokens,
+        c_cost,
+        c_lat,
+        c_tools,
+        c_errs,
+        c_ttft_sum,
+        c_ttft_cnt,
+        c_tps_sum,
+        c_tps_cnt,
+    ) = _summarize_cassette_for_compare(cand)
     cost_delta = round(c_cost - b_cost, 8)
-    b_lat = _finite_sum((i.latency_ms for i in base.interactions), 2)
-    c_lat = _finite_sum((i.latency_ms for i in cand.interactions), 2)
     lat_delta = round(c_lat - b_lat, 2)
-    b_tools = [tc.name for i in base.interactions for tc in i.llm.tool_calls]
-    c_tools = [tc.name for i in cand.interactions for tc in i.llm.tool_calls]
-    b_errs = sum(1 for i in base.interactions if i.response.status_code >= 400)
-    c_errs = sum(1 for i in cand.interactions if i.response.status_code >= 400)
 
     return CassettePairComparison(
         name=name,
@@ -302,14 +375,10 @@ def _compare_pair(name: str, base: Cassette, cand: Cassette) -> CassettePairComp
         baseline_errors=b_errs,
         candidate_errors=c_errs,
         text_similarity=_compute_text_similarity(base, cand),
-        baseline_avg_ttft_ms=_finite_avg((i.llm.ttft_ms for i in base.interactions), 2),
-        candidate_avg_ttft_ms=_finite_avg((i.llm.ttft_ms for i in cand.interactions), 2),
-        baseline_avg_tokens_per_second=_finite_avg(
-            (i.llm.tokens_per_second for i in base.interactions), 2
-        ),
-        candidate_avg_tokens_per_second=_finite_avg(
-            (i.llm.tokens_per_second for i in cand.interactions), 2
-        ),
+        baseline_avg_ttft_ms=round(b_ttft_sum / b_ttft_cnt, 2) if b_ttft_cnt else None,
+        candidate_avg_ttft_ms=round(c_ttft_sum / c_ttft_cnt, 2) if c_ttft_cnt else None,
+        baseline_avg_tokens_per_second=round(b_tps_sum / b_tps_cnt, 2) if b_tps_cnt else None,
+        candidate_avg_tokens_per_second=round(c_tps_sum / c_tps_cnt, 2) if c_tps_cnt else None,
     )
 
 
