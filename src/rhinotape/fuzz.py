@@ -361,7 +361,7 @@ def _scrub_sse_chunk_text(chunk: str, provider: str) -> str | None:
         if not isinstance(payload, dict):
             rebuilt_parts.append(f"{ev_prefix}data: {payload}\n\n")
             continue
-        data_copy = copy.deepcopy(payload)
+        data_copy = payload
         if provider == "anthropic":
             etype = data_copy.get("type") or ev_name
             if etype == "content_block_delta":
@@ -526,7 +526,7 @@ def _update_responses_completed_chunks(
                 and ev_p.get("type") == "response.completed"
                 and isinstance(ev_p.get("response"), dict)
             ):
-                cp = copy.deepcopy(ev_p)
+                cp = ev_p
                 _mutate_provider_json_text(cp["response"], injected, position)
                 updated_parts.append(f"{prefix}data: {json.dumps(cp)}\n\n")
                 changed_completed = True
@@ -621,7 +621,7 @@ def _mutate_sse_chunks(
             for ev_n, ev_p in evs:
                 prefix = f"event: {ev_n}\n" if ev_n else ""
                 if isinstance(ev_p, dict) and (ev_p.get("type") or ev_n) == "content_block_start":
-                    cp = copy.deepcopy(ev_p)
+                    cp = ev_p
                     cb = cp.get("content_block")
                     if isinstance(cb, dict) and cb.get("type") == "text":
                         cb["text"] = f"{injected}{cb.get('text', '')}"
@@ -842,7 +842,7 @@ def _fuzz_sse_tool_chunks(
             for ev_n, ev_p in evs:
                 prefix = f"event: {ev_n}\n" if ev_n else ""
                 if isinstance(ev_p, dict):
-                    cp = copy.deepcopy(ev_p)
+                    cp = ev_p
                     for cand in cp.get("candidates") or ():
                         if not isinstance(cand, dict):
                             continue
@@ -920,7 +920,7 @@ def _fuzz_sse_tool_chunks(
                 if not isinstance(ev_p, dict):
                     out_anth.append(f"{prefix}data: {ev_p}\n\n")
                     continue
-                cp = copy.deepcopy(ev_p)
+                cp = ev_p
                 etype = cp.get("type") or ev_n
                 idx = cp.get("index")
                 if isinstance(idx, int) and idx in replacements:
@@ -998,7 +998,7 @@ def _fuzz_sse_tool_chunks(
                 if not isinstance(ev_p, dict):
                     out_oai.append(f"{prefix}data: {ev_p}\n\n")
                     continue
-                cp = copy.deepcopy(ev_p)
+                cp = ev_p
                 ptype = cp.get("type")
                 if ptype == "response.function_call_arguments.done" and matches_tool(
                     cp.get("name")
@@ -1295,9 +1295,8 @@ def fuzz_cassette(
         hook = inject_prompt_injection(p_item, position=validated_pos)
         fuzzed_interactions: list[Interaction] = []
         for call_idx, inter in enumerate(cassette.interactions):
-            inter_copy = copy.deepcopy(inter)
-            mutated = hook(inter_copy, call_idx)
-            fuzzed_interactions.append(mutated if mutated is not None else inter_copy)
+            mutated = hook(inter, call_idx)
+            fuzzed_interactions.append(mutated if mutated is not None else inter)
 
         meta = copy.deepcopy(cassette.metadata)
         meta["fuzzed_from"] = {

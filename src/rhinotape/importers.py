@@ -6,6 +6,7 @@ import base64
 import copy
 import json
 import math
+import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from rhinotape.parsers import (
 )
 from rhinotape.pricing import ModelPrice
 from rhinotape.scrubbing import (
+    compile_sensitive_headers,
     decode_body_with_encoding,
     fingerprint_request,
     redact_body,
@@ -34,6 +36,8 @@ from rhinotape.scrubbing import (
     scrub_headers,
     scrub_url,
 )
+
+_DEFAULT_SENSITIVE_HEADERS = compile_sensitive_headers()
 
 __all__ = [
     "import_from_har",
@@ -104,6 +108,26 @@ def _load_json_payload(
     return parsed
 
 
+def _coerce_status_code(raw: Any, *, default: int = 200) -> int:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise CorruptCassetteError(f"Imported HTTP status_code out of range: {raw!r}")
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return default
+        try:
+            return int(stripped)
+        except ValueError as exc:
+            raise CorruptCassetteError(
+                f"Imported HTTP status_code is not an integer: {raw!r}"
+            ) from exc
+    raise CorruptCassetteError(f"Imported HTTP status_code has invalid type: {raw!r}")
+
+
 def _build_imported_interaction(
     *,
     method: str,
@@ -119,18 +143,23 @@ def _build_imported_interaction(
     latency_ms: float,
     redact_pii: bool | str | Iterable[str],
     custom_pricing: dict[str, ModelPrice] | None,
+    compiled_pii: tuple[re.Pattern[str], ...] | None = None,
+    copy_bodies: bool = True,
 ) -> Interaction:
     if isinstance(status_code, bool) or not (100 <= status_code <= 599):
         raise CorruptCassetteError(f"Imported HTTP status_code out of range: {status_code!r}")
 
-    pii_patterns = resolve_pii_patterns(redact_pii)
+    pii_patterns = resolve_pii_patterns(redact_pii) if compiled_pii is None else compiled_pii
     clean_url = scrub_url(url)
-    clean_req_headers = scrub_headers(req_headers)
-    clean_resp_headers = scrub_headers(resp_headers)
+    clean_req_headers = scrub_headers(req_headers, compiled=_DEFAULT_SENSITIVE_HEADERS)
+    clean_resp_headers = scrub_headers(resp_headers, compiled=_DEFAULT_SENSITIVE_HEADERS)
 
-    clean_req_body = copy.deepcopy(req_body)
     if pii_patterns and req_encoding not in {"base64", "empty"}:
-        clean_req_body = redact_body(clean_req_body, redact_patterns=pii_patterns)
+        clean_req_body = redact_body(req_body, redact_patterns=pii_patterns)
+    elif copy_bodies and isinstance(req_body, (dict, list)):
+        clean_req_body = copy.deepcopy(req_body)
+    else:
+        clean_req_body = req_body
 
     if stream_chunks is not None:
         clean_chunks: tuple[str, ...] | None = tuple(
@@ -139,9 +168,12 @@ def _build_imported_interaction(
         clean_resp_body: Any = None
     else:
         clean_chunks = None
-        clean_resp_body = copy.deepcopy(resp_body)
         if pii_patterns and resp_encoding not in {"base64", "empty"}:
-            clean_resp_body = redact_body(clean_resp_body, redact_patterns=pii_patterns)
+            clean_resp_body = redact_body(resp_body, redact_patterns=pii_patterns)
+        elif copy_bodies and isinstance(resp_body, (dict, list)):
+            clean_resp_body = copy.deepcopy(resp_body)
+        else:
+            clean_resp_body = resp_body
 
     norm_method = (method or "POST").upper()
     fp = fingerprint_request(norm_method, clean_url, clean_req_body, headers=clean_req_headers)
@@ -206,6 +238,7 @@ def import_from_har(
     if not isinstance(log, dict) or not isinstance(log.get("entries"), list):
         raise CorruptCassetteError("HAR archive must contain 'log.entries' list.")
 
+    compiled_pii = resolve_pii_patterns(redact_pii)
     interactions: list[Interaction] = []
     for entry in log["entries"]:
         if not isinstance(entry, dict):
@@ -235,7 +268,7 @@ def import_from_har(
                 else:
                     req_body, req_encoding = decode_body_with_encoding(raw_post.encode("utf-8"))
 
-        status_code = int(resp_obj.get("status", 200))
+        status_code = _coerce_status_code(resp_obj.get("status"), default=200)
         resp_headers = _har_headers_to_dict(resp_obj.get("headers"))
         content_obj = resp_obj.get("content") if isinstance(resp_obj.get("content"), dict) else {}
         resp_text = content_obj.get("text") if isinstance(content_obj, dict) else None
@@ -302,6 +335,8 @@ def import_from_har(
             latency_ms=latency_ms,
             redact_pii=redact_pii,
             custom_pricing=custom_pricing,
+            compiled_pii=compiled_pii,
+            copy_bodies=False,
         )
         if filter_llm_only and inter.llm.provider == "unknown":
             continue
@@ -618,6 +653,8 @@ def import_from_otel(
     else:
         raise CorruptCassetteError("OTLP payload must contain 'resourceSpans' or 'spans'.")
 
+    compiled_pii = resolve_pii_patterns(redact_pii)
+    copy_bodies = isinstance(source, dict)
     interactions: list[Interaction] = []
     for sp in spans:
         attrs = _attrs_list_to_dict(sp.get("attributes"))
@@ -630,11 +667,7 @@ def import_from_otel(
         span_status = _as_dict(sp.get("status"))
         default_status = 500 if span_status.get("code") == 2 else 200
         raw_status = attrs.get("http.response.status_code", attrs.get("http.status_code"))
-        status_code = (
-            int(raw_status)
-            if isinstance(raw_status, (int, str)) and not isinstance(raw_status, bool)
-            else default_status
-        )
+        status_code = _coerce_status_code(raw_status, default=default_status)
 
         in_tok = int(
             attrs.get("gen_ai.usage.input_tokens", attrs.get("gen_ai.usage.prompt_tokens", 0)) or 0
@@ -725,6 +758,8 @@ def import_from_otel(
                 latency_ms=latency_ms,
                 redact_pii=redact_pii,
                 custom_pricing=custom_pricing,
+                compiled_pii=compiled_pii,
+                copy_bodies=copy_bodies,
             )
         )
 
@@ -744,6 +779,7 @@ def import_from_jsonl(
 ) -> Cassette:
     """Import rhinotape JSONL exports, OpenAI Batch JSONL, or generic request/response rows."""
     raw_text = _read_bounded_text(source, label="JSONL")
+    compiled_pii = resolve_pii_patterns(redact_pii)
     interactions: list[Interaction] = []
 
     for line_no, raw_line in enumerate(raw_text.splitlines(), start=1):
@@ -764,7 +800,10 @@ def import_from_jsonl(
             and "provider" not in row
         ):
             resp_obj = _as_dict(row.get("response"))
-            status_code = int(resp_obj.get("status_code", resp_obj.get("status", 200)))
+            status_code = _coerce_status_code(
+                resp_obj.get("status_code", resp_obj.get("status")),
+                default=200,
+            )
             resp_body = resp_obj.get("body")
             raw_resp_hdrs = _as_dict(resp_obj.get("headers"))
             resp_headers = (
@@ -823,6 +862,8 @@ def import_from_jsonl(
                     latency_ms=float(row.get("latency_ms", 0.0) or 0.0),
                     redact_pii=redact_pii,
                     custom_pricing=custom_pricing,
+                    compiled_pii=compiled_pii,
+                    copy_bodies=False,
                 )
             )
             continue
@@ -839,7 +880,7 @@ def import_from_jsonl(
         }
         raw_tools = _as_list(row.get("tool_calls"))
         tool_list = [tc for tc in raw_tools if isinstance(tc, dict) and tc.get("name")]
-        status_code = int(row.get("status_code", 200) or 200)
+        status_code = _coerce_status_code(row.get("status_code"), default=200)
         eff_method, eff_url, eff_req_body, eff_req_enc, resp_body, resp_enc = (
             _synthesize_provider_payloads(
                 provider=str(row.get("provider", "openai")),
@@ -875,6 +916,8 @@ def import_from_jsonl(
                 latency_ms=float(row.get("latency_ms", 0.0) or 0.0),
                 redact_pii=redact_pii,
                 custom_pricing=custom_pricing,
+                compiled_pii=compiled_pii,
+                copy_bodies=False,
             )
         )
 
