@@ -24,6 +24,7 @@ _DEFAULT_TAPE_MODE = "once"
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 _MAX_STEM_LEN = 120
 _FAILED_ATTR = "_rhinotape_call_failed"
+_SKIPPED_ATTR = "_rhinotape_call_skipped"
 _REPORT_KEY: pytest.StashKey[list[dict[str, Any]]] = pytest.StashKey()
 _VIOLATIONS_KEY: pytest.StashKey[list[str]] = pytest.StashKey()
 _VALID_TAPE_MARKER_KWARGS: frozenset[str] = frozenset(
@@ -565,8 +566,17 @@ def pytest_runtest_makereport(
 ) -> Generator[None, Any, None]:
     outcome = yield
     rep = outcome.get_result()
-    if rep.when == "call":
-        setattr(item, _FAILED_ATTR, bool(rep.failed))
+    if rep.when in ("setup", "call"):
+        setattr(
+            item,
+            _FAILED_ATTR,
+            bool(getattr(item, _FAILED_ATTR, False)) or bool(rep.failed),
+        )
+        setattr(
+            item,
+            _SKIPPED_ATTR,
+            bool(getattr(item, _SKIPPED_ATTR, False)) or bool(rep.skipped),
+        )
 
 
 def _resolve_cassette_dir(request: pytest.FixtureRequest) -> Path:
@@ -762,11 +772,14 @@ def rhinotape(request: pytest.FixtureRequest) -> Generator[TapeSession, None, No
         patch_urllib=bool(marker_kwargs.get("patch_urllib", False)),
         patch_botocore=bool(marker_kwargs.get("patch_botocore", False)),
     )
+    setattr(request.node, _FAILED_ATTR, False)
+    setattr(request.node, _SKIPPED_ATTR, False)
     session.__enter__()
     try:
         yield session
     finally:
         test_failed = bool(getattr(request.node, _FAILED_ATTR, False))
+        test_skipped = bool(getattr(request.node, _SKIPPED_ATTR, False))
         strict_unused = (
             bool(marker_kwargs["strict_unused"])
             if marker_kwargs.get("strict_unused") is not None
@@ -779,6 +792,7 @@ def rhinotape(request: pytest.FixtureRequest) -> Generator[TapeSession, None, No
         if (
             strict_unused
             and not test_failed
+            and not test_skipped
             and session._is_replaying
             and not session._is_recording
         ):
@@ -794,7 +808,7 @@ def rhinotape(request: pytest.FixtureRequest) -> Generator[TapeSession, None, No
             action = "replayed"
         else:
             action = "none"
-        session._finalize(exc_occurred=test_failed or unused_err is not None)
+        session._finalize(exc_occurred=test_failed or test_skipped or unused_err is not None)
         usage = session.total_usage
         interactions = session.interactions
         entries = request.config.stash.get(_REPORT_KEY, None)
