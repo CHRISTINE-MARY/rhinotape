@@ -14,6 +14,7 @@ from typing import Any
 
 from rhinotape.cassette import Cassette
 from rhinotape.models import TapeNotFoundError
+from rhinotape.parsers import strip_json_fence
 
 __all__ = [
     "AgreementReport",
@@ -152,9 +153,9 @@ def _difference_squared(
     b: RatingValue,
     *,
     level: str,
-    ordered_cats: Sequence[RatingValue],
     cat_to_idx: Mapping[RatingValue, int],
     marginals: Mapping[RatingValue, float],
+    prefix_marginals: Sequence[float],
 ) -> float:
     if a == b:
         return 0.0
@@ -170,11 +171,11 @@ def _difference_squared(
                 f"Interval Krippendorff alpha requires numeric ratings, got {a!r}, {b!r}."
             ) from exc
         return diff * diff
-    # ordinal: summed frequencies between endpoints inclusive minus half endpoints
+    # ordinal: O(1) prefix-summed frequencies between endpoints inclusive minus half endpoints
     ia = cat_to_idx[a]
     ib = cat_to_idx[b]
     lo, hi = (ia, ib) if ia < ib else (ib, ia)
-    band_sum = sum(marginals[ordered_cats[g]] for g in range(lo, hi + 1))
+    band_sum = prefix_marginals[hi + 1] - prefix_marginals[lo]
     delta = band_sum - (marginals[a] + marginals[b]) / 2.0
     return delta * delta
 
@@ -210,13 +211,13 @@ def krippendorff_alpha(
     for vals in pairable_units:
         m_u = len(vals)
         weight = 1.0 / (m_u - 1)
-        for i in range(m_u):
-            for j in range(m_u):
-                if i == j:
-                    continue
-                c, k = vals[i], vals[j]
-                coincidences[(c, k)] += weight
-                marginals[c] += weight
+        counts = Counter(vals)
+        items = list(counts.items())
+        for c, cnt_c in items:
+            marginals[c] += float(cnt_c)
+            for k, cnt_k in items:
+                if c != k:
+                    coincidences[(c, k)] += (cnt_c * cnt_k) * weight
 
     n_total = sum(marginals.values())
     if n_total <= 1.0:
@@ -224,6 +225,11 @@ def krippendorff_alpha(
 
     ordered_cats = sorted(marginals.keys(), key=_rank_key_for_sort)
     cat_to_idx = {cat: idx for idx, cat in enumerate(ordered_cats)}
+    prefix_marginals: list[float] = [0.0]
+    running = 0.0
+    for cat in ordered_cats:
+        running += marginals[cat]
+        prefix_marginals.append(running)
 
     d_o_sum = 0.0
     for (c, k), o_ck in coincidences.items():
@@ -233,9 +239,9 @@ def krippendorff_alpha(
             c,
             k,
             level=norm_level,
-            ordered_cats=ordered_cats,
             cat_to_idx=cat_to_idx,
             marginals=marginals,
+            prefix_marginals=prefix_marginals,
         )
     d_o = d_o_sum / n_total
 
@@ -255,9 +261,9 @@ def krippendorff_alpha(
                     c,
                     k,
                     level=norm_level,
-                    ordered_cats=ordered_cats,
                     cat_to_idx=cat_to_idx,
                     marginals=marginals,
+                    prefix_marginals=prefix_marginals,
                 )
             )
     d_e = d_e_sum / (n_total * (n_total - 1.0))
@@ -360,9 +366,10 @@ def _extract_verdict_from_text(
             meta_b = str(req_meta.get("model_b") or "")
 
     pair_match: tuple[str, str, float] | None = None
-    if stripped.startswith("{"):
+    unfenced = strip_json_fence(stripped)
+    if unfenced.startswith("{"):
         try:
-            obj = json.loads(stripped)
+            obj = json.loads(unfenced)
         except json.JSONDecodeError:
             obj = None
         if isinstance(obj, Mapping):
@@ -382,7 +389,9 @@ def _extract_verdict_from_text(
                     pair_match = (m_a, m_b, 0.0)
                 elif win_l in {"tie", "draw", "a=b"}:
                     pair_match = (m_a, m_b, 0.5)
-            if isinstance(verdict_val, (int, float)) and not isinstance(verdict_val, bool):
+            if isinstance(verdict_val, bool):
+                return ("PASS" if verdict_val else "FAIL", pair_match)
+            if isinstance(verdict_val, (int, float)):
                 return (verdict_val, pair_match)
             if isinstance(verdict_val, str) and verdict_val.strip():
                 return (verdict_val.strip().upper(), pair_match)
@@ -483,15 +492,15 @@ def evaluate_judge_agreement(
     raw_agreement = unanimous_items / comparable_items if comparable_items > 0 else 0.0
 
     pairwise_kappa: dict[str, float] = {}
-    for r1, r2 in combinations(rater_names, 2):
-        pairs = [
-            (u[rater_names.index(r1)], u[rater_names.index(r2)])
-            for u in units
-            if u[rater_names.index(r1)] is not None and u[rater_names.index(r2)] is not None
-        ]
-        if pairs:
-            seq_a = [p[0] for p in pairs if p[0] is not None]
-            seq_b = [p[1] for p in pairs if p[1] is not None]
+    for (i1, r1), (i2, r2) in combinations(enumerate(rater_names), 2):
+        seq_a: list[RatingValue] = []
+        seq_b: list[RatingValue] = []
+        for u in units:
+            v1, v2 = u[i1], u[i2]
+            if v1 is not None and v2 is not None:
+                seq_a.append(v1)
+                seq_b.append(v2)
+        if seq_a:
             pairwise_kappa[f"{r1} vs {r2}"] = cohen_kappa(seq_a, seq_b)
 
     complete_rows: list[list[RatingValue]] = [
