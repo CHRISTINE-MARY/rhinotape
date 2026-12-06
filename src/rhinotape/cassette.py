@@ -12,7 +12,7 @@ import os
 import re
 import tempfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
@@ -33,11 +33,16 @@ from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeN
 from rhinotape.pricing import ModelPrice, estimate_cost_usd
 
 SCHEMA_VERSION = 2
+JSONL_FORMAT_VERSION = 1
 CASSETTE_EXTENSIONS: tuple[str, ...] = (
     ".tape.json",
     ".tape.json.gz",
     ".tape.json.enc",
     ".tape.json.gz.enc",
+    ".tape.jsonl",
+    ".tape.jsonl.gz",
+    ".tape.jsonl.enc",
+    ".tape.jsonl.gz.enc",
 )
 MAX_CASSETTE_BYTES = 100 * 1024 * 1024  # 100 MiB decompression safety cap
 _GZIP_MAGIC = b"\x1f\x8b"
@@ -279,6 +284,29 @@ def is_cassette_file(path: Path) -> bool:
     """Return True if path has a supported rhinotape cassette extension."""
     lower = path.name.lower()
     return any(lower.endswith(ext) for ext in CASSETTE_EXTENSIONS)
+
+
+def is_jsonl_cassette_path(path: str | Path) -> bool:
+    """Return True if path uses a streaming newline-delimited JSON (.tape.jsonl*) extension."""
+    name = path if isinstance(path, str) else path.name
+    lower = name.lower()
+    return lower.endswith(
+        (".tape.jsonl", ".tape.jsonl.gz", ".tape.jsonl.enc", ".tape.jsonl.gz.enc")
+    )
+
+
+def is_plain_jsonl_cassette_path(path: str | Path) -> bool:
+    """Return True if path is an uncompressed, unencrypted .tape.jsonl file."""
+    name = path if isinstance(path, str) else path.name
+    return name.lower().endswith(".tape.jsonl")
+
+
+def _looks_like_jsonl_cassette(raw: str, cassette_path: Path) -> bool:
+    if is_jsonl_cassette_path(cassette_path):
+        return True
+    first_nl = raw.find("\n")
+    first_line = (raw[:first_nl] if first_nl != -1 else raw).strip()
+    return first_line.startswith("{") and '"rhinotape_jsonl"' in first_line
 
 
 def iter_cassette_files(directory: Path) -> list[Path]:
@@ -800,6 +828,210 @@ class Cassette:
         separators = (",", ":") if indent is None else None
         return json.dumps(payload, indent=indent, separators=separators, ensure_ascii=False) + "\n"
 
+    def to_jsonl(self) -> str:
+        """Serialize this cassette to streaming newline-delimited JSON (.tape.jsonl)."""
+        header = {
+            "rhinotape_jsonl": JSONL_FORMAT_VERSION,
+            "schema_version": SCHEMA_VERSION,
+            "recorded_at": self.recorded_at,
+            "metadata": self.metadata,
+        }
+        lines = [json.dumps(header, separators=(",", ":"), ensure_ascii=False)]
+        for inter in self.interactions:
+            lines.append(json.dumps(inter.to_dict(), separators=(",", ":"), ensure_ascii=False))
+        return "\n".join(lines) + "\n"
+
+    @classmethod
+    def from_jsonl(cls, raw: str, *, path: str | Path = Path("memory.tape.jsonl")) -> Cassette:
+        """Deserialize a Cassette from a streaming .tape.jsonl string."""
+        cassette_path = Path(path)
+
+        def _reject_nonfinite(constant: str) -> Any:
+            raise ValueError(f"Non-finite JSON constant {constant!r} is not allowed in cassettes")
+
+        interactions: list[Interaction] = []
+        recorded_at = ""
+        metadata: dict[str, Any] = {}
+        saw_first = False
+
+        for lineno, raw_line in enumerate(raw.splitlines(), start=1):
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                obj = json.loads(stripped, parse_constant=_reject_nonfinite)
+            except (json.JSONDecodeError, ValueError) as exc:
+                raise CorruptCassetteError(
+                    f"Failed to read JSONL cassette {cassette_path} line {lineno}: {exc}"
+                ) from exc
+            if not isinstance(obj, dict):
+                raise CorruptCassetteError(
+                    f"JSONL cassette {cassette_path} line {lineno} must be a JSON object."
+                )
+
+            if not saw_first and ("rhinotape_jsonl" in obj or "request" not in obj):
+                saw_first = True
+                version = obj.get("schema_version", SCHEMA_VERSION)
+                if (
+                    isinstance(version, bool)
+                    or not isinstance(version, int)
+                    or not (1 <= version <= SCHEMA_VERSION)
+                ):
+                    raise CorruptCassetteError(
+                        f"Unsupported schema_version {version!r} in {cassette_path} "
+                        f"(supported: 1..{SCHEMA_VERSION})."
+                    )
+                recorded_at = str(obj.get("recorded_at", ""))
+                raw_meta = obj.get("metadata")
+                if raw_meta is None:
+                    metadata = {}
+                elif isinstance(raw_meta, dict):
+                    metadata = dict(raw_meta)
+                else:
+                    raise CorruptCassetteError(
+                        f"Corrupt cassette metadata in {cassette_path}: expected object or null"
+                    )
+                continue
+
+            saw_first = True
+            try:
+                interactions.append(Interaction.from_dict(obj))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise CorruptCassetteError(
+                    f"Corrupt interaction in {cassette_path} line {lineno}: {exc}"
+                ) from exc
+
+        if not saw_first:
+            raise CorruptCassetteError(f"Cassette {cassette_path} is empty.")
+
+        return cls(
+            path=cassette_path,
+            interactions=interactions,
+            recorded_at=recorded_at,
+            metadata=metadata,
+        )
+
+    @classmethod
+    def iter_jsonl(
+        cls,
+        path: str | Path,
+        *,
+        encryption_key: str | bytes | None = None,
+    ) -> Iterator[Interaction]:
+        """Stream interactions one-by-one in O(1) memory from a .tape.jsonl(.gz|.enc) file."""
+        cassette_path = Path(path)
+        if not cassette_path.exists():
+            raise TapeNotFoundError(f"Cassette file not found: {cassette_path}.")
+
+        def _reject_nonfinite(constant: str) -> Any:
+            raise ValueError(f"Non-finite JSON constant {constant!r} is not allowed in cassettes")
+
+        def _yield_lines(line_iter: Iterator[bytes]) -> Iterator[Interaction]:
+            bytes_seen = 0
+            first_obj = True
+            for lineno, raw_line in enumerate(line_iter, start=1):
+                bytes_seen += len(raw_line)
+                if bytes_seen > MAX_CASSETTE_BYTES:
+                    raise CorruptCassetteError(
+                        f"Cassette {cassette_path} exceeds safety size limit "
+                        f"({MAX_CASSETTE_BYTES} bytes)."
+                    )
+                stripped = raw_line.strip()
+                if not stripped:
+                    continue
+                try:
+                    obj = json.loads(stripped.decode("utf-8"), parse_constant=_reject_nonfinite)
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                    raise CorruptCassetteError(
+                        f"Failed to stream JSONL cassette {cassette_path} line {lineno}: {exc}"
+                    ) from exc
+                if not isinstance(obj, dict):
+                    raise CorruptCassetteError(
+                        f"JSONL cassette {cassette_path} line {lineno} must be a JSON object."
+                    )
+                if first_obj and ("rhinotape_jsonl" in obj or "request" not in obj):
+                    first_obj = False
+                    continue
+                first_obj = False
+                try:
+                    yield Interaction.from_dict(obj)
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise CorruptCassetteError(
+                        f"Corrupt interaction in {cassette_path} line {lineno}: {exc}"
+                    ) from exc
+
+        try:
+            with cassette_path.open("rb") as fh:
+                head = fh.read(4096)
+                fh.seek(0)
+                if is_encrypted_cassette_path(cassette_path.name) or is_encrypted_envelope(head):
+                    raw_all = fh.read(MAX_CASSETTE_BYTES + 1)
+                    if len(raw_all) > MAX_CASSETTE_BYTES:
+                        raise CorruptCassetteError(
+                            f"Cassette {cassette_path} exceeds safety size limit."
+                        )
+                    plain = decrypt_bytes(raw_all, encryption_key, max_bytes=MAX_CASSETTE_BYTES)
+                    yield from _yield_lines(iter(plain.splitlines(keepends=True)))
+                    return
+                if head[:2] == _GZIP_MAGIC or cassette_path.suffix.lower() == ".gz":
+                    with gzip.GzipFile(fileobj=fh, mode="rb") as gz:
+                        yield from _yield_lines(gz)
+                    return
+                yield from _yield_lines(fh)
+        except (CorruptCassetteError, TapeError):
+            raise
+        except (OSError, gzip.BadGzipFile, zlib.error, EOFError) as exc:
+            raise CorruptCassetteError(f"Failed to read cassette {cassette_path}: {exc}") from exc
+
+    @classmethod
+    def append_jsonl_interactions(
+        cls,
+        path: str | Path,
+        interactions: Sequence[Interaction],
+        *,
+        recorded_at: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> int:
+        """Append interactions in O(1) I/O to an uncompressed, unencrypted .tape.jsonl file."""
+        cassette_path = Path(path)
+        if not is_plain_jsonl_cassette_path(cassette_path):
+            raise ValueError(
+                f"Incremental JSONL append requires a plain '.tape.jsonl' path, got {cassette_path}"
+            )
+        if not interactions:
+            return 0
+        cassette_path.parent.mkdir(parents=True, exist_ok=True)
+        encoded_lines = "".join(
+            json.dumps(i.to_dict(), separators=(",", ":"), ensure_ascii=False) + "\n"
+            for i in interactions
+        ).encode("utf-8")
+
+        with advisory_file_lock(cassette_path):
+            if not cassette_path.exists() or cassette_path.stat().st_size == 0:
+                cls(
+                    path=cassette_path,
+                    interactions=list(interactions),
+                    recorded_at=recorded_at or datetime.now(timezone.utc).isoformat(),
+                    metadata=dict(metadata) if metadata else {},
+                ).save()
+                return len(interactions)
+
+            with cassette_path.open("rb") as check_fh:
+                first_line = check_fh.readline(65536)
+                check_fh.seek(-1, os.SEEK_END)
+                needs_nl = check_fh.read(1) != b"\n"
+            if b'"rhinotape_jsonl"' not in first_line:
+                raise CorruptCassetteError(
+                    f"Cannot append JSONL interactions to non-JSONL file {cassette_path}."
+                )
+            with cassette_path.open("ab") as append_fh:
+                if needs_nl:
+                    append_fh.write(b"\n")
+                append_fh.write(encoded_lines)
+                append_fh.flush()
+                os.fsync(append_fh.fileno())
+        return len(interactions)
+
     @classmethod
     def from_json(cls, raw: str, *, path: str | Path = Path("memory.tape.json")) -> Cassette:
         """Deserialize a Cassette from a JSON string."""
@@ -892,7 +1124,11 @@ class Cassette:
             if isinstance(indent, _AutoIndent)
             else indent
         )
-        serialized = self.to_json(indent=eff_indent).encode("utf-8")
+        serialized = (
+            self.to_jsonl().encode("utf-8")
+            if is_jsonl_cassette_path(self.path)
+            else self.to_json(indent=eff_indent).encode("utf-8")
+        )
         if encryption_key is not None:
             env_indent: int | None = 2 if isinstance(indent, _AutoIndent) else indent
             return encrypt_bytes(
@@ -942,6 +1178,8 @@ class Cassette:
             raise
         except (OSError, gzip.BadGzipFile, zlib.error, EOFError, UnicodeDecodeError) as exc:
             raise CorruptCassetteError(f"Failed to read cassette {cassette_path}: {exc}") from exc
+        if _looks_like_jsonl_cassette(text, cassette_path):
+            return cls.from_jsonl(text, path=cassette_path)
         return cls.from_json(text, path=cassette_path)
 
     @classmethod
@@ -1001,6 +1239,8 @@ class Cassette:
             ) from exc
         except (OSError, gzip.BadGzipFile, zlib.error, EOFError, UnicodeDecodeError) as exc:
             raise CorruptCassetteError(f"Failed to read cassette {cassette_path}: {exc}") from exc
+        if _looks_like_jsonl_cassette(text, cassette_path):
+            return cls.from_jsonl(text, path=cassette_path)
         return cls.from_json(text, path=cassette_path)
 
     def save(
