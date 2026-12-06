@@ -21,9 +21,9 @@ from rhinotape.crypto import (
     is_encrypted_envelope,
 )
 from rhinotape.eval_runner import _parse_toml
-from rhinotape.models import TapeError, TapeNotFoundError
+from rhinotape.models import Interaction, TapeError, TapeNotFoundError
 from rhinotape.pricing import get_deprecation_notice
-from rhinotape.sarif import SARIF_SCHEMA_URL, SARIF_VERSION
+from rhinotape.sarif import SARIF_SCHEMA_URL, SARIF_VERSION, SecretScanCache
 from rhinotape.scrubbing import (
     BUILTIN_SECRET_PATTERNS,
     REDACTED,
@@ -302,34 +302,24 @@ def _recorded_datetime(cassette: Cassette, path: Path) -> datetime:
     return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
 
 
-def _interaction_scan_blobs(cassette: Cassette) -> list[tuple[int, str]]:
-    blobs: list[tuple[int, str]] = []
-    for idx, inter in enumerate(cassette.interactions):
-        parts: list[str] = [inter.request.url]
-        for k, v in inter.request.headers.items():
-            if v != REDACTED:
-                parts.append(f"{k}: {v}")
-        if inter.request.body is not None:
-            parts.append(
-                inter.request.body
-                if isinstance(inter.request.body, str)
-                else json.dumps(inter.request.body, ensure_ascii=False)
-            )
-        for k, v in inter.response.headers.items():
-            if v != REDACTED:
-                parts.append(f"{k}: {v}")
-        if inter.response.body is not None:
-            parts.append(
-                inter.response.body
-                if isinstance(inter.response.body, str)
-                else json.dumps(inter.response.body, ensure_ascii=False)
-            )
-        if inter.response.stream_chunks:
-            parts.append("".join(inter.response.stream_chunks))
-        if inter.llm.text:
-            parts.append(inter.llm.text)
-        blobs.append((idx, "\n".join(parts)))
-    return blobs
+def _scan_interaction_with_cache(inter: Interaction, scanner: SecretScanCache) -> tuple[str, ...]:
+    hits: set[str] = set()
+    hits.update(scanner.scan_string(inter.request.url))
+    for k, v in inter.request.headers.items():
+        if v != REDACTED:
+            hits.update(scanner.scan_string(f"{k}: {v}"))
+    if inter.request.body is not None:
+        hits.update(scanner.scan_value(inter.request.body))
+    for k, v in inter.response.headers.items():
+        if v != REDACTED:
+            hits.update(scanner.scan_string(f"{k}: {v}"))
+    if inter.response.body is not None:
+        hits.update(scanner.scan_value(inter.response.body))
+    if inter.response.stream_chunks:
+        hits.update(scanner.scan_string("".join(inter.response.stream_chunks)))
+    if inter.llm.text:
+        hits.update(scanner.scan_string(inter.llm.text))
+    return scanner.order_hits(hits)
 
 
 def evaluate_policy(
@@ -365,6 +355,12 @@ def evaluate_policy(
     pii_cfg = cfg.get("forbid_pii")
     pii_patterns = resolve_pii_patterns(pii_cfg) if pii_cfg else ()
     secret_patterns = BUILTIN_SECRET_PATTERNS if cfg.get("forbid_secrets") else ()
+    pii_scanner = (
+        SecretScanCache([(f"pii_{idx}", p) for idx, p in enumerate(pii_patterns)])
+        if pii_patterns
+        else None
+    )
+    secret_scanner = SecretScanCache(secret_patterns) if secret_patterns else None
     allowed_provs = (
         {p.lower() for p in cfg["allowed_providers"]} if "allowed_providers" in cfg else None
     )
@@ -458,8 +454,6 @@ def evaluate_policy(
 
         cas_cost = 0.0
         cas_tokens = 0
-        scan_blobs = _interaction_scan_blobs(cassette) if (pii_patterns or secret_patterns) else []
-        blobs_by_idx = dict(scan_blobs)
 
         for idx, inter in enumerate(cassette.interactions):
             cost = (
@@ -590,8 +584,7 @@ def evaluate_policy(
                         )
                     )
 
-            blob = blobs_by_idx.get(idx, "")
-            if pii_patterns and any(p.search(blob) for p in pii_patterns):
+            if pii_scanner is not None and _scan_interaction_with_cache(inter, pii_scanner):
                 violations.append(
                     PolicyViolation(
                         rule_id="POL012",
@@ -602,21 +595,20 @@ def evaluate_policy(
                     )
                 )
 
-            if secret_patterns:
-                for sec_name, sec_re in secret_patterns:
-                    if sec_re.search(blob):
-                        violations.append(
-                            PolicyViolation(
-                                rule_id="POL013",
-                                severity=_sev("POL013", "forbid_secrets"),
-                                cassette=rel_label,
-                                interaction_index=idx,
-                                message=(
-                                    f"Unredacted secret ({sec_name}) matched inside interaction."
-                                ),
-                            )
+            if secret_scanner is not None:
+                sec_hits = _scan_interaction_with_cache(inter, secret_scanner)
+                if sec_hits:
+                    violations.append(
+                        PolicyViolation(
+                            rule_id="POL013",
+                            severity=_sev("POL013", "forbid_secrets"),
+                            cassette=rel_label,
+                            interaction_index=idx,
+                            message=(
+                                f"Unredacted secret ({sec_hits[0]}) matched inside interaction."
+                            ),
                         )
-                        break
+                    )
 
             if cfg.get("forbid_prompt_patterns"):
                 req_blob = (

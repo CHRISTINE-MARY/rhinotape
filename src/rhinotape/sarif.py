@@ -12,7 +12,19 @@ from typing import Any
 from rhinotape._version import __version__
 from rhinotape.cassette import Cassette, iter_cassette_files
 from rhinotape.models import TapeError
-from rhinotape.scrubbing import BUILTIN_SECRET_PATTERNS, PII_PRESETS
+from rhinotape.scrubbing import (
+    _BEARER_GUARD_RE,
+    _BEARER_PATTERN,
+    _DIGIT3_PII_PATTERNS,
+    _DIGITS3_GUARD_RE,
+    _IPV4_GUARD_RE,
+    _MULTI_SUBSTR_GUARDS,
+    _SINGLE_SUBSTR_GUARDS,
+    BUILTIN_SECRET_PATTERNS,
+    PII_IPV4,
+    PII_PRESETS,
+    PII_SSN,
+)
 
 SARIF_SCHEMA_URL = (
     "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/"
@@ -36,10 +48,33 @@ __all__ = [
     "scan_cassette_secrets",
 ]
 
-_UNSAFE_COMBINE_RE = re.compile(r"(?<!\\)\\[1-9]|(?<!\\)\(\?P[<=]|(?<!\\)\(\?[aiLmsux-]+[:)]")
+_UNSAFE_COMBINE_RE = re.compile(r"(?<!\\)\\[1-9]|(?<!\\)\(\?P[<=]|(?<!\\)\(\?[aiLmsux-]+\)")
 _LEAF_SAFE_REGEXES: frozenset[re.Pattern[str]] = frozenset(
     [*(pat for _, pat in BUILTIN_SECRET_PATTERNS), *PII_PRESETS.values()]
 )
+_ScanStep = tuple[str, int, Any, re.Pattern[str]]
+
+
+def _compile_scan_steps(
+    patterns: Sequence[tuple[str, re.Pattern[str]]],
+) -> tuple[_ScanStep, ...]:
+    steps: list[_ScanStep] = []
+    for name, pat in patterns:
+        single_tok = _SINGLE_SUBSTR_GUARDS.get(pat)
+        if single_tok is not None:
+            steps.append((name, 0, single_tok, pat))
+        elif (multi_toks := _MULTI_SUBSTR_GUARDS.get(pat)) is not None:
+            steps.append((name, 1, multi_toks, pat))
+        elif pat is _BEARER_PATTERN:
+            steps.append((name, 2, None, pat))
+        elif pat in _DIGIT3_PII_PATTERNS:
+            steps.append((name, 3, "-" if pat is PII_SSN else "", pat))
+        elif pat is PII_IPV4:
+            steps.append((name, 4, None, pat))
+        else:
+            steps.append((name, 5, None, pat))
+    return tuple(steps)
+
 
 _RULES: list[dict[str, Any]] = [
     {
@@ -184,7 +219,7 @@ class SecretScanCache:
         self._text_memo: dict[str, tuple[str, ...]] = {}
         self._short_memo: dict[str, tuple[str, ...]] = {}
         self._b64_memo: dict[str, tuple[str, ...]] = {}
-        self._prefilters = _build_prefilters(self._patterns)
+        self._scan_steps = _compile_scan_steps(self._patterns)
 
         leaf_pats = [(n, p) for n, p in self._patterns if p in _LEAF_SAFE_REGEXES]
         custom_pats = [(n, p) for n, p in self._patterns if p not in _LEAF_SAFE_REGEXES]
@@ -220,11 +255,31 @@ class SecretScanCache:
         else:
             target_memo = None
 
-        matched: tuple[str, ...] = ()
-        for pf in self._prefilters:
-            if pf.search(text) is not None:
-                matched = tuple(name for name, pat in self._patterns if pat.search(text))
-                break
+        hits: list[str] = []
+        has_d3 = -1
+        for name, op, guard, pat in self._scan_steps:
+            if op == 0:
+                if guard not in text:
+                    continue
+            elif op == 1:
+                if not any(tok in text for tok in guard):
+                    continue
+            elif op == 2:
+                if _BEARER_GUARD_RE.search(text) is None:
+                    continue
+            elif op == 3:
+                if guard and guard not in text:
+                    continue
+                if has_d3 < 0:
+                    has_d3 = 1 if _DIGITS3_GUARD_RE.search(text) is not None else 0
+                if not has_d3:
+                    continue
+            elif op == 4:
+                if "." not in text or _IPV4_GUARD_RE.search(text) is None:
+                    continue
+            if pat.search(text) is not None:
+                hits.append(name)
+        matched = tuple(hits)
 
         if target_memo is not None:
             cap = self._max_entries if target_memo is self._text_memo else self._short_max_entries
@@ -354,6 +409,12 @@ class SecretScanCache:
         if not acc:
             return ()
         return tuple(name for name, _ in self._patterns if name in acc)
+
+    def order_hits(self, hit_names: set[str]) -> tuple[str, ...]:
+        """Return `hit_names` ordered according to pattern registration order."""
+        if not hit_names:
+            return ()
+        return tuple(name for name, _ in self._patterns if name in hit_names)
 
     @staticmethod
     def _append_hits(
