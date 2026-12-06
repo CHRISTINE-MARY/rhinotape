@@ -29,7 +29,7 @@ from rhinotape.crypto import (
     sign_canonical_payload,
     verify_canonical_signature,
 )
-from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeNotFoundError, Usage
+from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeNotFoundError
 from rhinotape.pricing import ModelPrice, estimate_cost_usd
 
 SCHEMA_VERSION = 2
@@ -649,43 +649,55 @@ class Cassette:
 
     def stats(self) -> dict[str, Any]:
         """Return summary statistics (calls, token breakdown, cost, latency, TTFT, TPS, tools)."""
-        usage = sum((i.llm.usage for i in self.interactions), Usage())
-        ttfts = [
-            i.llm.ttft_ms
-            for i in self.interactions
-            if i.llm.ttft_ms is not None and math.isfinite(i.llm.ttft_ms)
-        ]
-        tps_vals = [
-            i.llm.tokens_per_second
-            for i in self.interactions
-            if i.llm.tokens_per_second is not None and math.isfinite(i.llm.tokens_per_second)
-        ]
+        in_tok = 0
+        cached_tok = 0
+        cache_create_tok = 0
+        out_tok = 0
+        reason_tok = 0
+        cost_sum = 0.0
+        lat_sum = 0.0
+        ttft_sum = 0.0
+        ttft_cnt = 0
+        tps_sum = 0.0
+        tps_cnt = 0
+        tools: list[str] = []
+
+        for inter in self.interactions:
+            llm = inter.llm
+            u = llm.usage
+            in_tok += u.input_tokens
+            cached_tok += u.cached_input_tokens
+            cache_create_tok += u.cache_creation_tokens
+            out_tok += u.output_tokens
+            reason_tok += u.reasoning_tokens
+            if math.isfinite(llm.estimated_cost_usd):
+                cost_sum += llm.estimated_cost_usd
+            if math.isfinite(inter.latency_ms):
+                lat_sum += inter.latency_ms
+            if llm.ttft_ms is not None and math.isfinite(llm.ttft_ms):
+                ttft_sum += llm.ttft_ms
+                ttft_cnt += 1
+            if llm.tokens_per_second is not None and math.isfinite(llm.tokens_per_second):
+                tps_sum += llm.tokens_per_second
+                tps_cnt += 1
+            for tc in llm.tool_calls:
+                tools.append(tc.name)
+
         return {
             "path": str(self.path),
             "recorded_at": self.recorded_at,
             "calls": len(self.interactions),
-            "input_tokens": usage.input_tokens,
-            "cached_input_tokens": usage.cached_input_tokens,
-            "cache_creation_tokens": usage.cache_creation_tokens,
-            "output_tokens": usage.output_tokens,
-            "reasoning_tokens": usage.reasoning_tokens,
-            "total_tokens": usage.total_tokens,
-            "estimated_cost_usd": round(
-                sum(
-                    i.llm.estimated_cost_usd
-                    for i in self.interactions
-                    if math.isfinite(i.llm.estimated_cost_usd)
-                ),
-                8,
-            ),
-            "latency_ms": round(
-                sum(i.latency_ms for i in self.interactions if math.isfinite(i.latency_ms)), 2
-            ),
-            "avg_ttft_ms": round(sum(ttfts) / len(ttfts), 2) if ttfts else None,
-            "avg_tokens_per_second": (
-                round(sum(tps_vals) / len(tps_vals), 2) if tps_vals else None
-            ),
-            "tools": [tc.name for i in self.interactions for tc in i.llm.tool_calls],
+            "input_tokens": in_tok,
+            "cached_input_tokens": cached_tok,
+            "cache_creation_tokens": cache_create_tok,
+            "output_tokens": out_tok,
+            "reasoning_tokens": reason_tok,
+            "total_tokens": in_tok + out_tok,
+            "estimated_cost_usd": round(cost_sum, 8),
+            "latency_ms": round(lat_sum, 2),
+            "avg_ttft_ms": round(ttft_sum / ttft_cnt, 2) if ttft_cnt else None,
+            "avg_tokens_per_second": round(tps_sum / tps_cnt, 2) if tps_cnt else None,
+            "tools": tools,
         }
 
     def sort_interactions(
