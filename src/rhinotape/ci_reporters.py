@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,7 +40,7 @@ class CIAnnotation:
     @property
     def fingerprint(self) -> str:
         raw = f"{self.rule_id}:{self.file}:{self.line}:{self.message}"
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+        return hashlib.sha256(raw.encode("utf-8", errors="replace")).hexdigest()[:32]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -204,6 +205,13 @@ def collect_ci_report(
     )
 
 
+_XML_FORBIDDEN_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def _xml_safe(text: str) -> str:
+    return _XML_FORBIDDEN_CTRL_RE.sub("\ufffd", text)
+
+
 def _escape_gh_data(value: str) -> str:
     return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
@@ -231,6 +239,21 @@ def render_github_annotations(summary: CIReportSummary) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _escape_md_cell(value: str) -> str:
+    single = value.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    return single.replace("\\", "\\\\").replace("|", "\\|").replace("`", "\\`")
+
+
+def _escape_md_code_cell(value: str) -> str:
+    single = value.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    escaped = single.replace("\\", "\\\\").replace("|", "\\|")
+    if "`" not in escaped:
+        return f"`{escaped}`"
+    max_ticks = max(len(m.group(0)) for m in re.finditer(r"`+", escaped))
+    fence = "`" * (max_ticks + 1)
+    return f"{fence} {escaped} {fence}"
+
+
 def render_github_step_summary(summary: CIReportSummary) -> str:
     """Render a GFM Markdown job summary suitable for `$GITHUB_STEP_SUMMARY`."""
     status_label = "PASS" if summary.passed else "FAIL"
@@ -239,7 +262,7 @@ def render_github_step_summary(summary: CIReportSummary) -> str:
         "",
         "| Metric | Value |",
         "| --- | ---: |",
-        f"| Target | `{summary.target}` |",
+        f"| Target | {_escape_md_code_cell(summary.target)} |",
         f"| Cassettes Checked | {summary.cassettes_checked} |",
         f"| LLM Calls | {summary.total_calls} |",
         f"| Total Tokens | {summary.total_tokens} |",
@@ -255,12 +278,12 @@ def render_github_step_summary(summary: CIReportSummary) -> str:
             ]
         )
         for ann in summary.annotations:
-            msg = ann.message.replace("|", "\\|").replace("\n", " ")
-            title = ann.title.replace("|", "\\|")
-            lines.append(
-                f"| {ann.severity.upper()} | {ann.rule_id} | `{ann.file}` | {ann.line} | "
-                f"{title} | {msg} |"
-            )
+            sev = _escape_md_cell(ann.severity.upper())
+            rule = _escape_md_cell(ann.rule_id)
+            file_cell = _escape_md_code_cell(ann.file)
+            title = _escape_md_cell(ann.title)
+            msg = _escape_md_cell(ann.message)
+            lines.append(f"| {sev} | {rule} | {file_cell} | {ann.line} | {title} | {msg} |")
     return "\n".join(lines) + "\n"
 
 
@@ -303,16 +326,27 @@ def render_ci_junit_xml(summary: CIReportSummary) -> str:
         ET.SubElement(
             suite,
             "testcase",
-            attrib={"classname": "rhinotape.ci", "name": f"verify:{summary.target}", "time": "0"},
+            attrib={
+                "classname": "rhinotape.ci",
+                "name": _xml_safe(f"verify:{summary.target}"),
+                "time": "0",
+            },
         )
     else:
         for ann in summary.annotations:
+            safe_rule_id = _xml_safe(ann.rule_id)
+            safe_file = _xml_safe(ann.file)
+            safe_title = _xml_safe(ann.title)
+            safe_msg = _xml_safe(ann.message)
+            tc_name = (
+                f"{safe_file}:{ann.line} {safe_title}" if safe_title else f"{safe_file}:{ann.line}"
+            )
             tc = ET.SubElement(
                 suite,
                 "testcase",
                 attrib={
-                    "classname": f"rhinotape.ci.{ann.rule_id}",
-                    "name": f"{ann.file}:{ann.line} {ann.title}".strip(),
+                    "classname": f"rhinotape.ci.{safe_rule_id}",
+                    "name": tc_name,
                     "time": "0",
                 },
             )
@@ -320,12 +354,12 @@ def render_ci_junit_xml(summary: CIReportSummary) -> str:
                 fail = ET.SubElement(
                     tc,
                     "failure",
-                    attrib={"message": ann.message, "type": ann.rule_id},
+                    attrib={"message": safe_msg, "type": safe_rule_id},
                 )
-                fail.text = ann.message
+                fail.text = safe_msg
             else:
                 out = ET.SubElement(tc, "system-out")
-                out.text = f"[{ann.severity.upper()}] {ann.message}"
+                out.text = f"[{_xml_safe(ann.severity.upper())}] {safe_msg}"
 
     xml_str = ET.tostring(suite, encoding="unicode")
     return f'<?xml version="1.0" encoding="UTF-8"?>\n{xml_str}\n'
