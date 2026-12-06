@@ -100,11 +100,16 @@ def _resolve_cassettes(
 def _latest_user_prompt(body: Any) -> str:
     if not isinstance(body, Mapping):
         return ""
-    msgs = body.get("messages")
-    if isinstance(msgs, list):
+    # Providers use different containers for the conversation history.
+    for key in ("messages", "contents", "input"):
+        msgs = body.get(key)
+        if not isinstance(msgs, list):
+            continue
+        # Compare the most recent user turn, ignoring assistant and model turns.
         for msg in reversed(msgs):
             if isinstance(msg, Mapping) and str(msg.get("role") or "").lower() == "user":
-                content = msg.get("content")
+                # Gemini uses parts; Chat and Responses use content.
+                content = msg.get("content", msg.get("parts"))
                 if isinstance(content, str):
                     return content.strip()
                 if isinstance(content, list):
@@ -218,6 +223,7 @@ def audit_degeneration(
         prev_norm_reply: str | None = None
         prev_prompt: str | None = None
         reply_counts: Counter[str] = Counter()
+        reply_prompts: dict[str, set[str]] = {}
 
         for inter in item.interactions:
             summary = inter.llm
@@ -230,11 +236,14 @@ def audit_degeneration(
             if not reply.strip():
                 continue
 
-            words = [w.lower() for w in _WORD_RE.findall(reply)]
+            # Structured examples and URLs commonly repeat syntax without a prose loop.
+            prose_only = _URL_RE.sub(" ", _CODE_FENCE_RE.sub(" ", reply))
+            # Use the same prose for n-grams, clauses, diversity, and gibberish.
+            words = [w.lower() for w in _WORD_RE.findall(prose_only)]
 
             # DGN001: N-gram / clause repetition loop or lexical diversity collapse
             max_gram = _max_ngram_count(words, ngram_size)
-            max_clause = _max_clause_repeat(reply)
+            max_clause = _max_clause_repeat(prose_only)
             ttr = len(set(words)) / len(words) if words else 1.0
             if max_gram >= max_ngram_repeats:
                 repetition_loops += 1
@@ -308,7 +317,6 @@ def audit_degeneration(
                 )
 
             # DGN003: High-entropy BPE gibberish, mojibake, or UTF-8 decode corruption
-            prose_only = _URL_RE.sub(" ", _CODE_FENCE_RE.sub(" ", reply))
             is_gib, gib_metric, gib_detail = _is_gibberish_prose(prose_only)
             if is_gib:
                 gibberish_turns += 1
@@ -326,11 +334,17 @@ def audit_degeneration(
             norm_reply = _WS_RUN_RE.sub(" ", reply.strip().lower())
             prompt = _latest_user_prompt(inter.request.body).lower()
             reply_counts[norm_reply] += 1
+            # Compare with prompts that produced this reply, even across intervening turns.
+            prior_prompts = reply_prompts.setdefault(norm_reply, set())
+            different_prompt = not prompt or (
+                bool(prior_prompts) and (len(prior_prompts) > 1 or prompt not in prior_prompts)
+            )
+            # Repeating a deterministic answer to the same prompt is not a stale echo.
             if (
                 len(norm_reply) >= 40
                 and prev_norm_reply == norm_reply
                 and (not prompt or prompt != prev_prompt)
-            ) or (len(norm_reply) >= 24 and reply_counts[norm_reply] >= 3):
+            ) or (len(norm_reply) >= 24 and reply_counts[norm_reply] >= 3 and different_prompt):
                 cross_turn_echoes += 1
                 issues.append(
                     DegenerationIssue(
@@ -345,6 +359,7 @@ def audit_degeneration(
                     )
                 )
 
+            prior_prompts.add(prompt)
             prev_norm_reply = norm_reply
             prev_prompt = prompt
 

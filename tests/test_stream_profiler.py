@@ -127,3 +127,77 @@ def test_stream_profile_cli_json_and_strict(
     rc_strict = main(["stream-profile", str(cas_path), "--strict"])
     assert rc_strict == 1
     assert "profile_streams" in rhinotape.__all__
+
+
+# Builder fixtures exercise the public profiler with complete and truncated streams.
+@pytest.mark.parametrize("method", ["add_openai_responses", "add_cohere_chat"])
+def test_provider_stream_completion_and_truncation(method: str) -> None:
+    builder = CassetteBuilder()
+    getattr(builder, method)("Hello", reply="Hello world", stream=True)
+    cas = builder.build()
+    assert profile_streams(cas).passed
+    inter = cas.interactions[0]
+    chunks = inter.response.stream_chunks
+    assert chunks is not None and len(chunks) > 1
+    cas.interactions[0] = replace(
+        inter, response=replace(inter.response, stream_chunks=chunks[:-1], chunk_delays_ms=None)
+    )
+    report = profile_streams(cas)
+    assert report.missing_terminators == 1
+    assert not report.passed
+
+
+@pytest.mark.parametrize(
+    "event", ["response.completed", "response.failed", "response.incomplete", "message-end"]
+)
+@pytest.mark.parametrize("form", ["event", "data"])
+def test_terminal_event_forms(event: str, form: str) -> None:
+    # A terminal event can be carried by the SSE name or by its JSON type.
+    from rhinotape.stream_profile import _inspect_sse_framing
+
+    frame = f"event: {event}\n\n" if form == "event" else f'data: {{"type":"{event}"}}\n\n'
+    assert _inspect_sse_framing([frame]) == (0, False)
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        ("response.created", "response.completed"),
+        ("response.output_text.delta", "response.failed"),
+        ("response.output_text.delta", "response.incomplete"),
+        ("message-start", "message-end"),
+        ("content-delta", "message-end"),
+    ],
+)
+@pytest.mark.parametrize("form", ["event", "data"])
+def test_terminal_events_distinguish_complete_and_truncated_streams(
+    start: str, end: str, form: str
+) -> None:
+    from rhinotape.stream_profile import _inspect_sse_framing
+
+    def frame(event: str) -> str:
+        if form == "event":
+            return f"event: {event}\ndata: {{}}\n\n"
+        return f'data: {{"type": "{event}"}}\n\n'
+
+    stream = frame(start) + frame(end)
+    # Network chunks need not align with event or JSON boundaries.
+    chunks = [stream[:9], stream[9:25], stream[25:]]
+    assert _inspect_sse_framing(chunks) == (0, False)
+    assert _inspect_sse_framing([frame(start)]) == (0, True)
+
+
+def test_terminal_event_does_not_hide_malformed_frame() -> None:
+    # A clean end marker must not conceal a malformed earlier frame.
+    from rhinotape.stream_profile import _inspect_sse_framing
+
+    assert _inspect_sse_framing(
+        ["data: {bad json}\n\n", 'data: {"type":"response.completed"}\n\n']
+    ) == (1, False)
+
+
+@pytest.mark.parametrize("event", ["tool-call-start", "tool-call-delta", "tool-call-end"])
+def test_cohere_tool_event_without_message_end_is_truncated(event: str) -> None:
+    from rhinotape.stream_profile import _inspect_sse_framing
+
+    assert _inspect_sse_framing([f"event: {event}\n\n"]) == (0, True)

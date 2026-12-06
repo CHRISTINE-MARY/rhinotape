@@ -193,3 +193,107 @@ def test_tape_session_assert_no_degeneration(tmp_path: Path) -> None:
         assert resp.status_code == 200
         with pytest.raises(TapeAssertionError, match="DGN002"):
             session.assert_no_degeneration()
+
+
+def test_dgn001_ignores_repeated_code_but_detects_prose() -> None:
+    # Repeated schema fields are valid, while repeated prose still triggers DGN001.
+    code = "```json\n" + ('{"type": "string", "description": "field"},\n' * 8) + "```"
+    cas = (
+        CassetteBuilder()
+        .add_openai_chat("Schema", reply=code)
+        .add_openai_chat("Explain", reply=code + "\nPlease contact support soon. " * 4)
+        .build()
+    )
+    issues = [i for i in audit_degeneration(cas).issues if i.rule_id == "DGN001"]
+    assert [i.turn_index for i in issues] == [1]
+
+
+@pytest.mark.parametrize("method", ["add_gemini_generate", "add_openai_responses"])
+def test_dgn004_same_and_different_provider_prompts(method: str) -> None:
+    # Deterministic answers are fine for repeated prompts, but stale for a new one.
+    reply = "ACID stands for Atomicity, Consistency, Isolation, and Durability."
+    builder = CassetteBuilder()
+    for prompt in ["Explain ACID", "Explain ACID", "Explain ACID", "Explain something else"]:
+        getattr(builder, method)(prompt, reply=reply)
+    issues = [i for i in audit_degeneration(builder.build()).issues if i.rule_id == "DGN004"]
+    assert [i.turn_index for i in issues] == [3]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {
+            "contents": [
+                {"role": "user", "parts": [{"text": "first"}]},
+                {"role": "model", "parts": [{"text": "response"}]},
+                {"role": "user", "parts": [{"text": "latest"}, {"text": "question"}]},
+            ]
+        },
+        {
+            "input": [
+                {"role": "user", "content": "first"},
+                {"role": "assistant", "content": "response"},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "latest"},
+                        {"type": "input_text", "text": "question"},
+                    ],
+                },
+            ]
+        },
+    ],
+)
+def test_dgn004_extracts_latest_multipart_user_prompt(body: dict[str, object]) -> None:
+    from rhinotape.degeneration import _latest_user_prompt
+
+    # The last user message can consist of multiple text parts.
+    assert _latest_user_prompt(body) == "latest question"
+
+
+def test_dgn004_short_repeated_answer_with_distinct_prompts() -> None:
+    # Short repeated answers still trigger the three-turn threshold for distinct prompts.
+    answer = "The requested operation is complete."
+    cas = (
+        CassetteBuilder()
+        .add_openai_responses("First request", reply=answer)
+        .add_openai_responses("Second request", reply=answer)
+        .add_openai_responses("Third request", reply=answer)
+        .build()
+    )
+    issues = [i for i in audit_degeneration(cas).issues if i.rule_id == "DGN004"]
+    assert [i.turn_index for i in issues] == [2]
+
+
+def test_dgn001_ignores_repeated_urls() -> None:
+    # Repeated URLs are references, not repeated prose.
+    reply = "References: " + "https://example.org/a/repeated/path/to/document " * 5
+    cas = CassetteBuilder().add_openai_chat("References", reply=reply).build()
+    assert not any(i.rule_id == "DGN001" for i in audit_degeneration(cas).issues)
+
+
+def test_dgn004_identical_prompt_after_intervening_turn_is_not_stale() -> None:
+    repeated = "The requested operation has completed successfully."
+    builder = CassetteBuilder()
+    for prompt, answer in [
+        ("A", repeated),
+        ("A", repeated),
+        ("B", "Different response"),
+        ("A", repeated),
+    ]:
+        builder.add_openai_responses(prompt, reply=answer)
+    assert not any(i.rule_id == "DGN004" for i in audit_degeneration(builder.build()).issues)
+
+
+def test_dgn004_short_nonconsecutive_echo_across_distinct_prompts() -> None:
+    repeated = "The requested operation is complete."
+    builder = CassetteBuilder()
+    for prompt, answer in [
+        ("A", repeated),
+        ("B", repeated),
+        ("C", "Different response"),
+        ("B", repeated),
+    ]:
+        builder.add_openai_responses(prompt, reply=answer)
+    issues = [i for i in audit_degeneration(builder.build()).issues if i.rule_id == "DGN004"]
+    assert [i.turn_index for i in issues] == [3]
