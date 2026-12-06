@@ -917,7 +917,7 @@ def test_requests_and_urllib_crlf_sse_splitting(tmp_path: Path) -> None:
 
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _CRLFHandler)
     port = httpd.server_address[1]
-    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
     t.start()
     try:
         urllib_tape = tmp_path / "urllib_crlf.tape.json"
@@ -1103,7 +1103,9 @@ async def test_adapters_inflight_recording_slots_and_early_close(tmp_path: Path)
 
     u_httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _SlowUrllibHandler)
     u_port = u_httpd.server_address[1]
-    u_thread = threading.Thread(target=u_httpd.serve_forever, daemon=True)
+    u_thread = threading.Thread(
+        target=u_httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+    )
     u_thread.start()
     try:
         u_barrier = threading.Barrier(4)

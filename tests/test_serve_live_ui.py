@@ -861,3 +861,36 @@ def test_patch_edge_cases_reset_preservation_and_abrupt_sse_disconnect_cleanup(
                 s.close()
 
     assert sse_path.read_bytes() == orig_sse_bytes
+
+
+def test_fast_shutdown_and_lazy_event_history_replay(tmp_path: Path) -> None:
+    cas_path = tmp_path / "fast_stop.tape.json"
+    CassetteBuilder(cas_path).add_openai_chat("ping", reply="pong").save()
+
+    t0 = time.perf_counter()
+    for _ in range(5):
+        with TapeReplayServer(cas_path) as srv:
+            r = httpx.post(
+                f"{srv.url}/v1/chat/completions",
+                json={"model": "gpt-4o", "messages": [{"role": "user", "content": "ping"}]},
+            )
+            assert r.status_code == 200
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 1.0, f"5 start/stop cycles took {elapsed:.2f}s (expected < 1.0s)"
+
+    with TapeReplayServer(cas_path, allow_playback_repeats=True) as srv:
+        for _ in range(2):
+            resp = httpx.post(
+                f"{srv.url}/v1/chat/completions",
+                json={"model": "gpt-4o", "messages": [{"role": "user", "content": "ping"}]},
+            )
+            assert resp.status_code == 200
+        sse_resp = httpx.get(
+            f"{srv.url}/__tape__/events?replay_history=1&max_events=2", timeout=2.0
+        )
+        assert sse_resp.status_code == 200
+        parsed = _parse_sse_events(sse_resp.text)
+        assert len(parsed) == 2
+        assert parsed[0][0] == "interaction"
+        assert parsed[0][1]["source"] == "replay"
+        assert parsed[0][1]["text"] == "pong"
