@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Callable
 from typing import Any
@@ -10,6 +11,20 @@ from rhinotape.models import Interaction
 from rhinotape.session import replace_response
 
 ReplayHook = Callable[[Interaction, int], Interaction | None]
+
+
+def _require_non_neg_int(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
+    if value < 0:
+        raise ValueError(f"{name} must be >= 0")
+    return value
+
+
+def _clone_fault_body(body: Any) -> Any:
+    if isinstance(body, (dict, list)):
+        return copy.deepcopy(body)
+    return body
 
 
 def _merge_fault_headers(
@@ -52,8 +67,7 @@ def fail_nth(
     headers: dict[str, str] | None = None,
 ) -> ReplayHook:
     """Return an on_replay hook that fails the 0-based `n`-th replayed call."""
-    if n < 0:
-        raise ValueError("n must be >= 0")
+    _require_non_neg_int(n, "n")
     err_body = (
         {"error": {"message": f"Injected HTTP {status_code} fault on call {n}"}}
         if body is None
@@ -63,11 +77,12 @@ def fail_nth(
     def _hook(interaction: Interaction, call_index: int) -> Interaction | None:
         if call_index != n:
             return None
+        call_body = _clone_fault_body(err_body)
         return replace_response(
             interaction,
             status_code=status_code,
-            body=err_body,
-            headers=_merge_fault_headers(interaction.response.headers, headers, err_body),
+            body=call_body,
+            headers=_merge_fault_headers(interaction.response.headers, headers, call_body),
         )
 
     return _hook
@@ -81,8 +96,7 @@ def fail_first(
     headers: dict[str, str] | None = None,
 ) -> ReplayHook:
     """Return an on_replay hook that fails the first `k` replayed calls (0..k-1)."""
-    if k < 0:
-        raise ValueError("k must be >= 0")
+    _require_non_neg_int(k, "k")
     err_body = (
         {"error": {"message": f"Injected HTTP {status_code} transient fault"}}
         if body is None
@@ -92,11 +106,12 @@ def fail_first(
     def _hook(interaction: Interaction, call_index: int) -> Interaction | None:
         if call_index >= k:
             return None
+        call_body = _clone_fault_body(err_body)
         return replace_response(
             interaction,
             status_code=status_code,
-            body=err_body,
-            headers=_merge_fault_headers(interaction.response.headers, headers, err_body),
+            body=call_body,
+            headers=_merge_fault_headers(interaction.response.headers, headers, call_body),
         )
 
     return _hook
@@ -104,10 +119,15 @@ def fail_first(
 
 def inject_latency(extra_ms: float, *, nth: int | None = None) -> ReplayHook:
     """Return an on_replay hook that adds `extra_ms` to interaction latency_ms."""
-    if not math.isfinite(extra_ms) or extra_ms < 0.0:
+    if (
+        isinstance(extra_ms, bool)
+        or not isinstance(extra_ms, (int, float))
+        or not math.isfinite(extra_ms)
+        or extra_ms < 0.0
+    ):
         raise ValueError("extra_ms must be a finite number >= 0.0")
-    if nth is not None and nth < 0:
-        raise ValueError("nth must be >= 0")
+    if nth is not None:
+        _require_non_neg_int(nth, "nth")
 
     def _hook(interaction: Interaction, call_index: int) -> Interaction | None:
         if nth is not None and call_index != nth:
@@ -123,8 +143,8 @@ def corrupt_json_body(
     payload: str = '{"choices":[{"message":',
 ) -> ReplayHook:
     """Return an on_replay hook that replaces the response body with malformed JSON text."""
-    if nth is not None and nth < 0:
-        raise ValueError("nth must be >= 0")
+    if nth is not None:
+        _require_non_neg_int(nth, "nth")
 
     def _hook(interaction: Interaction, call_index: int) -> Interaction | None:
         if nth is not None and call_index != nth:
@@ -136,10 +156,9 @@ def corrupt_json_body(
 
 def truncate_stream(max_chunks: int, *, nth: int | None = None) -> ReplayHook:
     """Return an on_replay hook that truncates SSE stream_chunks to at most `max_chunks`."""
-    if max_chunks < 0:
-        raise ValueError("max_chunks must be >= 0")
-    if nth is not None and nth < 0:
-        raise ValueError("nth must be >= 0")
+    _require_non_neg_int(max_chunks, "max_chunks")
+    if nth is not None:
+        _require_non_neg_int(nth, "nth")
 
     def _hook(interaction: Interaction, call_index: int) -> Interaction | None:
         if nth is not None and call_index != nth:
