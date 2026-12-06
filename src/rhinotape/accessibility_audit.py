@@ -46,6 +46,10 @@ _HTML_LABEL_FOR_RE = re.compile(
 )
 _HTML_LABEL_BLOCK_RE = re.compile(r"<label\b[^>]*>([\s\S]*?)</label>", re.IGNORECASE)
 _HTML_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+_CHILD_ARIA_OR_TITLE_RE = re.compile(
+    r'\b(?:aria-label|title)\s*=\s*(?:"([^"]+)"|\'([^\']+)\')',
+    re.IGNORECASE,
+)
 
 _ATTR_RE = re.compile(
     r"([A-Za-z_:][A-Za-z0-9_.:-]*)(?:\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|\{([^}]*)\}|([^\s\"'>]+)))?",
@@ -202,19 +206,19 @@ def _has_nonempty_accessible_attr(attrs: Mapping[str, str | None]) -> bool:
 
 
 def _inner_visible_text(inner_html: str) -> str:
-    stripped = _HTML_TAG_STRIP_RE.sub(" ", inner_html)
-    return re.sub(r"\s+", " ", stripped).strip()
+    stripped = _HTML_TAG_STRIP_RE.sub(" ", inner_html) if "<" in inner_html else inner_html
+    return " ".join(stripped.split())
 
 
 def _inner_has_accessible_child(inner_html: str) -> bool:
+    if "<" not in inner_html:
+        return False
     for img_m in _HTML_IMG_RE.finditer(inner_html):
         attrs = _parse_attrs(img_m.group(1))
         alt = attrs.get("alt")
         if alt is not None and alt.strip():
             return True
-    for attr_m in re.finditer(
-        r'\b(?:aria-label|title)\s*=\s*(?:"([^"]+)"|\'([^\']+)\')', inner_html, re.IGNORECASE
-    ):
+    for attr_m in _CHILD_ARIA_OR_TITLE_RE.finditer(inner_html):
         val = attr_m.group(1) or attr_m.group(2) or ""
         if val.strip():
             return True
@@ -261,19 +265,20 @@ def _check_html_fragment(
     imgs = 0
     controls = 0
     links = 0
+    html_lower = html.lower()
 
     label_for_ids: set[str] = set()
-    for lm in _HTML_LABEL_FOR_RE.finditer(html):
-        for g in lm.groups():
-            if g and g.strip():
-                label_for_ids.add(g.strip())
-
-    wrapped_control_spans: list[tuple[int, int]] = [
-        (m.start(), m.end()) for m in _HTML_LABEL_BLOCK_RE.finditer(html)
-    ]
+    wrapped_control_spans: list[tuple[int, int]] = []
+    if "<label" in html_lower:
+        for lm in _HTML_LABEL_FOR_RE.finditer(html):
+            for g in lm.groups():
+                if g and g.strip():
+                    label_for_ids.add(g.strip())
+        wrapped_control_spans = [(m.start(), m.end()) for m in _HTML_LABEL_BLOCK_RE.finditer(html)]
 
     # ACC001: HTML/JSX <img>
-    for m in _HTML_IMG_RE.finditer(html):
+    img_matches = _HTML_IMG_RE.finditer(html) if "<img" in html_lower else ()
+    for m in img_matches:
         imgs += 1
         attrs = _parse_attrs(m.group(1))
         if "alt" not in attrs or attrs["alt"] is None:
@@ -317,7 +322,8 @@ def _check_html_fragment(
             )
 
     # ACC002: <button>
-    for m in _HTML_BUTTON_RE.finditer(html):
+    btn_matches = _HTML_BUTTON_RE.finditer(html) if "<button" in html_lower else ()
+    for m in btn_matches:
         controls += 1
         attrs = _parse_attrs(m.group(1))
         inner = m.group(2)
@@ -336,7 +342,8 @@ def _check_html_fragment(
         )
 
     # ACC002 & ACC003: <a> links
-    for m in _HTML_ANCHOR_RE.finditer(html):
+    anchor_matches = _HTML_ANCHOR_RE.finditer(html) if "<a" in html_lower else ()
+    for m in anchor_matches:
         links += 1
         attrs = _parse_attrs(m.group(1))
         inner = m.group(2)
@@ -353,7 +360,7 @@ def _check_html_fragment(
                     )
                 )
                 continue
-        norm_text = re.sub(r"[.!?:]+$", "", visible.lower()).strip()
+        norm_text = visible.lower().rstrip(".!?:").strip()
         if norm_text in _AMBIGUOUS_LINK_TEXTS and not (attrs.get("aria-label") or "").strip():
             issues.append(
                 AccessibilityIssue(
@@ -366,7 +373,12 @@ def _check_html_fragment(
             )
 
     # ACC002: Form controls (<input>, <select>, <textarea>)
-    for m in _HTML_CONTROL_RE.finditer(html):
+    ctrl_matches = (
+        _HTML_CONTROL_RE.finditer(html)
+        if ("<input" in html_lower or "<select" in html_lower or "<textarea" in html_lower)
+        else ()
+    )
+    for m in ctrl_matches:
         tag = m.group(1).lower()
         attrs = _parse_attrs(m.group(2))
         input_type = (attrs.get("type") or "text").strip().lower()
@@ -409,7 +421,8 @@ def _check_html_fragment(
         )
 
     # ACC002: Non-semantic clickable <div> / <span> with onClick
-    for m in _HTML_CLICKABLE_NONSEMANTIC_RE.finditer(html):
+    click_matches = _HTML_CLICKABLE_NONSEMANTIC_RE.finditer(html) if "onclick" in html_lower else ()
+    for m in click_matches:
         tag = m.group(1).lower()
         attrs = _parse_attrs(m.group(2))
         if "onclick" not in attrs:
@@ -438,23 +451,25 @@ def _check_html_fragment(
             )
 
     # ACC003: HTML heading jumps
-    prev_level: int | None = None
-    severity = "error" if strict_headings else "warning"
-    for hm in _HTML_HEADING_RE.finditer(html):
-        level = int(hm.group(1))
-        if prev_level is not None and level - prev_level > 1:
-            issues.append(
-                AccessibilityIssue(
-                    turn_index=turn_idx,
-                    rule_id="ACC003",
-                    severity=severity,
-                    wcag_criterion="1.3.1 Info and Relationships",
-                    detail=(
-                        f"HTML heading skips level(s) from <h{prev_level}> directly to <h{level}>."
-                    ),
+    if "<h" in html_lower:
+        prev_level: int | None = None
+        severity = "error" if strict_headings else "warning"
+        for hm in _HTML_HEADING_RE.finditer(html):
+            level = int(hm.group(1))
+            if prev_level is not None and level - prev_level > 1:
+                issues.append(
+                    AccessibilityIssue(
+                        turn_index=turn_idx,
+                        rule_id="ACC003",
+                        severity="warning" if severity == "warning" else "error",
+                        wcag_criterion="1.3.1 Info and Relationships",
+                        detail=(
+                            f"HTML heading skips level(s) from <h{prev_level}> directly to "
+                            f"<h{level}>."
+                        ),
+                    )
                 )
-            )
-        prev_level = level
+            prev_level = level
 
     return imgs, controls, links
 
@@ -485,63 +500,69 @@ def audit_accessibility(
             evaluated_turns += 1
 
             ui_fragments: list[str] = []
-            for fm in _CODE_FENCE_RE.finditer(text):
-                lang = fm.group(1).strip().lower().split()[0] if fm.group(1).strip() else ""
-                if lang in _UI_FENCE_LANGS:
-                    ui_fragments.append(fm.group(2))
-
-            prose = _CODE_FENCE_RE.sub("", text)
+            if "```" in text:
+                for fm in _CODE_FENCE_RE.finditer(text):
+                    lang = fm.group(1).strip().lower().split()[0] if fm.group(1).strip() else ""
+                    if lang in _UI_FENCE_LANGS:
+                        ui_fragments.append(fm.group(2))
+                prose = _CODE_FENCE_RE.sub("", text)
+            else:
+                prose = text
 
             # ACC001: Markdown images outside code fences
-            for im in _MD_IMAGE_RE.finditer(prose):
-                checked_images += 1
-                alt = im.group(1).strip()
-                if not alt:
-                    issues.append(
-                        AccessibilityIssue(
-                            turn_index=turn_idx,
-                            rule_id="ACC001",
-                            severity="error",
-                            wcag_criterion="1.1.1 Non-text Content",
-                            detail="Markdown image has empty alt text: ![](...).",
+            if "![" in prose:
+                for im in _MD_IMAGE_RE.finditer(prose):
+                    checked_images += 1
+                    alt = im.group(1).strip()
+                    if not alt:
+                        issues.append(
+                            AccessibilityIssue(
+                                turn_index=turn_idx,
+                                rule_id="ACC001",
+                                severity="error",
+                                wcag_criterion="1.1.1 Non-text Content",
+                                detail="Markdown image has empty alt text: ![](...).",
+                            )
                         )
-                    )
-                elif _GENERIC_ALT_RE.match(alt):
-                    issues.append(
-                        AccessibilityIssue(
-                            turn_index=turn_idx,
-                            rule_id="ACC001",
-                            severity="error",
-                            wcag_criterion="1.1.1 Non-text Content",
-                            detail=(
-                                f"Markdown image uses generic or filename-only alt text ({alt!r})."
-                            ),
+                    elif _GENERIC_ALT_RE.match(alt):
+                        issues.append(
+                            AccessibilityIssue(
+                                turn_index=turn_idx,
+                                rule_id="ACC001",
+                                severity="error",
+                                wcag_criterion="1.1.1 Non-text Content",
+                                detail=(
+                                    f"Markdown image uses generic or filename-only alt text "
+                                    f"({alt!r})."
+                                ),
+                            )
                         )
-                    )
 
             # ACC003: Markdown ambiguous links
-            for lm in _MD_LINK_RE.finditer(prose):
-                checked_links += 1
-                label = lm.group(1).strip()
-                norm_label = re.sub(r"[.!?:]+$", "", label.lower()).strip()
-                if norm_label in _AMBIGUOUS_LINK_TEXTS:
-                    issues.append(
-                        AccessibilityIssue(
-                            turn_index=turn_idx,
-                            rule_id="ACC003",
-                            severity="error",
-                            wcag_criterion="2.4.4 Link Purpose",
-                            detail=f"Markdown link uses ambiguous text ({label!r}).",
+            if "](" in prose:
+                for lm in _MD_LINK_RE.finditer(prose):
+                    checked_links += 1
+                    label = lm.group(1).strip()
+                    norm_label = label.lower().rstrip(".!?:").strip()
+                    if norm_label in _AMBIGUOUS_LINK_TEXTS:
+                        issues.append(
+                            AccessibilityIssue(
+                                turn_index=turn_idx,
+                                rule_id="ACC003",
+                                severity="error",
+                                wcag_criterion="2.4.4 Link Purpose",
+                                detail=f"Markdown link uses ambiguous text ({label!r}).",
+                            )
                         )
-                    )
 
             # ACC003: Markdown heading jumps
-            _check_markdown_headings(
-                prose,
-                turn_idx=turn_idx,
-                strict_headings=strict_headings,
-                issues=issues,
-            )
+            if "#" in prose:
+                _check_markdown_headings(
+                    prose,
+                    turn_idx=turn_idx,
+                    strict_headings=strict_headings,
+                    issues=issues,
+                )
 
             # HTML/JSX checks in unfenced prose and UI code fences
             for fragment in [prose, *ui_fragments]:
@@ -557,50 +578,57 @@ def audit_accessibility(
                 checked_controls += ctrls
                 checked_links += lnks
 
+            prose_is_ascii = prose.isascii()
+
             # ACC004: Unfenced box-drawing / ASCII-art tables
-            box_lines = 0
-            for line in prose.splitlines():
-                if _BOX_DRAWING_LINE_RE.search(line) or _ASCII_BOX_LINE_RE.match(line):
-                    box_lines += 1
-            if box_lines >= 2:
-                issues.append(
-                    AccessibilityIssue(
-                        turn_index=turn_idx,
-                        rule_id="ACC004",
-                        severity="warning",
-                        wcag_criterion="1.1.1 Non-text Content",
-                        detail=(
-                            f"Detected {box_lines} unfenced box-drawing/ASCII-art lines outside "
-                            "code blocks; use semantic Markdown tables instead."
-                        ),
+            if not prose_is_ascii or "+" in prose:
+                box_lines = 0
+                for line in prose.splitlines():
+                    if (
+                        not prose_is_ascii and _BOX_DRAWING_LINE_RE.search(line)
+                    ) or _ASCII_BOX_LINE_RE.match(line):
+                        box_lines += 1
+                if box_lines >= 2:
+                    issues.append(
+                        AccessibilityIssue(
+                            turn_index=turn_idx,
+                            rule_id="ACC004",
+                            severity="warning",
+                            wcag_criterion="1.1.1 Non-text Content",
+                            detail=(
+                                f"Detected {box_lines} unfenced box-drawing/ASCII-art lines "
+                                "outside code blocks; use semantic Markdown tables instead."
+                            ),
+                        )
                     )
-                )
 
             # ACC004: Consecutive emoji flood outside code blocks
-            run_count = 0
-            last_end = -1
-            max_run = 0
-            for em in _EMOJI_UNIT_RE.finditer(prose):
-                if last_end != -1 and prose[last_end : em.start()].strip() == "":
-                    run_count += 1
-                else:
-                    run_count = 1
-                last_end = em.end()
-                if run_count > max_run:
-                    max_run = run_count
-            if max_run > max_consecutive_emoji:
-                issues.append(
-                    AccessibilityIssue(
-                        turn_index=turn_idx,
-                        rule_id="ACC004",
-                        severity="warning",
-                        wcag_criterion="1.1.1 Non-text Content",
-                        detail=(
-                            f"Detected {max_run} consecutive emojis (cap={max_consecutive_emoji}), "
-                            "causing excessive screen-reader speech verbosity."
-                        ),
+            if not prose_is_ascii:
+                run_count = 0
+                last_end = -1
+                max_run = 0
+                for em in _EMOJI_UNIT_RE.finditer(prose):
+                    if last_end != -1 and prose[last_end : em.start()].strip() == "":
+                        run_count += 1
+                    else:
+                        run_count = 1
+                    last_end = em.end()
+                    if run_count > max_run:
+                        max_run = run_count
+                if max_run > max_consecutive_emoji:
+                    issues.append(
+                        AccessibilityIssue(
+                            turn_index=turn_idx,
+                            rule_id="ACC004",
+                            severity="warning",
+                            wcag_criterion="1.1.1 Non-text Content",
+                            detail=(
+                                f"Detected {max_run} consecutive emojis "
+                                f"(cap={max_consecutive_emoji}), causing excessive "
+                                "screen-reader speech verbosity."
+                            ),
+                        )
                     )
-                )
 
     cpath_str = str(target.path) if isinstance(target, Cassette) else str(target)
     return AccessibilityReport(

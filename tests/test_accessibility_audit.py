@@ -171,3 +171,18 @@ def test_cli_a11y_audit_fail_on_warnings(
     _ = capsys.readouterr()
     assert main(["a11y-audit", str(p), "--fail-on-warnings"]) == 1
     assert "ACC003" in capsys.readouterr().out
+
+
+def test_ascii_prose_fast_paths_and_punctuation_link_labels() -> None:
+    from rhinotape.accessibility_audit import audit_accessibility
+
+    cas = (
+        CassetteBuilder()
+        .add_openai_chat("Plain", reply="Pure ASCII explanation without markup or emojis.")
+        .add_openai_chat("Box", reply="+----+----+\n| A  | B  |\n+----+----+")
+        .add_openai_chat("Link", reply='<a href="/docs">Click here!</a>')
+        .build()
+    )
+    rep = audit_accessibility(cas)
+    assert rep.evaluated_turns == 3
+    assert [(i.turn_index, i.rule_id) for i in rep.issues] == [(1, "ACC004"), (2, "ACC003")]
