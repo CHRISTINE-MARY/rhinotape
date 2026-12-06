@@ -188,6 +188,11 @@ class TapeConfig:
     store: CassetteStore | None = None
     custom_pricing: dict[str, ModelPrice] | None = None
     metadata: dict[str, Any] | None = None
+    patch_botocore: bool = False
+    signing_key: str | bytes | None = field(default=None, repr=False)
+    heal: bool = False
+    extra_sensitive_headers: tuple[str, ...] = ()
+    extra_sensitive_query_params: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         TapeMode.coerce(self.mode)
@@ -270,6 +275,10 @@ class TapeConfig:
         patch_urllib = _parse_env_bool(
             f"{prefix}PATCH_URLLIB", os.environ.get(f"{prefix}PATCH_URLLIB"), default=False
         )
+        patch_botocore = _parse_env_bool(
+            f"{prefix}PATCH_BOTOCORE", os.environ.get(f"{prefix}PATCH_BOTOCORE"), default=False
+        )
+        heal = _parse_env_bool(f"{prefix}HEAL", os.environ.get(f"{prefix}HEAL"), default=False)
 
         return cls(
             mode=mode,
@@ -294,6 +303,15 @@ class TapeConfig:
             patch_requests=patch_requests,
             patch_aiohttp=patch_aiohttp,
             patch_urllib=patch_urllib,
+            patch_botocore=patch_botocore,
+            signing_key=os.environ.get(f"{prefix}SIGNING_KEY") or None,
+            heal=heal,
+            extra_sensitive_headers=_parse_env_csv(
+                os.environ.get(f"{prefix}EXTRA_SENSITIVE_HEADERS")
+            ),
+            extra_sensitive_query_params=_parse_env_csv(
+                os.environ.get(f"{prefix}EXTRA_SENSITIVE_QUERY_PARAMS")
+            ),
         )
 
     def resolve_path(
@@ -335,12 +353,17 @@ class TapeConfig:
     def session(self, name_or_path: str | Path, **overrides: Any) -> TapeSession:
         """Construct a TapeSession using this config plus optional keyword overrides."""
         override_copy = dict(overrides)
+        config = (
+            replace(self, tape_dir=override_copy.pop("tape_dir"))
+            if "tape_dir" in override_copy
+            else self
+        )
         compress_override = override_copy.pop("compress", None)
         encrypt_override = override_copy.pop("encrypt", None)
         if isinstance(name_or_path, Path):
             path = name_or_path
         else:
-            path = self.resolve_path(
+            path = config.resolve_path(
                 name_or_path,
                 compress=bool(compress_override) if compress_override is not None else None,
                 encrypt=bool(encrypt_override) if encrypt_override is not None else None,
@@ -372,6 +395,11 @@ class TapeConfig:
             "patch_requests": self.patch_requests,
             "patch_aiohttp": self.patch_aiohttp,
             "patch_urllib": self.patch_urllib,
+            "patch_botocore": self.patch_botocore,
+            "signing_key": self.signing_key,
+            "heal": self.heal,
+            "extra_sensitive_headers": self.extra_sensitive_headers,
+            "extra_sensitive_query_params": self.extra_sensitive_query_params,
         }
         kwargs.update(override_copy)
         return TapeSession(path, **kwargs)
