@@ -438,8 +438,8 @@ class TapeReplayServer:
         self._chaos_rng = random.Random()
         self._stop_event = threading.Event()
         self._events_cond = threading.Condition()
-        self._event_history: deque[tuple[int, str, dict[str, Any]]] = deque(
-            maxlen=_MAX_EVENT_HISTORY
+        self._event_history: deque[tuple[int, str, dict[str, Any] | tuple[Interaction, str]]] = (
+            deque(maxlen=_MAX_EVENT_HISTORY)
         )
         self._next_event_seq = 1
         self._active_sse_subscribers = 0
@@ -1060,13 +1060,7 @@ class TapeReplayServer:
             should_autosave = self.auto_save and self._active_cassette_path is not None
         if should_autosave:
             self.save_cassette()
-        self._publish_event(
-            "interaction",
-            {
-                "type": "interaction",
-                **_serialize_interaction_detail(inter, source="live"),
-            },
-        )
+        self._publish_interaction_event(inter, source="live")
         return inter
 
     def _resolve_safe_cassette_path(self, raw_rel: Any) -> Path | None:
@@ -1210,7 +1204,16 @@ class TapeReplayServer:
             seq = self._next_event_seq
             self._next_event_seq += 1
             self._event_history.append((seq, event_type, payload))
-            self._events_cond.notify_all()
+            if self._active_sse_subscribers > 0:
+                self._events_cond.notify_all()
+
+    def _publish_interaction_event(self, inter: Interaction, *, source: str) -> None:
+        with self._events_cond:
+            seq = self._next_event_seq
+            self._next_event_seq += 1
+            self._event_history.append((seq, "interaction", (inter, source)))
+            if self._active_sse_subscribers > 0:
+                self._events_cond.notify_all()
 
     def chaos_state(self) -> dict[str, Any]:
         """Return a snapshot of the active live chaos configuration."""
@@ -1886,8 +1889,18 @@ class TapeReplayServer:
 
                         if pending:
                             idle_ticks = 0
-                            for seq, ev_type, ev_data in pending:
+                            for seq, ev_type, ev_raw in pending:
                                 cursor = seq + 1
+                                ev_data = (
+                                    {
+                                        "type": "interaction",
+                                        **_serialize_interaction_detail(
+                                            ev_raw[0], source=ev_raw[1]
+                                        ),
+                                    }
+                                    if isinstance(ev_raw, tuple)
+                                    else ev_raw
+                                )
                                 frame = (
                                     f"id: {seq}\nevent: {ev_type}\ndata: {json.dumps(ev_data)}\n\n"
                                 ).encode()
@@ -2561,13 +2574,7 @@ class TapeReplayServer:
                             corrupt_json=corrupt_json,
                             truncate_chunks=truncate_chunks,
                         )
-                        server_ref._publish_event(
-                            "interaction",
-                            {
-                                "type": "interaction",
-                                **_serialize_interaction_detail(inter, source="replay"),
-                            },
-                        )
+                        server_ref._publish_interaction_event(inter, source="replay")
                         return
 
                 if is_recording:
@@ -2722,7 +2729,9 @@ class TapeReplayServer:
         self._httpd = http.server.ThreadingHTTPServer(
             (self.host, self.requested_port), self._make_handler_cls()
         )
-        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread = threading.Thread(
+            target=self._httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
         self._thread.start()
         return self
 

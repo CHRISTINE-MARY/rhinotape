@@ -612,7 +612,7 @@ def test_requests_and_urllib_adapters_fork(tmp_path: Path) -> None:
 
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _UrllibHandler)
     u_port = httpd.server_address[1]
-    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
     t.start()
 
     try:
@@ -1072,7 +1072,9 @@ def test_cli_fork_serve_and_run_with_fork_at(tmp_path: Path) -> None:
 
     up_httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RunUpstreamHandler)
     up_port = up_httpd.server_address[1]
-    up_thread = threading.Thread(target=up_httpd.serve_forever, daemon=True)
+    up_thread = threading.Thread(
+        target=up_httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+    )
     up_thread.start()
 
     try:
@@ -1506,7 +1508,7 @@ def test_requests_sse_stream_and_urllib_errors_across_fork(tmp_path: Path) -> No
 
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _StreamAndErrHandler)
     port = httpd.server_address[1]
-    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
     t.start()
 
     try:
