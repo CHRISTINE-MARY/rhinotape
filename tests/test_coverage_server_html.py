@@ -52,4 +52,4 @@ def test_server_edge_cases_methods_and_invalid_content_length(tmp_path: Path) ->
 
 
 def test_html_report_fmt_body_none() -> None:
-    assert _fmt_body(None) == ""
+    assert _fmt_body(None, 0) == ""

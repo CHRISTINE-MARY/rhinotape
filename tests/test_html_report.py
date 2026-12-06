@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import html
+import json
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -230,6 +235,156 @@ def test_html_report_hides_negative_latency_and_searches_thinking_and_prompt(
     search = omitted.split("data-search='", 1)[1].split("'", 1)[0]
     assert "secret prompt" not in search
     assert "secret thinking" not in search
+
+
+@pytest.mark.parametrize("budget", [0, 9, 2000, 50000])
+def test_json_body_display_and_search_match_the_formatted_prefix(
+    tmp_path: Path, budget: int
+) -> None:
+    cassette = _make_sample_cassette(tmp_path / "sample.tape.json")
+    inter = cassette.interactions[0]
+    request = {"É<&": 'quoted "value"\n' * 160}
+    response = ["東京", {"done": True}]
+    cassette.interactions[:] = [
+        replace(
+            inter,
+            request=replace(inter.request, body=request),
+            response=replace(inter.response, body=response),
+        )
+    ]
+
+    report = render_html_report([cassette], max_body_chars=budget)
+
+    for label, body in (("Request Body", request), ("Response Body", response)):
+        full = json.dumps(body, indent=2, ensure_ascii=False)
+        shown = full[:budget]
+        if len(full) > budget:
+            shown += f"\n... [truncated {len(full) - budget} chars]"
+        assert f"<strong>{label}</strong><pre>{html.escape(shown)}</pre>" in report
+    search = report.split("data-search='", 1)[1].split("'", 1)[0]
+    prompt = json.dumps(request, indent=2, ensure_ascii=False)[: min(budget, 2000)]
+    assert html.unescape(search).endswith(" " + prompt.lower())
+
+
+def test_json_body_rendering_keeps_bounded_memory_as_history_grows(tmp_path: Path) -> None:
+    paths = []
+    for count in (16, 8192):
+        cassette = _make_sample_cassette(tmp_path / f"{count}.tape.json")
+        inter = cassette.interactions[0]
+        messages = [{"content": "word " * 24}] * count
+        cassette.interactions[:] = [
+            replace(
+                inter,
+                request=replace(inter.request, body={"messages": messages}),
+                response=replace(inter.response, body=messages),
+            )
+        ]
+        cassette.save()
+        paths.append(cassette.path)
+
+    # Isolate tracemalloc from pytest's plugins and load the inputs before measuring.
+    measure = """
+import sys, tracemalloc
+from rhinotape.cassette import Cassette
+from rhinotape.html_report import render_html_report
+
+tracemalloc.stop()  # Discard tracing enabled by the parent interpreter.
+for path in sys.argv[1:]:
+    cassette = Cassette.load(path)
+    tracemalloc.start()
+    render_html_report([cassette], max_body_chars=20)
+    print(tracemalloc.get_traced_memory()[1])
+    tracemalloc.stop()
+"""
+    peaks = subprocess.check_output([sys.executable, "-c", measure, *paths], text=True)
+    small_peak, large_peak = map(int, peaks.splitlines())
+    # Each formatted body exceeds 1 MiB in the larger case.
+    assert large_peak < small_peak + 128 * 1024
+
+
+@pytest.mark.parametrize("side", ["request", "response"])
+def test_json_error_after_the_display_cutoff_is_still_reported(tmp_path: Path, side: str) -> None:
+    cassette = _make_sample_cassette(tmp_path / "invalid.tape.json")
+    inter = cassette.interactions[0]
+    body = ["valid prefix" * 10, object()]
+    cassette.interactions[:] = [replace(inter, **{side: replace(getattr(inter, side), body=body)})]
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        render_html_report([cassette], max_body_chars=1)
+
+
+def test_empty_bodies_and_empty_stream_chunks(tmp_path: Path) -> None:
+    cassette = _make_sample_cassette(tmp_path / "empty.tape.json")
+    plain, streaming = cassette.interactions
+    cassette.interactions[:] = [
+        replace(
+            plain,
+            request=replace(plain.request, body=None),
+            response=replace(plain.response, body=""),
+        ),
+        replace(
+            streaming,
+            request=replace(streaming.request, body=""),
+            response=replace(streaming.response, stream_chunks=("", "abc", "")),
+        ),
+    ]
+    report = render_html_report([cassette], max_body_chars=3)
+    assert "<strong>Request Body</strong>" not in report
+    assert "<strong>Response Body</strong>" not in report
+    assert "<strong>Stream (3 chunks)</strong><pre>abc</pre>" in report
+
+
+def test_programmatic_body_matches_standard_json(tmp_path: Path) -> None:
+    class Rows(list[int]):
+        def __bool__(self) -> bool:
+            return False
+
+    cassette = _make_sample_cassette(tmp_path / "rows.tape.json")
+    inter = cassette.interactions[0]
+    rows = {"rows": Rows([42])}
+    cassette.interactions[:] = [replace(inter, request=replace(inter.request, body=rows))]
+    report = render_html_report([cassette])
+    expected = json.dumps(rows, indent=2, ensure_ascii=False)
+    assert f"<strong>Request Body</strong><pre>{html.escape(expected)}</pre>" in report
+    search = report.split("data-search='", 1)[1].split("'", 1)[0]
+    assert html.unescape(search).endswith(" " + expected.lower())
+
+
+def test_shared_children_and_circular_bodies(tmp_path: Path) -> None:
+    cassette = _make_sample_cassette(tmp_path / "shared.tape.json")
+    inter = cassette.interactions[0]
+    row = {"value": 42}
+    body: dict[str, Any] = {"rows": [row, row]}
+    cassette.interactions[:] = [replace(inter, request=replace(inter.request, body=body))]
+    expected = html.escape(json.dumps(body, indent=2, ensure_ascii=False))
+    assert f"<strong>Request Body</strong><pre>{expected}</pre>" in render_html_report([cassette])
+
+    body["metadata"] = {1: "one"}
+    expected = html.escape(json.dumps(body, indent=2, ensure_ascii=False))
+    assert f"<strong>Request Body</strong><pre>{expected}</pre>" in render_html_report([cassette])
+
+    del body["metadata"]
+    body["self"] = body
+    with pytest.raises(ValueError, match="Circular reference"):
+        render_html_report([cassette], max_body_chars=1)
+
+
+def test_deep_json_body_matches_the_standard_encoder(tmp_path: Path) -> None:
+    body: list[Any] = []
+    for _ in range(min(sys.getrecursionlimit() + 20, 1100)):
+        body = [body]
+    cassette = _make_sample_cassette(tmp_path / "deep.tape.json")
+    inter = cassette.interactions[0]
+    cassette.interactions[:] = [replace(inter, request=replace(inter.request, body=body))]
+
+    try:
+        full = json.dumps(body, indent=2, ensure_ascii=False)
+    except RecursionError:
+        with pytest.raises(RecursionError):
+            render_html_report([cassette], max_body_chars=20)
+    else:
+        report = render_html_report([cassette], max_body_chars=20)
+        expected = f"{full[:20]}\n... [truncated {len(full) - 20} chars]"
+        assert f"<strong>Request Body</strong><pre>{expected}</pre>" in report
 
 
 def test_html_report_exposes_filtered_summary_and_card_metrics(tmp_path: Path) -> None:

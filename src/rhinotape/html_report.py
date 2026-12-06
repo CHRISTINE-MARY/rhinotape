@@ -6,6 +6,7 @@ import html
 import json
 import math
 from collections.abc import Sequence
+from io import StringIO
 from typing import Any
 
 from rhinotape.cassette import Cassette
@@ -124,12 +125,54 @@ def _join_chunks_bounded(chunks: tuple[str, ...], max_chars: int) -> str:
     return f"{''.join(collected)}\n... [truncated {omitted} chars]"
 
 
-def _fmt_body(body: Any) -> str:
+def _is_plain_json(value: Any, active: set[int]) -> bool:
+    # Programmatic cassettes can contain subclasses handled differently by the C encoder.
+    kind = type(value)
+    if kind is dict:
+        if not all(type(key) is str for key in value):
+            return False
+        children = value.values()
+    elif kind in (list, tuple):
+        children = value
+    else:
+        return kind in (str, int, float, bool, type(None))
+    identity = id(value)
+    if identity in active:
+        return False
+    active.add(identity)
+    plain = all(_is_plain_json(child, active) for child in children)
+    active.remove(identity)
+    return plain
+
+
+def _fmt_json_prefix(body: Any, max_chars: int) -> str:
+    chunks = iter(json.JSONEncoder(indent=2, ensure_ascii=False).iterencode(body))
+    remaining = max_chars
+    with StringIO() as prefix:
+        for chunk in chunks:
+            if len(chunk) > remaining:
+                prefix.write(chunk[:remaining])
+                omitted = len(chunk) - remaining
+                del chunk
+                omitted += sum(map(len, chunks))
+                return f"{prefix.getvalue()}\n... [truncated {omitted} chars]"
+            prefix.write(chunk)
+            remaining -= len(chunk)
+        return prefix.getvalue()
+
+
+def _fmt_body(body: Any, max_chars: int) -> str:
     if body is None:
         return ""
     if isinstance(body, (dict, list)):
-        return json.dumps(body, indent=2, ensure_ascii=False)
-    return str(body)
+        try:
+            if _is_plain_json(body, set()):
+                return _fmt_json_prefix(body, max_chars)
+        except RecursionError:
+            # The accelerated encoder can handle deeper nesting on some Python versions.
+            pass
+        return _truncate_text(json.dumps(body, indent=2, ensure_ascii=False), max_chars)
+    return _truncate_text(str(body), max_chars)
 
 
 def _render_interaction_card(
@@ -188,9 +231,8 @@ def _render_interaction_card(
             max_body_chars,
         )
         details.append(f"<strong>Tool Calls</strong><pre>{html.escape(tc_json)}</pre>")
-    req_str = _fmt_body(inter.request.body)
-    if req_str:
-        req_txt = _truncate_text(req_str, max_body_chars)
+    req_txt = _fmt_body(inter.request.body, max_body_chars)
+    if req_txt:
         details.append(f"<strong>Request Body</strong><pre>{html.escape(req_txt)}</pre>")
     if inter.response.stream_chunks is not None:
         stream_txt = _join_chunks_bounded(inter.response.stream_chunks, max_body_chars)
@@ -199,9 +241,8 @@ def _render_interaction_card(
             f"<pre>{html.escape(stream_txt)}</pre>"
         )
     else:
-        resp_str = _fmt_body(inter.response.body)
-        if resp_str:
-            resp_body_txt = _truncate_text(resp_str, max_body_chars)
+        resp_body_txt = _fmt_body(inter.response.body, max_body_chars)
+        if resp_body_txt:
             details.append(f"<strong>Response Body</strong><pre>{html.escape(resp_body_txt)}</pre>")
 
     # Capped per field so a long response cannot push thinking or the prompt out of the index.
@@ -215,7 +256,7 @@ def _render_interaction_card(
             raw_tools,
             inter.llm.text[:_MAX_SEARCH_CHARS],
             (inter.llm.thinking or "")[:extra_chars],
-            req_str[:extra_chars],
+            req_txt[:extra_chars],
         )
     ).lower()
     search_blob = html.escape(raw_search, quote=True)
