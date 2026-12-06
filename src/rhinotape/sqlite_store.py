@@ -23,6 +23,26 @@ __all__ = [
 ]
 
 _SQLITE_SUFFIXES = frozenset({".db", ".sqlite", ".sqlite3"})
+_UPSERT_CASSETTE_SQL = """
+INSERT INTO cassettes (
+    key, payload, recorded_at, calls,
+    providers_json, models_json, tools_json,
+    total_tokens, estimated_cost_usd, latency_ms,
+    has_errors, search_text
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET
+    payload = excluded.payload,
+    recorded_at = excluded.recorded_at,
+    calls = excluded.calls,
+    providers_json = excluded.providers_json,
+    models_json = excluded.models_json,
+    tools_json = excluded.tools_json,
+    total_tokens = excluded.total_tokens,
+    estimated_cost_usd = excluded.estimated_cost_usd,
+    latency_ms = excluded.latency_ms,
+    has_errors = excluded.has_errors,
+    search_text = excluded.search_text
+"""
 
 
 @dataclass(frozen=True)
@@ -268,7 +288,7 @@ class SQLiteCassetteStore:
             encryption_key=self._encryption_key,
         )
 
-    def save(self, key: str, cassette: Cassette) -> None:
+    def _build_upsert_params(self, key: str, cassette: Cassette) -> tuple[Any, ...]:
         clean_key = _validate_store_key(key)
         key_name = Path(clean_key).name
         is_enc = self._encryption_key is not None or is_encrypted_cassette_path(key_name)
@@ -278,43 +298,25 @@ class SQLiteCassetteStore:
             encryption_key=eff_key,
         )
         meta = _extract_index_metadata(cassette, include_text=not is_enc)
+        return (
+            clean_key,
+            sqlite3.Binary(raw),
+            meta["recorded_at"],
+            meta["calls"],
+            json.dumps(list(meta["providers"])),
+            json.dumps(list(meta["models"])),
+            json.dumps(list(meta["tools"])),
+            meta["total_tokens"],
+            meta["estimated_cost_usd"],
+            meta["latency_ms"],
+            1 if meta["has_errors"] else 0,
+            meta["search_text"],
+        )
+
+    def save(self, key: str, cassette: Cassette) -> None:
+        params = self._build_upsert_params(key, cassette)
         with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO cassettes (
-                    key, payload, recorded_at, calls,
-                    providers_json, models_json, tools_json,
-                    total_tokens, estimated_cost_usd, latency_ms,
-                    has_errors, search_text
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET
-                    payload = excluded.payload,
-                    recorded_at = excluded.recorded_at,
-                    calls = excluded.calls,
-                    providers_json = excluded.providers_json,
-                    models_json = excluded.models_json,
-                    tools_json = excluded.tools_json,
-                    total_tokens = excluded.total_tokens,
-                    estimated_cost_usd = excluded.estimated_cost_usd,
-                    latency_ms = excluded.latency_ms,
-                    has_errors = excluded.has_errors,
-                    search_text = excluded.search_text
-                """,
-                (
-                    clean_key,
-                    sqlite3.Binary(raw),
-                    meta["recorded_at"],
-                    meta["calls"],
-                    json.dumps(list(meta["providers"])),
-                    json.dumps(list(meta["models"])),
-                    json.dumps(list(meta["tools"])),
-                    meta["total_tokens"],
-                    meta["estimated_cost_usd"],
-                    meta["latency_ms"],
-                    1 if meta["has_errors"] else 0,
-                    meta["search_text"],
-                ),
-            )
+            self._conn.execute(_UPSERT_CASSETTE_SQL, params)
             self._conn.commit()
 
     def delete(self, key: str) -> bool:
@@ -350,6 +352,7 @@ class SQLiteCassetteStore:
         if isinstance(limit_obj, bool) or not isinstance(limit_obj, int) or limit_obj < 1:
             raise ValueError(f"limit must be a positive integer, got {limit!r}")
 
+        text_needle = text.strip().casefold() if text else ""
         clauses: list[str] = []
         params: list[Any] = []
         if min_cost_usd is not None:
@@ -361,35 +364,52 @@ class SQLiteCassetteStore:
         if only_errors:
             clauses.append("has_errors = 1")
 
+        has_post_filters = bool(provider or model or tool or text_needle)
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        limit_sql = ""
+        if not has_post_filters:
+            limit_sql = " LIMIT ?"
+            params.append(limit)
         sql = (
             "SELECT key, recorded_at, calls, providers_json, models_json, tools_json, "
             "total_tokens, estimated_cost_usd, latency_ms, has_errors, search_text "
-            f"FROM cassettes {where_sql} ORDER BY recorded_at DESC, key ASC"
+            f"FROM cassettes {where_sql} ORDER BY recorded_at DESC, key ASC{limit_sql}"
         )
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
 
-        text_needle = text.strip().casefold() if text else ""
         hits: list[CassetteSearchHit] = []
         for row in rows:
-            providers = tuple(str(x) for x in json.loads(str(row["providers_json"])))
-            models = tuple(str(x) for x in json.loads(str(row["models_json"])))
-            tools = tuple(str(x) for x in json.loads(str(row["tools_json"])))
+            row_key = str(row["key"])
             search_text = str(row["search_text"])
 
+            if not search_text and (
+                self._encryption_key is not None or is_encrypted_cassette_path(Path(row_key).name)
+            ):
+                try:
+                    loaded_enc = self.load(row_key)
+                    search_text = str(
+                        _extract_index_metadata(loaded_enc, include_text=True)["search_text"]
+                    )
+                except Exception:
+                    search_text = ""
+
+            if text_needle and text_needle not in search_text.casefold():
+                continue
+
+            providers = tuple(str(x) for x in json.loads(str(row["providers_json"])))
             if provider and not _match_filter(providers, provider):
                 continue
+            models = tuple(str(x) for x in json.loads(str(row["models_json"])))
             if model and not _match_filter(models, model):
                 continue
+            tools = tuple(str(x) for x in json.loads(str(row["tools_json"])))
             if tool and not _match_filter(tools, tool):
-                continue
-            if text_needle and text_needle not in search_text.casefold():
                 continue
 
             hits.append(
                 CassetteSearchHit(
-                    key=str(row["key"]),
+                    key=row_key,
                     recorded_at=str(row["recorded_at"]),
                     calls=int(row["calls"]),
                     providers=providers,
@@ -412,21 +432,24 @@ class SQLiteCassetteStore:
         *,
         encryption_key: str | bytes | None = None,
     ) -> int:
-        """Load all cassette files under `root_dir` into this SQLite store."""
+        """Load all cassette files under `root_dir` into this SQLite store in a single commit."""
         root = Path(root_dir).resolve()
         if not root.is_dir():
             raise TapeNotFoundError(f"Directory not found: {root}")
         eff_load_key = self._encryption_key if encryption_key is None else encryption_key
-        count = 0
+        batch: list[tuple[Any, ...]] = []
         for path in iter_cassette_files(root):
             resolved = path.resolve()
             if not resolved.is_relative_to(root):
                 continue
             rel_key = resolved.relative_to(root).as_posix()
             cassette = Cassette.load(resolved, encryption_key=eff_load_key)
-            self.save(rel_key, cassette)
-            count += 1
-        return count
+            batch.append(self._build_upsert_params(rel_key, cassette))
+        if batch:
+            with self._lock:
+                self._conn.executemany(_UPSERT_CASSETTE_SQL, batch)
+                self._conn.commit()
+        return len(batch)
 
     def export_directory(self, dest_dir: str | Path) -> int:
         """Write every cassette stored in SQLite out to `dest_dir` preserving relative keys."""
@@ -489,7 +512,10 @@ def search_cassettes(
     text_needle = text.strip().casefold() if text else ""
     hits: list[CassetteSearchHit] = []
     for fpath in files:
-        cassette = Cassette.load(fpath, encryption_key=encryption_key)
+        resolved = fpath.resolve()
+        if base_dir is not None and not resolved.is_relative_to(base_dir):
+            continue
+        cassette = Cassette.load(resolved, encryption_key=encryption_key)
         meta = _extract_index_metadata(cassette, include_text=True)
         cost = float(meta["estimated_cost_usd"])
         if min_cost_usd is not None and cost < float(min_cost_usd):
@@ -508,9 +534,7 @@ def search_cassettes(
         if text_needle and text_needle not in search_text.casefold():
             continue
 
-        rel_key = (
-            fpath.name if base_dir is None else fpath.resolve().relative_to(base_dir).as_posix()
-        )
+        rel_key = fpath.name if base_dir is None else resolved.relative_to(base_dir).as_posix()
         hits.append(
             CassetteSearchHit(
                 key=rel_key,
