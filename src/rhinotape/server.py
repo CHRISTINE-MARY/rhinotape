@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import contextlib
 import copy
 import hmac
 import http.server
@@ -721,11 +722,24 @@ class TapeReplayServer:
             return req_path
         return f"{base_path}{req_path}"
 
-    def _build_scrubbed_synthetic_url(self, raw_target: str) -> str:
+    def _build_scrubbed_synthetic_url(
+        self, raw_target: str, *, header_upstream: str | None = None
+    ) -> str:
         req_path, req_query = _extract_path_and_query(raw_target)
-        routed_upstream, stripped_path = self._resolve_route_target(req_path)
-        effective_path = self._join_upstream_path(stripped_path, routed_upstream)
-        raw_synthetic = urlunsplit(("http", "localhost", effective_path, req_query, ""))
+        resolved_upstream, stripped_path, forbidden = self._resolve_request_upstream(
+            req_path, header_upstream
+        )
+        if forbidden:
+            resolved_upstream, stripped_path = self._resolve_route_target(req_path)
+        effective_path = self._join_upstream_path(stripped_path, resolved_upstream)
+        if resolved_upstream:
+            up_parts = urlsplit(resolved_upstream)
+            scheme = up_parts.scheme or "http"
+            netloc = up_parts.netloc or "localhost"
+        else:
+            scheme = "http"
+            netloc = "localhost"
+        raw_synthetic = urlunsplit((scheme, netloc, effective_path, req_query, ""))
         return scrub_url(
             raw_synthetic,
             self.extra_sensitive_query_params,
@@ -738,6 +752,8 @@ class TapeReplayServer:
         path: str,
         body_bytes: bytes,
         headers: dict[str, str] | None = None,
+        *,
+        header_upstream: str | None = None,
     ) -> str:
         decoded_body, body_enc = decode_body_with_encoding(body_bytes)
         if self._has_body_redaction and body_enc not in {"base64", "empty"}:
@@ -747,11 +763,17 @@ class TapeReplayServer:
                 redact_patterns=self._compiled_redact_patterns,
             )
         if self._needs_url_scrub_for_fp:
-            synthetic_url = self._build_scrubbed_synthetic_url(path)
+            synthetic_url = self._build_scrubbed_synthetic_url(
+                path, header_upstream=header_upstream
+            )
         else:
             req_path, _req_query = _extract_path_and_query(path)
-            routed_upstream, stripped_path = self._resolve_route_target(req_path)
-            effective_path = self._join_upstream_path(stripped_path, routed_upstream)
+            resolved_upstream, stripped_path, forbidden = self._resolve_request_upstream(
+                req_path, header_upstream
+            )
+            if forbidden:
+                resolved_upstream, stripped_path = self._resolve_route_target(req_path)
+            effective_path = self._join_upstream_path(stripped_path, resolved_upstream)
             synthetic_url = f"http://localhost{effective_path}"
         return fingerprint_request(
             method,
@@ -771,8 +793,12 @@ class TapeReplayServer:
         path: str,
         body_bytes: bytes,
         headers: dict[str, str] | None = None,
+        *,
+        header_upstream: str | None = None,
     ) -> tuple[str, Interaction | None]:
-        fp = self._compute_request_fp(method, path, body_bytes, headers=headers)
+        fp = self._compute_request_fp(
+            method, path, body_bytes, headers=headers, header_upstream=header_upstream
+        )
         with self._lock:
             if self.fork_at is None:
                 return "not_forked", None
@@ -802,8 +828,11 @@ class TapeReplayServer:
         headers: dict[str, str] | None = None,
         *,
         count_unmatched: bool = True,
+        header_upstream: str | None = None,
     ) -> Interaction | None:
-        fp = self._compute_request_fp(method, path, body_bytes, headers=headers)
+        fp = self._compute_request_fp(
+            method, path, body_bytes, headers=headers, header_upstream=header_upstream
+        )
         with self._lock:
             q = self._queues.get(fp)
             if not q:
@@ -1739,7 +1768,9 @@ class TapeReplayServer:
                     self.end_headers()
                     if self.command != "HEAD":
                         self.wfile.write(data)
-                except (BrokenPipeError, ConnectionResetError):
+                    if close_conn:
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
                     self.close_connection = True
 
             def _serve_ui(self) -> None:
@@ -1937,6 +1968,31 @@ class TapeReplayServer:
                     out.append(chunk_data)
                     total += chunk_size
 
+            def _drain_unread_before_close(self, max_bytes: int = 65536) -> None:
+                """Drain unread request bytes before close to avoid Winsock TCP RST."""
+                conn = self.connection
+                prev_timeout: float | None = None
+                try:
+                    prev_timeout = conn.gettimeout()
+                    conn.settimeout(0.05)
+                    remaining = max_bytes
+                    while remaining > 0:
+                        readable, _, _ = select.select([conn], [], [], 0.02)
+                        if not readable:
+                            break
+                        chunk = conn.recv(min(remaining, 16384))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
+                    with contextlib.suppress(OSError):
+                        conn.shutdown(socket.SHUT_WR)
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    if prev_timeout is not None:
+                        with contextlib.suppress(OSError):
+                            conn.settimeout(prev_timeout)
+
             def _read_request_body(self) -> bytes | None:
                 te_raw = self.headers.get("Transfer-Encoding")
                 if te_raw is not None:
@@ -1946,6 +2002,7 @@ class TapeReplayServer:
                     self._send_json(
                         400, {"error": "unsupported_transfer_encoding"}, close_conn=True
                     )
+                    self._drain_unread_before_close()
                     return None
 
                 raw_len = self.headers.get("Content-Length", "0") or "0"
@@ -1953,12 +2010,15 @@ class TapeReplayServer:
                     length = int(raw_len)
                 except ValueError:
                     self._send_json(400, {"error": "invalid_content_length"}, close_conn=True)
+                    self._drain_unread_before_close()
                     return None
                 if length < 0:
                     self._send_json(400, {"error": "invalid_content_length"}, close_conn=True)
+                    self._drain_unread_before_close()
                     return None
                 if length > server_ref.max_request_bytes:
                     self._send_json(413, {"error": "payload_too_large"}, close_conn=True)
+                    self._drain_unread_before_close(min(length, 65536))
                     return None
                 return self.rfile.read(length) if length > 0 else b""
 
@@ -2460,6 +2520,7 @@ class TapeReplayServer:
                         self.path,
                         body_bytes,
                         headers=clean_headers,
+                        header_upstream=header_up,
                     )
                     if action == "replay":
                         assert fork_inter is not None
@@ -2492,6 +2553,7 @@ class TapeReplayServer:
                         body_bytes,
                         headers=clean_headers,
                         count_unmatched=not is_recording,
+                        header_upstream=header_up,
                     )
                     if inter is not None:
                         self._write_interaction(
