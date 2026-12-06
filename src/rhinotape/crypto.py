@@ -98,7 +98,14 @@ def resolve_signing_key(key: str | bytes | None = None) -> bytes:
 def is_encrypted_cassette_path(path_name: str) -> bool:
     """Return True if a filename uses an encrypted rhinotape cassette extension."""
     lower = path_name.lower()
-    return lower.endswith(".tape.json.enc") or lower.endswith(".tape.json.gz.enc")
+    return lower.endswith(
+        (
+            ".tape.json.enc",
+            ".tape.json.gz.enc",
+            ".tape.jsonl.enc",
+            ".tape.jsonl.gz.enc",
+        )
+    )
 
 
 def is_encrypted_envelope(raw_bytes: bytes) -> bool:
