@@ -15,8 +15,6 @@ from pathlib import Path
 from typing import Any
 
 from rhinotape.cassette import CASSETTE_EXTENSIONS, Cassette
-from rhinotape.grounding import verify_grounding
-from rhinotape.jsonschema_validator import _load_json_schema, validate_json_schema
 from rhinotape.models import CorruptCassetteError, Interaction, TapeError, TapeNotFoundError
 from rhinotape.parsers import strip_json_fence as _strip_json_fence
 from rhinotape.pricing import get_deprecation_notice
@@ -881,22 +879,29 @@ def _evaluate_cassette_case(
     cassette_label: str,
     cassette_path: Path,
     rules: dict[str, Any],
+    *,
+    _cassette_cache: dict[Path, Cassette] | None = None,
 ) -> EvalCaseResult:
-    try:
-        cassette = Cassette.load(cassette_path)
-    except (TapeNotFoundError, CorruptCassetteError, TapeError, OSError, ValueError) as exc:
-        return EvalCaseResult(
-            name=case_name,
-            cassette=cassette_label,
-            passed=False,
-            checks_passed=0,
-            checks_total=1,
-            failures=[f"Failed to load cassette {cassette_label!r}: {exc}"],
-            calls=0,
-            tokens=0,
-            cost_usd=0.0,
-            latency_ms=0.0,
-        )
+    resolved_path = cassette_path.resolve()
+    cassette = _cassette_cache.get(resolved_path) if _cassette_cache is not None else None
+    if cassette is None:
+        try:
+            cassette = Cassette.load(cassette_path)
+        except (TapeNotFoundError, CorruptCassetteError, TapeError, OSError, ValueError) as exc:
+            return EvalCaseResult(
+                name=case_name,
+                cassette=cassette_label,
+                passed=False,
+                checks_passed=0,
+                checks_total=1,
+                failures=[f"Failed to load cassette {cassette_label!r}: {exc}"],
+                calls=0,
+                tokens=0,
+                cost_usd=0.0,
+                latency_ms=0.0,
+            )
+        if _cassette_cache is not None:
+            _cassette_cache[resolved_path] = cassette
 
     interactions = cassette.interactions
     calls = len(interactions)
@@ -1059,6 +1064,8 @@ def _evaluate_cassette_case(
                                 f"json_required_keys: missing key(s) {missing_k}",
                             )
                     if has_schema:
+                        from rhinotape.jsonschema_validator import validate_json_schema
+
                         schema_obj = rules["json_schema"]
                         try:
                             schema_issues = validate_json_schema(
@@ -1131,6 +1138,8 @@ def _evaluate_cassette_case(
     want_no_phantom = rules.get("no_phantom_citations") is True
     has_min_grounding = "min_grounding_score" in rules
     if want_no_phantom or has_min_grounding:
+        from rhinotape.grounding import verify_grounding
+
         min_gs = float(rules.get("min_grounding_score", 0.0))
         g_report = verify_grounding(
             Cassette(path=Path(cassette_label), interactions=interactions),
@@ -1222,6 +1231,8 @@ def run_eval_suite(
         validated_rules = _validate_case_rules(merged_rules)
         schema = validated_rules.get("json_schema")
         if isinstance(schema, str):
+            from rhinotape.jsonschema_validator import _load_json_schema
+
             validated_rules["json_schema"] = _load_json_schema(
                 schema, base_dir=effective_base, file_cache=schema_file_cache
             )
@@ -1229,6 +1240,7 @@ def run_eval_suite(
 
     results: list[EvalCaseResult] = []
     resolved_base = effective_base.resolve()
+    cassette_cache: dict[Path, Cassette] = {}
 
     for explicit_name, cassette_spec, rules in prepared_entries:
         spec_path = Path(cassette_spec)
@@ -1271,7 +1283,11 @@ def run_eval_suite(
                     if (explicit_name and len(matched) > 1)
                     else (explicit_name or rel_label)
                 )
-                results.append(_evaluate_cassette_case(c_name, rel_label, m_path, rules))
+                results.append(
+                    _evaluate_cassette_case(
+                        c_name, rel_label, m_path, rules, _cassette_cache=cassette_cache
+                    )
+                )
         else:
             target_path = spec_path if spec_path.is_absolute() else (effective_base / spec_path)
             label = cassette_spec
@@ -1292,7 +1308,11 @@ def run_eval_suite(
                     )
                 )
                 continue
-            results.append(_evaluate_cassette_case(c_name, label, target_path, rules))
+            results.append(
+                _evaluate_cassette_case(
+                    c_name, label, target_path, rules, _cassette_cache=cassette_cache
+                )
+            )
 
     total_cases = len(results)
     passed_cases = sum(1 for r in results if r.passed)
