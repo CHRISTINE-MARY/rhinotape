@@ -1212,6 +1212,11 @@ class TapeSession:
         self._existing_interactions: list[Interaction] = []
         self._existing_metadata: dict[str, Any] = {}
         self._replay_queues: dict[str, deque[tuple[int, Interaction]]] = defaultdict(deque)
+        self._queue_by_orig_idx: dict[int, deque[tuple[int, Interaction]]] = {}
+        self._in_queue_indices: set[int] = set()
+        self._heal_route_cache: dict[int, tuple[str, str]] = {}
+        self._heal_primary_cache: dict[int, Any] = {}
+        self._heal_secondary_cache: dict[int, list[str] | None] = {}
         self._custom_replay_list: list[tuple[int, Interaction]] = []
         self._total_loaded_count = 0
         self._consumed_indices: set[int] = set()
@@ -1248,6 +1253,11 @@ class TapeSession:
             self._existing_interactions.clear()
             self._existing_metadata.clear()
             self._replay_queues.clear()
+            self._queue_by_orig_idx.clear()
+            self._in_queue_indices.clear()
+            self._heal_route_cache.clear()
+            self._heal_primary_cache.clear()
+            self._heal_secondary_cache.clear()
             self._custom_replay_list.clear()
             self._total_loaded_count = 0
             self._consumed_indices.clear()
@@ -1347,7 +1357,10 @@ class TapeSession:
                     match_on=self.match_on,
                     match_headers=self.match_headers,
                 )
-                self._replay_queues[fp].append((idx, interaction))
+                q = self._replay_queues[fp]
+                q.append((idx, interaction))
+                self._queue_by_orig_idx[idx] = q
+                self._in_queue_indices.add(idx)
                 self._custom_replay_list.append((idx, interaction))
                 self._known_fingerprints[fp] = self._known_fingerprints.get(fp, 0) + 1
                 self._all_loaded_requests.append(interaction.request)
@@ -1760,28 +1773,30 @@ class TapeSession:
                 ):
                     from rhinotape.heal import find_heal_candidate
 
-                    unconsumed: list[tuple[int, Interaction]] = []
-                    for cand_q in self._replay_queues.values():
-                        for cand_idx, cand_inter in cand_q:
-                            if cand_idx not in self._consumed_indices:
-                                unconsumed.append((cand_idx, cand_inter))
-                    unconsumed.sort(key=lambda item: item[0])
+                    unconsumed = [
+                        (idx, self._loaded_cassette_interactions[idx])
+                        for idx in range(self._total_loaded_count)
+                        if idx in self._in_queue_indices and idx not in self._consumed_indices
+                    ]
                     healed_pair = find_heal_candidate(
                         recorded_req,
                         unconsumed,
                         matcher=self.heal_matcher,
+                        _route_cache=self._heal_route_cache,
+                        _primary_cache=self._heal_primary_cache,
+                        _secondary_cache=self._heal_secondary_cache,
                     )
                     if healed_pair is not None:
                         h_idx, h_orig = healed_pair
-                        for cand_q in self._replay_queues.values():
+                        cand_q = self._queue_by_orig_idx.get(h_idx)
+                        if cand_q is not None:
                             for q_pos, (q_idx, _) in enumerate(cand_q):
                                 if q_idx == h_idx:
                                     del cand_q[q_pos]
+                                    self._in_queue_indices.discard(h_idx)
                                     popped_from_queue = True
                                     target_queue = cand_q
                                     break
-                            if popped_from_queue:
-                                break
                         healed_inter = Interaction(
                             request=recorded_req,
                             response=h_orig.response,
@@ -1833,6 +1848,7 @@ class TapeSession:
                         target_queue = queue
                         popped_from_queue = True
                         orig_idx, orig_interaction = queue.popleft()
+                        self._in_queue_indices.discard(orig_idx)
 
             was_already_consumed = orig_idx in self._consumed_indices
             self._consumed_indices.add(orig_idx)
@@ -1885,6 +1901,7 @@ class TapeSession:
                         healed_pair if healed_pair is not None else (orig_idx, orig_interaction)
                     )
                     target_queue.appendleft(restore_pair)
+                    self._in_queue_indices.add(restore_pair[0])
                     if healed_pair is not None:
                         self._healed_updates.pop(orig_idx, None)
                 if not was_already_consumed:

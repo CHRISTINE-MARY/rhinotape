@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from typing import Any
+from urllib.parse import urlsplit
 
 from rhinotape.cassette import Cassette
 from rhinotape.matchers import (
     RequestMatcher,
-    match_all,
-    match_method,
-    match_path,
-    match_user_messages,
-    match_without_system_prompt,
+    extract_heal_primary_body,
+    extract_heal_secondary_turns,
 )
 from rhinotape.models import Interaction, RecordedRequest
 from rhinotape.scrubbing import DEFAULT_MATCH_ON, fingerprint_request
@@ -20,17 +19,6 @@ __all__ = [
     "find_heal_candidate",
     "rehash_cassette",
 ]
-
-_DEFAULT_HEAL_PRIMARY = match_all(
-    match_method(),
-    match_path(),
-    match_without_system_prompt(strip_dynamic=True),
-)
-_DEFAULT_HEAL_SECONDARY = match_all(
-    match_method(),
-    match_path(),
-    match_user_messages(strip_dynamic=True),
-)
 
 
 def rehash_cassette(
@@ -88,12 +76,7 @@ def rehash_cassette(
     return updated, changed
 
 
-def _unique_candidate(
-    incoming: RecordedRequest,
-    unconsumed: Sequence[tuple[int, Interaction]],
-    matcher: RequestMatcher,
-) -> tuple[int, Interaction] | None:
-    matches = [(idx, inter) for idx, inter in unconsumed if matcher(inter.request, incoming)]
+def _select_unique(matches: list[tuple[int, Interaction]]) -> tuple[int, Interaction] | None:
     if not matches:
         return None
     if len(matches) == 1:
@@ -104,16 +87,75 @@ def _unique_candidate(
     return None
 
 
+def _unique_candidate(
+    incoming: RecordedRequest,
+    unconsumed: Sequence[tuple[int, Interaction]],
+    matcher: RequestMatcher,
+) -> tuple[int, Interaction] | None:
+    matches = [(idx, inter) for idx, inter in unconsumed if matcher(inter.request, incoming)]
+    return _select_unique(matches)
+
+
 def find_heal_candidate(
     incoming: RecordedRequest,
     unconsumed: Sequence[tuple[int, Interaction]],
     *,
     matcher: RequestMatcher | None = None,
+    _route_cache: dict[int, tuple[str, str]] | None = None,
+    _primary_cache: dict[int, Any] | None = None,
+    _secondary_cache: dict[int, list[str] | None] | None = None,
 ) -> tuple[int, Interaction] | None:
     """Find a unique unconsumed interaction matching `incoming` for auto-healing."""
+    if not unconsumed:
+        return None
     if matcher is not None:
         return _unique_candidate(incoming, unconsumed, matcher)
-    primary = _unique_candidate(incoming, unconsumed, _DEFAULT_HEAL_PRIMARY)
+
+    inc_route = (incoming.method.upper(), urlsplit(incoming.url).path)
+    route_candidates: list[tuple[int, Interaction]] = []
+    for idx, inter in unconsumed:
+        if _route_cache is not None:
+            cand_route = _route_cache.get(idx)
+            if cand_route is None:
+                cand_route = (inter.request.method.upper(), urlsplit(inter.request.url).path)
+                _route_cache[idx] = cand_route
+        else:
+            cand_route = (inter.request.method.upper(), urlsplit(inter.request.url).path)
+        if cand_route == inc_route:
+            route_candidates.append((idx, inter))
+
+    if not route_candidates:
+        return None
+
+    inc_primary = extract_heal_primary_body(incoming.body)
+    primary_matches: list[tuple[int, Interaction]] = []
+    for idx, inter in route_candidates:
+        if _primary_cache is not None and idx in _primary_cache:
+            cand_primary = _primary_cache[idx]
+        else:
+            cand_primary = extract_heal_primary_body(inter.request.body)
+            if _primary_cache is not None:
+                _primary_cache[idx] = cand_primary
+        if cand_primary == inc_primary:
+            primary_matches.append((idx, inter))
+
+    primary = _select_unique(primary_matches)
     if primary is not None:
         return primary
-    return _unique_candidate(incoming, unconsumed, _DEFAULT_HEAL_SECONDARY)
+
+    inc_secondary = extract_heal_secondary_turns(incoming.body)
+    if inc_secondary is None:
+        return None
+
+    secondary_matches: list[tuple[int, Interaction]] = []
+    for idx, inter in route_candidates:
+        if _secondary_cache is not None and idx in _secondary_cache:
+            cand_secondary = _secondary_cache[idx]
+        else:
+            cand_secondary = extract_heal_secondary_turns(inter.request.body)
+            if _secondary_cache is not None:
+                _secondary_cache[idx] = cand_secondary
+        if cand_secondary is not None and cand_secondary == inc_secondary:
+            secondary_matches.append((idx, inter))
+
+    return _select_unique(secondary_matches)
