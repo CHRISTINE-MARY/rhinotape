@@ -106,6 +106,8 @@ class _SubjectSpec:
     short_hash: str
     full_hash: str
     pattern: re.Pattern[str]
+    needles: tuple[str, ...]
+    case_sensitive: bool
 
 
 def _compile_subjects(
@@ -140,12 +142,25 @@ def _compile_subjects(
             variants.append(plus)
         variants.sort(key=len, reverse=True)
         escaped = [re.escape(v) for v in variants]
+        needles: tuple[str, ...]
+        if not all(type(v) is str for v in variants):
+            needles = ()
+        elif case_sensitive:
+            needles = tuple(variants)
+        elif all(v.isascii() for v in variants):
+            needles = tuple(v.casefold() for v in variants)
+        else:
+            # Unicode IGNORECASE is not equivalent to casefold substring matching
+            # (for example, dotless i also matches ASCII i). Keep the regex path.
+            needles = ()
         specs.append(
             _SubjectSpec(
                 raw=raw,
                 short_hash=full_hash[:16],
                 full_hash=full_hash,
                 pattern=re.compile("|".join(escaped), flags),
+                needles=needles,
+                case_sensitive=case_sensitive,
             )
         )
         all_variants.extend(variants)
@@ -174,6 +189,31 @@ def _resolve_target_cassettes(
     return [Cassette.load(f, encryption_key=encryption_key) for f in files], True
 
 
+def _add_matching_hashes(text: str, specs: Sequence[_SubjectSpec], found: set[str]) -> None:
+    # In-memory cassettes can contain str subclasses with overridden string
+    # methods. The regex reads their actual contents; retain that behavior.
+    plain_text = type(text) is str
+    ascii_text = plain_text and text.isascii()
+    folded_text: str | None = None
+    for spec in specs:
+        if plain_text and spec.needles and spec.case_sensitive:
+            for needle in spec.needles:
+                if needle in text:
+                    found.add(spec.short_hash)
+                    break
+            continue
+        elif spec.needles and ascii_text:
+            if folded_text is None:
+                folded_text = text.casefold()
+            for needle in spec.needles:
+                if needle in folded_text:
+                    found.add(spec.short_hash)
+                    break
+            continue
+        if spec.pattern.search(text):
+            found.add(spec.short_hash)
+
+
 def _matched_hashes_in_value(
     value: Any,
     specs: Sequence[_SubjectSpec],
@@ -182,18 +222,14 @@ def _matched_hashes_in_value(
 ) -> set[str]:
     found: set[str] = set()
     if isinstance(value, str):
-        for spec in specs:
-            if spec.pattern.search(value):
-                found.add(spec.short_hash)
+        _add_matching_hashes(value, specs, found)
         return found
     if isinstance(value, Mapping):
         for k, v in value.items():
             if skip_meta_erasures and k == "gdpr_erasures":
                 continue
             if isinstance(k, str):
-                for spec in specs:
-                    if spec.pattern.search(k):
-                        found.add(spec.short_hash)
+                _add_matching_hashes(k, specs, found)
             found.update(_matched_hashes_in_value(v, specs))
         return found
     if isinstance(value, (list, tuple)):
