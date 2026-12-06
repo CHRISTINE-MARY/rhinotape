@@ -1310,6 +1310,10 @@ class TapeSession:
         with self._lock:
             self._total_loaded_count = len(cassette.interactions)
             self._loaded_cassette_interactions = list(cassette.interactions)
+            if self.custom_matcher is not None:
+                self._custom_replay_list = list(enumerate(cassette.interactions))
+                self._all_loaded_requests = [inter.request for inter in cassette.interactions]
+                return
             for idx, interaction in enumerate(cassette.interactions):
                 fp = fingerprint_request(
                     interaction.request.method,

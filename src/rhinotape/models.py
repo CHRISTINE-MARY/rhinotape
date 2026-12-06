@@ -240,6 +240,10 @@ def _validate_headers(raw_headers: Any) -> dict[str, str]:
         return {}
     if not isinstance(raw_headers, dict):
         raise TypeError(f"headers must be a dict or None, got {type(raw_headers).__name__}")
+    if not raw_headers:
+        return {}
+    if all(type(k) is str and type(v) is str for k, v in raw_headers.items()):
+        return dict(raw_headers)
     return {str(k): str(v) for k, v in raw_headers.items()}
 
 
@@ -319,17 +323,25 @@ class Usage:
     def from_dict(cls, data: dict[str, Any]) -> Usage:
         if not isinstance(data, dict):
             raise TypeError(f"Usage must be a dict, got {type(data).__name__}")
+        if not data:
+            return _ZERO_USAGE
+        in_tok = _require_int(data.get("input_tokens", 0), "input_tokens")
+        out_tok = _require_int(data.get("output_tokens", 0), "output_tokens")
+        cached_tok = _require_int(data.get("cached_input_tokens", 0), "cached_input_tokens")
+        create_tok = _require_int(data.get("cache_creation_tokens", 0), "cache_creation_tokens")
+        reason_tok = _require_int(data.get("reasoning_tokens", 0), "reasoning_tokens")
+        if not (in_tok or out_tok or cached_tok or create_tok or reason_tok):
+            return _ZERO_USAGE
         return cls(
-            input_tokens=_require_int(data.get("input_tokens", 0), "input_tokens"),
-            output_tokens=_require_int(data.get("output_tokens", 0), "output_tokens"),
-            cached_input_tokens=_require_int(
-                data.get("cached_input_tokens", 0), "cached_input_tokens"
-            ),
-            cache_creation_tokens=_require_int(
-                data.get("cache_creation_tokens", 0), "cache_creation_tokens"
-            ),
-            reasoning_tokens=_require_int(data.get("reasoning_tokens", 0), "reasoning_tokens"),
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            cached_input_tokens=cached_tok,
+            cache_creation_tokens=create_tok,
+            reasoning_tokens=reason_tok,
         )
+
+
+_ZERO_USAGE = Usage()
 
 
 @dataclass(frozen=True)
@@ -390,9 +402,11 @@ class LLMCallSummary:
         return cls(
             provider=str(data.get("provider", "unknown")),
             model=None if raw_model is None else str(raw_model),
-            usage=Usage.from_dict({} if raw_usage is None else raw_usage),
+            usage=_ZERO_USAGE if raw_usage is None else Usage.from_dict(raw_usage),
             estimated_cost_usd=float(raw_cost),
-            tool_calls=tuple(ToolCall.from_dict(tc) for tc in raw_tool_calls),
+            tool_calls=tuple(ToolCall.from_dict(tc) for tc in raw_tool_calls)
+            if raw_tool_calls
+            else (),
             text=str(data.get("text", "")),
             thinking=str(data.get("thinking", "")),
             is_stream=bool(data.get("is_stream", False)),
