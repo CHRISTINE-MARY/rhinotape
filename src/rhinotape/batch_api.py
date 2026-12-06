@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import math
 from dataclasses import dataclass
@@ -94,11 +93,9 @@ def export_batch_requests(
 
     for cas in cassettes:
         for inter in cas.interactions:
-            if not isinstance(inter.request.body, dict):
+            req_body = inter.request.body
+            if not isinstance(req_body, dict):
                 continue
-            body_copy = copy.deepcopy(inter.request.body)
-            body_copy.pop("stream", None)
-            body_copy.pop("stream_options", None)
             cid = f"{custom_id_prefix}-{seq:05d}"
             seq += 1
 
@@ -107,19 +104,35 @@ def export_batch_requests(
                 sync_cost += raw_cost
 
             if norm_fmt == "openai":
+                if "stream" in req_body or "stream_options" in req_body:
+                    body_out: dict[str, Any] = {
+                        k: v for k, v in req_body.items() if k not in {"stream", "stream_options"}
+                    }
+                else:
+                    body_out = req_body
                 url_path = urlsplit(inter.request.url).path or "/v1/chat/completions"
                 record: dict[str, Any] = {
                     "custom_id": cid,
                     "method": inter.request.method.upper(),
                     "url": url_path,
-                    "body": body_copy,
+                    "body": body_out,
                 }
             else:
-                if "max_tokens" not in body_copy:
-                    body_copy["max_tokens"] = 1024
+                if (
+                    "stream" in req_body
+                    or "stream_options" in req_body
+                    or "max_tokens" not in req_body
+                ):
+                    body_out = {
+                        k: v for k, v in req_body.items() if k not in {"stream", "stream_options"}
+                    }
+                    if "max_tokens" not in body_out:
+                        body_out["max_tokens"] = 1024
+                else:
+                    body_out = req_body
                 record = {
                     "custom_id": cid,
-                    "params": body_copy,
+                    "params": body_out,
                 }
             out_lines.append(json.dumps(record, ensure_ascii=False))
 

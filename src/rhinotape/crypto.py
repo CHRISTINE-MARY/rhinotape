@@ -147,9 +147,10 @@ def _xor_sha256_ctr(enc_key: bytes, nonce: bytes, data: bytes) -> bytes:
     if n == 0:
         return b""
     num_blocks = (n + 31) // 32
+    prefix = enc_key + nonce
+    sha256 = hashlib.sha256
     keystream = b"".join(
-        hashlib.sha256(enc_key + nonce + idx.to_bytes(8, "big")).digest()
-        for idx in range(num_blocks)
+        sha256(prefix + idx.to_bytes(8, "big")).digest() for idx in range(num_blocks)
     )[:n]
     return (int.from_bytes(data, "big") ^ int.from_bytes(keystream, "big")).to_bytes(n, "big")
 

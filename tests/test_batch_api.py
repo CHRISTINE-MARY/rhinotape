@@ -147,3 +147,16 @@ def test_batch_cli_export_and_import(tmp_path: Path, capsys: pytest.CaptureFixtu
     )
     imp_out = json.loads(capsys.readouterr().out)
     assert imp_out["calls"] == 1
+
+
+def test_export_batch_preserves_source_body_without_mutation(tmp_path: Path) -> None:
+    cas = (
+        CassetteBuilder(tmp_path / "immut.tape.json")
+        .add_openai_chat("ping", reply="pong", stream=True)
+        .add_openai_chat("plain", reply="ok", stream=False)
+        .build()
+    )
+    export_batch_requests(cas, tmp_path / "oai.jsonl", fmt="openai")
+    export_batch_requests(cas, tmp_path / "anth.jsonl", fmt="anthropic")
+    assert cas.interactions[0].request.body["stream"] is True
+    assert "max_tokens" not in cas.interactions[1].request.body
