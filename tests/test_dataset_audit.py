@@ -270,3 +270,52 @@ def test_assistant_tool_call_followed_by_tool_result_is_valid_sft(tmp_path: Path
     rep = audit_dataset_hygiene(path)
     assert rep.passed is True
     assert rep.issues == []
+
+
+def test_prompt_echo_boundary_and_short_eval_contamination(tmp_path: Path) -> None:
+    sft_path = tmp_path / "echo_bounds.jsonl"
+    eval_path = tmp_path / "short_eval.jsonl"
+    # Exactly 90% ratio: 18 matching chars out of 20 each -> 2*18/40 = 0.90
+    p_exact_90 = "abcdefghijklmnopqrst"
+    t_exact_90 = "abcdefghijklmnopqrXY"
+    # Length-disparate long target where 2*min/(len_p+len_t) < 0.90 -> skipped in O(1)
+    p_short = "explain vector search indexing"
+    t_long = "Vector search indexes high-dimensional embeddings using HNSW graphs " * 8
+    _write_jsonl(
+        sft_path,
+        [
+            {
+                "messages": [
+                    {"role": "user", "content": p_exact_90},
+                    {"role": "assistant", "content": t_exact_90},
+                ]
+            },
+            {
+                "messages": [
+                    {"role": "user", "content": p_short},
+                    {"role": "assistant", "content": t_long},
+                ]
+            },
+            {
+                "messages": [
+                    {"role": "user", "content": "Short eval leak"},
+                    {"role": "assistant", "content": "A1"},
+                ]
+            },
+        ],
+    )
+    _write_jsonl(
+        eval_path,
+        [
+            {
+                "messages": [
+                    {"role": "user", "content": "Short eval leak"},
+                    {"role": "assistant", "content": "Ref"},
+                ]
+            }
+        ],
+    )
+    rep = audit_dataset_hygiene(sft_path, eval_target=eval_path, strict_contamination=True)
+    assert rep.passed is False
+    assert rep.contaminated_count == 1
+    assert [(i.record_index, i.rule_id) for i in rep.issues] == [(0, "DSA002"), (2, "DSA004")]
