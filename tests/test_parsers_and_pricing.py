@@ -298,6 +298,14 @@ def test_redact_stream_chunks_keeps_chunk_count_when_match_spans_chunks() -> Non
     assert redact_stream_chunks(contained, patterns) == ['{"a":"[REDACTED]"}\n', '{"a":"z"}\n']
 
 
+def test_resolve_model_price_opus_4_5_not_billed_as_opus_4() -> None:
+    # claude-opus-4-5 has its own rate; it must not longest-prefix match claude-opus-4 ($15/M).
+    price = resolve_model_price("claude-opus-4-5-20251101")
+    assert price is not None
+    assert price.input_per_million == 5.00
+    assert price.output_per_million == 25.00
+
+
 def test_resolve_model_price_builtin_exact_and_prefix() -> None:
     assert rhinotape.resolve_model_price is resolve_model_price
     assert _resolve_model_price is resolve_model_price

@@ -129,6 +129,9 @@ DEFAULT_PRICING: dict[str, ModelPrice] = {
     "claude-sonnet-4": ModelPrice(
         3.00, 15.00, cached_input_per_million=0.30, cache_write_per_million=3.75
     ),
+    "claude-opus-4-5": ModelPrice(
+        5.00, 25.00, cached_input_per_million=0.50, cache_write_per_million=6.25
+    ),
     "claude-opus-4": ModelPrice(
         15.00, 75.00, cached_input_per_million=1.50, cache_write_per_million=18.75
     ),
