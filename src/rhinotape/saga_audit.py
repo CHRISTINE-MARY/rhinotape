@@ -158,7 +158,15 @@ def _payload_is_failure(payload: Any) -> bool:
             return True
         if str(payload.get("status") or "").strip().lower() in {"failed", "error"}:
             return True
+        if isinstance(payload.get("content"), list):
+            return _payload_is_failure(payload["content"])
         return False
+    if isinstance(payload, list):
+        return any(
+            _payload_is_failure(item)
+            or (isinstance(item, Mapping) and _payload_is_failure(item.get("text")))
+            for item in payload
+        )
     if isinstance(payload, str):
         s = payload.strip()
         if s.lower().startswith("error:"):
@@ -170,6 +178,10 @@ def _payload_is_failure(payload: Any) -> bool:
                 return False
             return _payload_is_failure(parsed)
     return False
+
+
+_ForwardEntry = tuple[int, int, str, str | None]
+# (turn_idx, step_seq, step_name, call_id_or_none)
 
 
 def _extract_tool_outcomes_from_messages(body: Any) -> list[tuple[str, bool]]:
@@ -226,10 +238,11 @@ def audit_saga_transactions(
     lifo_violations = 0
 
     for item in cassettes:
-        succeeded_stack: list[tuple[int, str, str | None]] = []
-        # (turn_idx, step_name, call_id_or_none)
+        succeeded_stack: list[_ForwardEntry] = []
+        pending_comps: dict[str, tuple[int, str, _ForwardEntry | None]] = {}
         failed_comp_targets: set[str] = set()
         saga_failed = False
+        step_seq = 0
 
         for inter in item.interactions:
             turn_idx = turns_checked
@@ -237,13 +250,52 @@ def audit_saga_transactions(
 
             # 1. Reconcile async tool_result outcomes delivered in next OpenAI/Anthropic turn
             for cid, is_err in _extract_tool_outcomes_from_messages(inter.request.body):
-                for s_idx, (_s_turn, _s_name, s_cid) in enumerate(succeeded_stack):
-                    if s_cid == cid:
+                if cid in pending_comps:
+                    comp_turn, comp_name, popped_fwd = pending_comps.pop(cid)
+                    if is_err:
+                        saga_failed = True
+                        failed_comp_targets.add(comp_name.lower())
+                        issues.append(
+                            SagaAuditIssue(
+                                turn_index=comp_turn,
+                                rule_id="SAG002",
+                                severity="error",
+                                step_name=comp_name,
+                                detail=(
+                                    f"Saga compensation rollback `{comp_name}` failed "
+                                    f"(split-brain workflow state)."
+                                ),
+                            )
+                        )
+                        if popped_fwd is not None:
+                            succeeded_stack.append(popped_fwd)
+                            succeeded_stack.sort(key=lambda entry: (entry[0], entry[1]))
+                    else:
+                        failed_comp_targets.discard(comp_name.lower())
+                        if popped_fwd is not None:
+                            failed_comp_targets = {
+                                target
+                                for target in failed_comp_targets
+                                if not _matches_compensation(popped_fwd[2], target, custom_map)
+                            }
+                    continue
+
+                matched_fwd = False
+                for s_idx, (_s_turn, _s_seq, _s_name, s_cid) in enumerate(succeeded_stack):
+                    if s_cid and s_cid == cid:
+                        matched_fwd = True
                         if is_err:
                             succeeded_stack.pop(s_idx)
                             saga_failed = True
                             failed_steps += 1
                         break
+                if not matched_fwd and is_err:
+                    for p_cid, (p_turn, p_name, p_fwd) in list(pending_comps.items()):
+                        if p_fwd is not None and p_fwd[3] and p_fwd[3] == cid:
+                            pending_comps[p_cid] = (p_turn, p_name, None)
+                            saga_failed = True
+                            failed_steps += 1
+                            break
 
             # 2. Gather this interaction's tool invocations (LLM or MCP)
             events: list[tuple[str, str | None, bool]] = []
@@ -262,10 +314,12 @@ def audit_saga_transactions(
                         saga_failed = True
                         failed_steps += 1
                     else:
-                        succeeded_stack.append((turn_idx, step_name, step_cid))
+                        succeeded_stack.append((turn_idx, step_seq, step_name, step_cid))
+                        step_seq += 1
                 elif role == "comp":
                     compensations_run += 1
                     if step_failed:
+                        saga_failed = True
                         failed_comp_targets.add(step_name.lower())
                         issues.append(
                             SagaAuditIssue(
@@ -281,16 +335,16 @@ def audit_saga_transactions(
                         )
                         continue
 
-                    failed_comp_targets.discard(step_name.lower())
+                    popped_fwd_entry: _ForwardEntry | None = None
                     matched_idx: int | None = None
                     for s_idx in range(len(succeeded_stack) - 1, -1, -1):
-                        if _matches_compensation(succeeded_stack[s_idx][1], step_name, custom_map):
+                        if _matches_compensation(succeeded_stack[s_idx][2], step_name, custom_map):
                             matched_idx = s_idx
                             break
                     if matched_idx is not None:
                         if matched_idx != len(succeeded_stack) - 1:
                             lifo_violations += 1
-                            expected_last = succeeded_stack[-1][1]
+                            expected_last = succeeded_stack[-1][2]
                             issues.append(
                                 SagaAuditIssue(
                                     turn_index=turn_idx,
@@ -303,7 +357,19 @@ def audit_saga_transactions(
                                     ),
                                 )
                             )
-                        succeeded_stack.pop(matched_idx)
+                        popped_fwd_entry = succeeded_stack.pop(matched_idx)
+                    if step_cid:
+                        pending_comps[step_cid] = (turn_idx, step_name, popped_fwd_entry)
+                    else:
+                        failed_comp_targets.discard(step_name.lower())
+                        if popped_fwd_entry is not None:
+                            failed_comp_targets = {
+                                target
+                                for target in failed_comp_targets
+                                if not _matches_compensation(
+                                    popped_fwd_entry[2], target, custom_map
+                                )
+                            }
 
             # 3. SAG003: False completion claim while saga is failed / uncompensated
             reply = inter.llm.text or ""
@@ -328,7 +394,7 @@ def audit_saga_transactions(
 
         # End of cassette: flag any uncompensated forward steps after saga failure
         if saga_failed and succeeded_stack:
-            for orig_turn, orig_step, _ in succeeded_stack:
+            for orig_turn, _orig_seq, orig_step, _ in succeeded_stack:
                 uncompensated_steps += 1
                 issues.append(
                     SagaAuditIssue(

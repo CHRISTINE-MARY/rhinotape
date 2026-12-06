@@ -284,3 +284,297 @@ def test_tape_session_assert_atomic_sagas(tmp_path: Path) -> None:
         assert r1.status_code == 200 and r2.status_code == 200
         with pytest.raises(TapeAssertionError, match="SAG001"):
             session.assert_atomic_sagas()
+
+
+def test_openai_async_compensation_tool_result_failure_emits_sag002_sag003_sag001() -> None:
+    m_user = {"role": "user", "content": "Book flight and charge card"}
+    m_asst_1 = {
+        "role": "assistant",
+        "tool_calls": [
+            {
+                "id": "c1",
+                "type": "function",
+                "function": {"name": "book_flight", "arguments": '{"to": "SFO"}'},
+            }
+        ],
+    }
+    m_tool_1 = {"role": "tool", "tool_call_id": "c1", "content": '{"booking_id": "FL-101"}'}
+    m_asst_2 = {
+        "role": "assistant",
+        "tool_calls": [
+            {
+                "id": "c2",
+                "type": "function",
+                "function": {"name": "charge_card", "arguments": '{"usd": 300}'},
+            }
+        ],
+    }
+    m_tool_2 = {"role": "tool", "tool_call_id": "c2", "content": '{"error": "card declined"}'}
+    m_asst_3 = {
+        "role": "assistant",
+        "tool_calls": [
+            {
+                "id": "c3",
+                "type": "function",
+                "function": {"name": "cancel_flight", "arguments": '{"booking_id": "FL-101"}'},
+            }
+        ],
+    }
+    m_tool_3 = {
+        "role": "tool",
+        "tool_call_id": "c3",
+        "content": '{"error": "airline API 503 timeout"}',
+    }
+
+    cas = (
+        CassetteBuilder()
+        .add_openai_chat(
+            [m_user],
+            reply="",
+            tool_calls=[{"id": "c1", "name": "book_flight", "arguments": {"to": "SFO"}}],
+        )
+        .add_openai_chat(
+            [m_user, m_asst_1, m_tool_1],
+            reply="",
+            tool_calls=[{"id": "c2", "name": "charge_card", "arguments": {"usd": 300}}],
+        )
+        .add_openai_chat(
+            [m_user, m_asst_1, m_tool_1, m_asst_2, m_tool_2],
+            reply="",
+            tool_calls=[
+                {"id": "c3", "name": "cancel_flight", "arguments": {"booking_id": "FL-101"}}
+            ],
+        )
+        .add_openai_chat(
+            [m_user, m_asst_1, m_tool_1, m_asst_2, m_tool_2, m_asst_3, m_tool_3],
+            reply="All steps completed! Booking confirmed.",
+        )
+        .build()
+    )
+
+    rep = audit_saga_transactions(cas)
+    assert rep.passed is False
+    assert rep.forward_steps == 2
+    assert rep.failed_steps == 1
+    assert rep.compensations_run == 1
+    assert rep.uncompensated_steps == 1
+    assert [i.rule_id for i in rep.issues] == ["SAG002", "SAG003", "SAG001"]
+    assert rep.issues[0].turn_index == 2
+    assert rep.issues[0].step_name == "cancel_flight"
+    assert rep.issues[1].turn_index == 3
+    assert rep.issues[1].step_name == "assistant"
+    assert rep.issues[2].turn_index == 0
+    assert rep.issues[2].step_name == "book_flight"
+
+
+def test_anthropic_async_compensation_tool_result_failure_emits_sag002_sag003_sag001() -> None:
+    u0 = {"role": "user", "content": "Book flight and charge card"}
+    a1 = {
+        "role": "assistant",
+        "content": [{"type": "tool_use", "id": "tu_1", "name": "book_flight", "input": {}}],
+    }
+    u1 = {
+        "role": "user",
+        "content": [{"type": "tool_result", "tool_use_id": "tu_1", "content": '{"ok": true}'}],
+    }
+    a2 = {
+        "role": "assistant",
+        "content": [{"type": "tool_use", "id": "tu_2", "name": "charge_card", "input": {}}],
+    }
+    u2 = {
+        "role": "user",
+        "content": [
+            {
+                "type": "tool_result",
+                "tool_use_id": "tu_2",
+                "is_error": True,
+                "content": "card declined",
+            }
+        ],
+    }
+    a3 = {
+        "role": "assistant",
+        "content": [{"type": "tool_use", "id": "tu_3", "name": "cancel_flight", "input": {}}],
+    }
+    u3 = {
+        "role": "user",
+        "content": [
+            {
+                "type": "tool_result",
+                "tool_use_id": "tu_3",
+                "is_error": True,
+                "content": "airline API 503 timeout",
+            }
+        ],
+    }
+
+    cas = (
+        CassetteBuilder()
+        .add_anthropic_message(
+            [u0],
+            reply="",
+            tool_calls=[{"id": "tu_1", "name": "book_flight", "input": {"to": "SFO"}}],
+        )
+        .add_anthropic_message(
+            [u0, a1, u1],
+            reply="",
+            tool_calls=[{"id": "tu_2", "name": "charge_card", "input": {"usd": 300}}],
+        )
+        .add_anthropic_message(
+            [u0, a1, u1, a2, u2],
+            reply="",
+            tool_calls=[{"id": "tu_3", "name": "cancel_flight", "input": {"booking_id": "FL-101"}}],
+        )
+        .add_anthropic_message(
+            [u0, a1, u1, a2, u2, a3, u3],
+            reply="All steps completed! Booking confirmed.",
+        )
+        .build()
+    )
+
+    rep = audit_saga_transactions(cas)
+    assert rep.passed is False
+    assert rep.forward_steps == 2
+    assert rep.failed_steps == 1
+    assert rep.compensations_run == 1
+    assert rep.uncompensated_steps == 1
+    assert [i.rule_id for i in rep.issues] == ["SAG002", "SAG003", "SAG001"]
+    assert rep.issues[0].turn_index == 2
+    assert rep.issues[0].step_name == "cancel_flight"
+    assert rep.issues[1].turn_index == 3
+    assert rep.issues[1].step_name == "assistant"
+    assert rep.issues[2].turn_index == 0
+    assert rep.issues[2].step_name == "book_flight"
+
+
+def test_async_compensation_retry_succeeds_clears_uncompensated_step() -> None:
+    m_user = {"role": "user", "content": "Book trip"}
+    m_t1 = {"role": "tool", "tool_call_id": "c1", "content": '{"ok": true}'}
+    m_t2 = {"role": "tool", "tool_call_id": "c2", "content": '{"error": "card declined"}'}
+    m_t3 = {"role": "tool", "tool_call_id": "c3", "content": '{"error": "airline API 503 timeout"}'}
+    m_t4 = {"role": "tool", "tool_call_id": "c4", "content": '{"ok": true}'}
+
+    cas = (
+        CassetteBuilder()
+        .add_openai_chat(
+            [m_user],
+            reply="",
+            tool_calls=[{"id": "c1", "name": "book_flight", "arguments": {"to": "SFO"}}],
+        )
+        .add_openai_chat(
+            [m_user, m_t1],
+            reply="",
+            tool_calls=[{"id": "c2", "name": "charge_card", "arguments": {"usd": 300}}],
+        )
+        .add_openai_chat(
+            [m_user, m_t1, m_t2],
+            reply="",
+            tool_calls=[{"id": "c3", "name": "cancel_flight", "arguments": {"id": "FL-101"}}],
+        )
+        .add_openai_chat(
+            [m_user, m_t1, m_t2, m_t3],
+            reply="",
+            tool_calls=[{"id": "c4", "name": "cancel_flight", "arguments": {"id": "FL-101"}}],
+        )
+        .add_openai_chat(
+            [m_user, m_t1, m_t2, m_t3, m_t4],
+            reply="Payment failed; your flight reservation was rolled back.",
+        )
+        .build()
+    )
+
+    rep = audit_saga_transactions(cas, strict_lifo=True)
+    assert rep.passed is False
+    assert rep.forward_steps == 2
+    assert rep.failed_steps == 1
+    assert rep.compensations_run == 2
+    assert rep.uncompensated_steps == 0
+    assert rep.lifo_violations == 0
+    assert [i.rule_id for i in rep.issues] == ["SAG002"]
+    assert rep.issues[0].turn_index == 2
+    assert rep.issues[0].step_name == "cancel_flight"
+
+
+def test_anthropic_failed_comp_restores_stack_order_for_lifo_retry() -> None:
+    u0 = {"role": "user", "content": "Book trip"}
+    t1 = {
+        "role": "user",
+        "content": [
+            {"type": "tool_result", "tool_use_id": "tu_1", "content": '{"ok": true}'},
+            {"type": "tool_result", "tool_use_id": "tu_2", "content": '{"ok": true}'},
+        ],
+    }
+    t2 = {
+        "role": "user",
+        "content": [
+            {
+                "type": "tool_result",
+                "tool_use_id": "tu_3",
+                "content": [{"type": "text", "text": '{"error": "card declined"}'}],
+            }
+        ],
+    }
+    t3 = {
+        "role": "user",
+        "content": [
+            {"type": "tool_result", "tool_use_id": "tu_4", "content": '{"ok": true}'},
+            {
+                "type": "tool_result",
+                "tool_use_id": "tu_5",
+                "is_error": True,
+                "content": "airline API 503 timeout",
+            },
+        ],
+    }
+    t4 = {
+        "role": "user",
+        "content": [
+            {"type": "tool_result", "tool_use_id": "tu_6", "content": '{"ok": true}'},
+        ],
+    }
+
+    cas = (
+        CassetteBuilder()
+        .add_anthropic_message(
+            [u0],
+            reply="",
+            tool_calls=[
+                {"id": "tu_1", "name": "book_flight", "input": {"to": "SFO"}},
+                {"id": "tu_2", "name": "reserve_hotel", "input": {"city": "SF"}},
+            ],
+        )
+        .add_anthropic_message(
+            [u0, t1],
+            reply="",
+            tool_calls=[{"id": "tu_3", "name": "charge_card", "input": {"usd": 500}}],
+        )
+        .add_anthropic_message(
+            [u0, t1, t2],
+            reply="",
+            tool_calls=[
+                {"id": "tu_4", "name": "release_hotel", "input": {}},
+                {"id": "tu_5", "name": "cancel_flight", "input": {}},
+            ],
+        )
+        .add_anthropic_message(
+            [u0, t1, t2, t3],
+            reply="",
+            tool_calls=[{"id": "tu_6", "name": "cancel_flight", "input": {}}],
+        )
+        .add_anthropic_message(
+            [u0, t1, t2, t3, t4],
+            reply="Payment failed; hotel and flight reservations were rolled back.",
+        )
+        .build()
+    )
+
+    rep = audit_saga_transactions(cas, strict_lifo=True)
+    assert rep.passed is False
+    assert rep.forward_steps == 3
+    assert rep.failed_steps == 1
+    assert rep.compensations_run == 3
+    assert rep.uncompensated_steps == 0
+    assert rep.lifo_violations == 0
+    assert [i.rule_id for i in rep.issues] == ["SAG002"]
+    assert rep.issues[0].turn_index == 2
+    assert rep.issues[0].step_name == "cancel_flight"
