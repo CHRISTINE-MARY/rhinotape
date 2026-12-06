@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import re
 from collections import defaultdict
 from collections.abc import Mapping
@@ -187,21 +188,18 @@ def _extract_prefix_sections(body: Mapping[str, Any]) -> tuple[list[Any], str, l
 
 
 def _common_prefix_len(a: str, b: str) -> int:
-    limit = min(len(a), len(b))
-    idx = 0
-    while idx < limit and a[idx] == b[idx]:
-        idx += 1
-    return idx
+    return len(os.path.commonprefix((a, b)))
 
 
 def _classify_volatile_window(a: str, b: str, offset: int) -> str:
     win_a = a[max(0, offset - 20) : offset + 60]
     win_b = b[max(0, offset - 20) : offset + 60]
     combined = win_a + "\n" + win_b
-    if _ISO_TS_RE.search(combined):
-        return "timestamp"
-    if _UUID_RE.search(combined):
-        return "uuid"
+    if "-" in combined:
+        if _ISO_TS_RE.search(combined):
+            return "timestamp"
+        if _UUID_RE.search(combined):
+            return "uuid"
     if _NONCE_RE.search(combined):
         return "nonce"
     return "prompt_mutation"
@@ -249,8 +247,8 @@ def analyze_prefix_cache(
 
     turn_global_idx = 0
     for item in cassettes:
-        grouped: dict[tuple[str, str], list[tuple[int, list[Any], str, list[str]]]] = defaultdict(
-            list
+        grouped: dict[tuple[str, str], list[tuple[int, list[Any], str, list[str], str]]] = (
+            defaultdict(list)
         )
 
         for inter in item.interactions:
@@ -265,18 +263,17 @@ def analyze_prefix_cache(
             body = inter.request.body
             if isinstance(body, Mapping):
                 tools, sys_text, hist = _extract_prefix_sections(body)
+                full_text = _full_prefix_text(tools, sys_text, hist)
                 key = (summary.provider, summary.model or "")
-                grouped[key].append((turn_global_idx, tools, sys_text, hist))
+                grouped[key].append((turn_global_idx, tools, sys_text, hist, full_text))
             turn_global_idx += 1
 
         for turns in grouped.values():
             for pair_i in range(1, len(turns)):
-                prev_idx, prev_tools, prev_sys, prev_hist = turns[pair_i - 1]
-                curr_idx, curr_tools, curr_sys, curr_hist = turns[pair_i]
+                prev_idx, prev_tools, prev_sys, prev_hist, prev_full = turns[pair_i - 1]
+                curr_idx, curr_tools, curr_sys, curr_hist, curr_full = turns[pair_i]
                 comparable_pairs += 1
 
-                prev_full = _full_prefix_text(prev_tools, prev_sys, prev_hist)
-                curr_full = _full_prefix_text(curr_tools, curr_sys, curr_hist)
                 shared_chars = _common_prefix_len(prev_full, curr_full)
                 pair_ratios.append(shared_chars / max(len(prev_full), 1))
 

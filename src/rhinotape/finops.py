@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import json
 import math
 import os
@@ -172,11 +173,7 @@ def _canonical_prompt_prefix_blob(inter: Interaction) -> str:
 
 
 def _shared_prefix_len(a: str, b: str) -> int:
-    limit = min(len(a), len(b))
-    idx = 0
-    while idx < limit and a[idx] == b[idx]:
-        idx += 1
-    return idx
+    return len(os.path.commonprefix((a, b)))
 
 
 def _cache_recommendation(provider: str) -> str:
@@ -256,11 +253,16 @@ def analyze_finops(
                 continue
             group_key = (provider, model_name)
             prior_blobs = seen_prefixes_by_group[group_key]
-            best_shared_chars = max(
-                (_shared_prefix_len(prev, blob) for prev in prior_blobs),
-                default=0,
-            )
-            prior_blobs.append(blob)
+            ins = bisect.bisect_left(prior_blobs, blob)
+            best_shared_chars = 0
+            if ins > 0:
+                best_shared_chars = _shared_prefix_len(prior_blobs[ins - 1], blob)
+            if ins < len(prior_blobs):
+                right_shared = _shared_prefix_len(prior_blobs[ins], blob)
+                if right_shared > best_shared_chars:
+                    best_shared_chars = right_shared
+            if ins == len(prior_blobs) or prior_blobs[ins] != blob:
+                prior_blobs.insert(ins, blob)
             if best_shared_chars <= 0:
                 continue
 
