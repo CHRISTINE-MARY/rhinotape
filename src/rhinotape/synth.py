@@ -131,29 +131,44 @@ def _synth_node(
 
     if chosen_type in {"integer", "number"}:
         is_int = chosen_type == "integer"
+        step = 1.0 if is_int else 0.25
         lo = -1000.0
         hi = 1000.0
-        if "minimum" in schema and isinstance(schema["minimum"], (int, float)):
-            lo = float(schema["minimum"])
+        has_min = False
+        raw_min = schema.get("minimum")
+        if isinstance(raw_min, (int, float)) and not isinstance(raw_min, bool):
+            lo = float(raw_min)
+            has_min = True
         if "exclusiveMinimum" in schema:
             ex_lo = schema["exclusiveMinimum"]
-            if isinstance(ex_lo, (int, float)) and not isinstance(ex_lo, bool):
-                lo = max(lo, float(ex_lo) + (1.0 if is_int else 0.25))
-        if "maximum" in schema and isinstance(schema["maximum"], (int, float)):
-            hi = min(hi, float(schema["maximum"]))
+            if ex_lo is True and has_min:
+                lo = max(lo, float(raw_min) + step)  # type: ignore[arg-type]
+            elif isinstance(ex_lo, (int, float)) and not isinstance(ex_lo, bool):
+                lo = max(lo, float(ex_lo) + step)
+                has_min = True
+        has_max = False
+        raw_max = schema.get("maximum")
+        if isinstance(raw_max, (int, float)) and not isinstance(raw_max, bool):
+            hi = min(hi, float(raw_max))
+            has_max = True
         if "exclusiveMaximum" in schema:
             ex_hi = schema["exclusiveMaximum"]
-            if isinstance(ex_hi, (int, float)) and not isinstance(ex_hi, bool):
-                hi = min(hi, float(ex_hi) - (1.0 if is_int else 0.25))
+            if ex_hi is True and has_max:
+                hi = min(hi, float(raw_max) - step)  # type: ignore[arg-type]
+            elif isinstance(ex_hi, (int, float)) and not isinstance(ex_hi, bool):
+                hi = min(hi, float(ex_hi) - step)
         if hi < lo:
             hi = lo + (10.0 if is_int else 1.0)
-        lo = max(lo, 1.0) if ("minimum" not in schema and "exclusiveMinimum" not in schema) else lo
+        lo = max(lo, 1.0) if not has_min else lo
+        mult = schema.get("multipleOf")
         if is_int:
             val_i = rng.randint(math.ceil(lo), math.floor(max(lo, hi)))
-            mult = schema.get("multipleOf")
-            if isinstance(mult, int) and mult > 1:
+            if isinstance(mult, int) and not isinstance(mult, bool) and mult > 1:
                 val_i = ((math.ceil(lo) + mult - 1) // mult) * mult
             return val_i
+        if isinstance(mult, (int, float)) and not isinstance(mult, bool) and mult > 0:
+            ticks = math.ceil(lo / float(mult))
+            return round(ticks * float(mult), 8)
         val_f = round(rng.uniform(lo, min(hi, lo + 100.0)), 2)
         return val_f
 
@@ -173,8 +188,16 @@ def _synth_node(
             s_val = f"192.0.2.{rng.randint(1, 254)}"
         else:
             s_val = f"sample_{rng.randint(100, 999)}"
-        min_l = int(schema["minLength"]) if isinstance(schema.get("minLength"), int) else 0
-        max_l = int(schema["maxLength"]) if isinstance(schema.get("maxLength"), int) else None
+        raw_min_l = schema.get("minLength")
+        min_l = (
+            int(raw_min_l) if isinstance(raw_min_l, int) and not isinstance(raw_min_l, bool) else 0
+        )
+        raw_max_l = schema.get("maxLength")
+        max_l = (
+            int(raw_max_l)
+            if isinstance(raw_max_l, int) and not isinstance(raw_max_l, bool)
+            else None
+        )
         if len(s_val) < min_l:
             s_val = s_val + ("x" * (min_l - len(s_val)))
         if max_l is not None and len(s_val) > max_l:
@@ -183,21 +206,52 @@ def _synth_node(
 
     if chosen_type == "array":
         raw_min_i = schema.get("minItems")
-        min_i = int(raw_min_i) if isinstance(raw_min_i, int) else 1
+        min_i = (
+            int(raw_min_i)
+            if isinstance(raw_min_i, int) and not isinstance(raw_min_i, bool)
+            else None
+        )
         raw_max_i = schema.get("maxItems")
-        max_i = int(raw_max_i) if isinstance(raw_max_i, int) else max(2, min_i)
-        count = min(max_i, max(min_i, 1))
+        max_i = (
+            int(raw_max_i)
+            if isinstance(raw_max_i, int) and not isinstance(raw_max_i, bool)
+            else None
+        )
+        prefix_items = schema.get("prefixItems")
+        if isinstance(prefix_items, list):
+            tail_sch = schema.get("items", False)
+            eff_min = len(prefix_items) if min_i is None else min_i
+            eff_max = max(len(prefix_items), eff_min) if max_i is None else max_i
+            target_len = min(eff_max, max(eff_min, len(prefix_items)))
+            arr_out: list[Any] = []
+            for idx in range(target_len):
+                if idx < len(prefix_items):
+                    elem_sch = prefix_items[idx]
+                elif tail_sch is False or tail_sch is None:
+                    break
+                else:
+                    elem_sch = tail_sch
+                arr_out.append(_synth_node(elem_sch, root, rng, depth + 1, active_refs))
+            return arr_out
+
+        eff_min_std = 1 if min_i is None else min_i
+        eff_max_std = max(2, eff_min_std) if max_i is None else max_i
+        count = min(eff_max_std, max(eff_min_std, 0 if max_i == 0 else 1))
         items_sch = schema.get("items", {"type": "string"})
         if isinstance(items_sch, list):
+            tuple_len = min(eff_max_std, max(count, len(items_sch) if eff_min_std > 0 else 0))
+            tail_add = schema.get("additionalItems", {"type": "string"})
             return [
                 _synth_node(
-                    items_sch[min(i, len(items_sch) - 1)],
+                    items_sch[i]
+                    if i < len(items_sch)
+                    else ({"type": "string"} if tail_add is True else tail_add),
                     root,
                     rng,
                     depth + 1,
                     active_refs,
                 )
-                for i in range(max(count, len(items_sch) if min_i > 0 else 0))
+                for i in range(tuple_len)
             ]
         return [_synth_node(items_sch, root, rng, depth + 1, active_refs) for _ in range(count)]
 
