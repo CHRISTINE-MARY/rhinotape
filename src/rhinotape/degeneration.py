@@ -100,12 +100,15 @@ def _resolve_cassettes(
 def _latest_user_prompt(body: Any) -> str:
     if not isinstance(body, Mapping):
         return ""
+    # Providers use different containers for the conversation history.
     for key in ("messages", "contents", "input"):
         msgs = body.get(key)
         if not isinstance(msgs, list):
             continue
+        # Compare the most recent user turn, ignoring assistant and model turns.
         for msg in reversed(msgs):
             if isinstance(msg, Mapping) and str(msg.get("role") or "").lower() == "user":
+                # Gemini uses parts; Chat and Responses use content.
                 content = msg.get("content", msg.get("parts"))
                 if isinstance(content, str):
                     return content.strip()
@@ -234,6 +237,7 @@ def audit_degeneration(
 
             # Structured examples and URLs commonly repeat syntax without a prose loop.
             prose_only = _URL_RE.sub(" ", _CODE_FENCE_RE.sub(" ", reply))
+            # Use the same prose for n-grams, clauses, diversity, and gibberish.
             words = [w.lower() for w in _WORD_RE.findall(prose_only)]
 
             # DGN001: N-gram / clause repetition loop or lexical diversity collapse

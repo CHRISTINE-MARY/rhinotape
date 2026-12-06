@@ -116,6 +116,7 @@ def _inspect_sse_framing(chunks: Sequence[str]) -> tuple[int, bool]:
     saw_anthropic_stop = False
     saw_gemini_finish = False
     saw_ollama_done = False
+    # Track each protocol separately so another provider's marker cannot mask truncation.
     saw_responses_event = False
     saw_responses_end = False
     saw_cohere_event = False
@@ -129,6 +130,7 @@ def _inspect_sse_framing(chunks: Sequence[str]) -> tuple[int, bool]:
             low = line.lower()
             if low.startswith("event:"):
                 ev_name = line[6:].strip()
+                # SSE event names may identify the protocol even without a JSON type.
                 if ev_name.startswith("response."):
                     saw_responses_event = True
                     saw_responses_end |= ev_name in {
@@ -177,6 +179,7 @@ def _inspect_sse_framing(chunks: Sequence[str]) -> tuple[int, bool]:
             if not isinstance(obj, dict):
                 continue
             ev_type = obj.get("type")
+            # Some streams identify events only in the JSON payload.
             if isinstance(ev_type, str) and ev_type.startswith("response."):
                 saw_responses_event = True
                 saw_responses_end |= ev_type in {

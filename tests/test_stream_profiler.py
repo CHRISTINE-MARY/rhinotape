@@ -129,6 +129,7 @@ def test_stream_profile_cli_json_and_strict(
     assert "profile_streams" in rhinotape.__all__
 
 
+# Builder fixtures exercise the public profiler with complete and truncated streams.
 @pytest.mark.parametrize("method", ["add_openai_responses", "add_cohere_chat"])
 def test_provider_stream_completion_and_truncation(method: str) -> None:
     builder = CassetteBuilder()
@@ -151,6 +152,7 @@ def test_provider_stream_completion_and_truncation(method: str) -> None:
 )
 @pytest.mark.parametrize("form", ["event", "data"])
 def test_terminal_event_forms(event: str, form: str) -> None:
+    # A terminal event can be carried by the SSE name or by its JSON type.
     from rhinotape.stream_profile import _inspect_sse_framing
 
     frame = f"event: {event}\n\n" if form == "event" else f'data: {{"type":"{event}"}}\n\n'
@@ -186,6 +188,7 @@ def test_terminal_events_distinguish_complete_and_truncated_streams(
 
 
 def test_terminal_event_does_not_hide_malformed_frame() -> None:
+    # A clean end marker must not conceal a malformed earlier frame.
     from rhinotape.stream_profile import _inspect_sse_framing
 
     assert _inspect_sse_framing(

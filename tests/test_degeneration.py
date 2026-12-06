@@ -196,6 +196,7 @@ def test_tape_session_assert_no_degeneration(tmp_path: Path) -> None:
 
 
 def test_dgn001_ignores_repeated_code_but_detects_prose() -> None:
+    # Repeated schema fields are valid, while repeated prose still triggers DGN001.
     code = "```json\n" + ('{"type": "string", "description": "field"},\n' * 8) + "```"
     cas = (
         CassetteBuilder()
@@ -209,6 +210,7 @@ def test_dgn001_ignores_repeated_code_but_detects_prose() -> None:
 
 @pytest.mark.parametrize("method", ["add_gemini_generate", "add_openai_responses"])
 def test_dgn004_same_and_different_provider_prompts(method: str) -> None:
+    # Deterministic answers are fine for repeated prompts, but stale for a new one.
     reply = "ACID stands for Atomicity, Consistency, Isolation, and Durability."
     builder = CassetteBuilder()
     for prompt in ["Explain ACID", "Explain ACID", "Explain ACID", "Explain something else"]:
@@ -245,10 +247,12 @@ def test_dgn004_same_and_different_provider_prompts(method: str) -> None:
 def test_dgn004_extracts_latest_multipart_user_prompt(body: dict[str, object]) -> None:
     from rhinotape.degeneration import _latest_user_prompt
 
+    # The last user message can consist of multiple text parts.
     assert _latest_user_prompt(body) == "latest question"
 
 
 def test_dgn004_short_repeated_answer_with_distinct_prompts() -> None:
+    # Short repeated answers still trigger the three-turn threshold for distinct prompts.
     answer = "The requested operation is complete."
     cas = (
         CassetteBuilder()
@@ -262,6 +266,7 @@ def test_dgn004_short_repeated_answer_with_distinct_prompts() -> None:
 
 
 def test_dgn001_ignores_repeated_urls() -> None:
+    # Repeated URLs are references, not repeated prose.
     reply = "References: " + "https://example.org/a/repeated/path/to/document " * 5
     cas = CassetteBuilder().add_openai_chat("References", reply=reply).build()
     assert not any(i.rule_id == "DGN001" for i in audit_degeneration(cas).issues)
