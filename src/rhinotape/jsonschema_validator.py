@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import re
@@ -216,7 +217,7 @@ def _canonical_json_key(value: Any) -> str:
             return f"num:{int(value)}"
         return f"num:{value!r}"
     if isinstance(value, str):
-        return f"str:{value}"
+        return f"str:{json.dumps(value)}"
     if isinstance(value, list):
         return "[" + ",".join(_canonical_json_key(v) for v in value) + "]"
     if isinstance(value, dict):
@@ -225,13 +226,18 @@ def _canonical_json_key(value: Any) -> str:
     return f"other:{value!r}"
 
 
+@functools.lru_cache(maxsize=256)
+def _compile_cached_regex(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern)
+
+
 def _compile_schema_regex(pattern: str) -> re.Pattern[str]:
     if not isinstance(pattern, str) or len(pattern) > _MAX_SCHEMA_BYTES:
         raise ValueError("JSON schema regex pattern is invalid or empty.")
     if len(pattern) > _MAX_PATTERN_LEN:
         raise ValueError(f"JSON schema regex pattern exceeds {_MAX_PATTERN_LEN} characters.")
     try:
-        return re.compile(pattern)
+        return _compile_cached_regex(pattern)
     except re.error as exc:
         raise ValueError(f"Invalid regex pattern in JSON schema {pattern!r}: {exc}") from exc
 
@@ -576,9 +582,16 @@ def _validate_node(
                 seen_keys.add(ck)
 
         prefix_items = schema.get("prefixItems")
-        prefix_len = len(prefix_items) if isinstance(prefix_items, list) else 0
-        if isinstance(prefix_items, list):
-            for idx, sub in enumerate(prefix_items):
+        items_schema = schema.get("items")
+        # Support both Draft 2020-12 `prefixItems` and Draft-07 tuple `items: [...]`
+        tuple_schemas: list[Any] | None = (
+            prefix_items
+            if isinstance(prefix_items, list)
+            else (items_schema if isinstance(items_schema, list) else None)
+        )
+        prefix_len = len(tuple_schemas) if tuple_schemas is not None else 0
+        if tuple_schemas is not None:
+            for idx, sub in enumerate(tuple_schemas):
                 if idx < len(instance):
                     issues.extend(
                         _validate_node(
@@ -593,13 +606,31 @@ def _validate_node(
                         )
                     )
 
-        items_schema = schema.get("items")
-        if isinstance(items_schema, (dict, bool)):
+        tail_schema: Any = None
+        if isinstance(prefix_items, list) and isinstance(items_schema, (dict, bool)):
+            tail_schema = items_schema
+        elif isinstance(items_schema, list):
+            additional_items = schema.get("additionalItems", True)
+            if isinstance(additional_items, (dict, bool)):
+                tail_schema = additional_items
+        elif isinstance(items_schema, (dict, bool)):
+            tail_schema = items_schema
+
+        if tail_schema is False:
+            for idx in range(prefix_len, len(instance)):
+                issues.append(
+                    SchemaValidationIssue(
+                        path=f"{path}[{idx}]",
+                        keyword=("additionalItems" if isinstance(items_schema, list) else "items"),
+                        message=f"Additional array item at index {idx} is not allowed.",
+                    )
+                )
+        elif isinstance(tail_schema, dict):
             for idx in range(prefix_len, len(instance)):
                 issues.extend(
                     _validate_node(
                         instance[idx],
-                        items_schema,
+                        tail_schema,
                         root_schema=root_schema,
                         path=f"{path}[{idx}]",
                         depth=depth + 1,
