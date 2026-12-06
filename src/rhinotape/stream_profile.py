@@ -214,6 +214,8 @@ def _inspect_sse_framing(chunks: Sequence[str]) -> tuple[int, bool]:
             if obj.get("done") is True:
                 saw_ollama_done = True
 
+    # Failed and incomplete Responses events also terminate the transport cleanly;
+    # the profiler checks framing, not whether the model response succeeded.
     if saw_responses_event:
         missing_term = not saw_responses_end
     elif saw_cohere_event:

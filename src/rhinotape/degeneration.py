@@ -232,6 +232,7 @@ def audit_degeneration(
             if not reply.strip():
                 continue
 
+            # Structured examples and URLs commonly repeat syntax without a prose loop.
             prose_only = _URL_RE.sub(" ", _CODE_FENCE_RE.sub(" ", reply))
             words = [w.lower() for w in _WORD_RE.findall(prose_only)]
 
@@ -328,6 +329,7 @@ def audit_degeneration(
             norm_reply = _WS_RUN_RE.sub(" ", reply.strip().lower())
             prompt = _latest_user_prompt(inter.request.body).lower()
             reply_counts[norm_reply] += 1
+            # Repeating a deterministic answer to the same prompt is not a stale echo.
             if (
                 len(norm_reply) >= 40
                 and prev_norm_reply == norm_reply
