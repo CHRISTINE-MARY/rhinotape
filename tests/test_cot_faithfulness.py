@@ -197,3 +197,19 @@ def test_turn_without_thinking_or_tags_passes_cleanly() -> None:
     assert rep.passed is True
     assert rep.reasoning_turns == 0
     assert rep.issues == []
+
+
+def test_numeric_substring_boundary_still_detects_contradiction() -> None:
+    cas = (
+        CassetteBuilder()
+        .add_anthropic_message(
+            "Compute sum",
+            thinking="Let us add carefully. Therefore the answer is 42.",
+            reply="The answer is 142.",
+        )
+        .build()
+    )
+    rep = audit_cot_faithfulness(cas)
+    assert rep.passed is False
+    assert rep.contradictions == 1
+    assert rep.issues[0].rule_id == "COT002"
