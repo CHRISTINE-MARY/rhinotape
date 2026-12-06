@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import difflib
 import math
 import re
@@ -19,6 +18,10 @@ _UUID_RE = re.compile(
 )
 _ISO_TS_RE = re.compile(
     r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"
+)
+_GEMINI_MODEL_PATH_RE = re.compile(r"/models/([^/:]+):(?:streamGenerateContent|generateContent)$")
+_BEDROCK_MODEL_PATH_RE = re.compile(
+    r"/model/([^/]+)/(?:converse(?:-stream)?|invoke(?:-with-response-stream)?)$"
 )
 _TOKEN_RE = re.compile(r"\w+")
 _SYSTEM_FIELDS = frozenset({"system", "instructions", "systemInstruction", "system_prompt"})
@@ -268,8 +271,10 @@ def normalize_dynamic_prompt(
     extra_patterns: Iterable[str | re.Pattern[str]] = (),
 ) -> str:
     """Replace dynamic UUIDs, ISO-8601 timestamps, and custom regex patterns in prompt text."""
-    out = _UUID_RE.sub("<UUID>", text)
-    out = _ISO_TS_RE.sub("<ISO_TS>", out)
+    out = text
+    if "-" in out:
+        out = _UUID_RE.sub("<UUID>", out)
+        out = _ISO_TS_RE.sub("<ISO_TS>", out)
     for raw_pat in extra_patterns:
         pat = raw_pat if isinstance(raw_pat, re.Pattern) else re.compile(raw_pat)
         out = pat.sub("<DYNAMIC>", out)
@@ -281,15 +286,31 @@ def _normalize_dynamic_node(
     compiled_extra: tuple[re.Pattern[str], ...] = (),
 ) -> Any:
     if isinstance(node, str):
-        out = _UUID_RE.sub("<UUID>", node)
-        out = _ISO_TS_RE.sub("<ISO_TS>", out)
+        out = node
+        if "-" in out:
+            out = _UUID_RE.sub("<UUID>", out)
+            out = _ISO_TS_RE.sub("<ISO_TS>", out)
         for pat in compiled_extra:
             out = pat.sub("<DYNAMIC>", out)
         return out
     if isinstance(node, list):
-        return [_normalize_dynamic_node(item, compiled_extra) for item in node]
+        changed = False
+        out_list: list[Any] = []
+        for item in node:
+            norm_item = _normalize_dynamic_node(item, compiled_extra)
+            if norm_item is not item:
+                changed = True
+            out_list.append(norm_item)
+        return out_list if changed else node
     if isinstance(node, dict):
-        return {k: _normalize_dynamic_node(v, compiled_extra) for k, v in node.items()}
+        changed = False
+        out_dict: dict[str, Any] = {}
+        for k, v in node.items():
+            norm_v = _normalize_dynamic_node(v, compiled_extra)
+            if norm_v is not v:
+                changed = True
+            out_dict[k] = norm_v
+        return out_dict if changed else node
     return node
 
 
@@ -342,11 +363,7 @@ def _model_name(request: RecordedRequest) -> str | None:
     if isinstance(model, str) and model.strip():
         return model.strip()
     path = urlsplit(request.url).path
-    gemini = re.search(r"/models/([^/:]+):(?:streamGenerateContent|generateContent)$", path)
-    bedrock = re.search(
-        r"/model/([^/]+)/(?:converse(?:-stream)?|invoke(?:-with-response-stream)?)$", path
-    )
-    match = gemini or bedrock
+    match = _GEMINI_MODEL_PATH_RE.search(path) or _BEDROCK_MODEL_PATH_RE.search(path)
     return unquote(match.group(1)) if match else None
 
 
@@ -462,38 +479,73 @@ def match_user_messages(
     return _matcher
 
 
+_DEFAULT_NOISE_DROP_KEYS: frozenset[str] = _SYSTEM_FIELDS | _TOOL_FIELDS | _SAMPLING_FIELDS
+_SYSTEM_ROLES: frozenset[str] = frozenset({"system", "developer"})
+_MSG_CONTAINERS: frozenset[str] = frozenset({"messages", "input", "contents"})
+
+
+def _build_noise_drop_keys(*, ignore_tools: bool, ignore_sampling: bool) -> frozenset[str]:
+    if ignore_tools and ignore_sampling:
+        return _DEFAULT_NOISE_DROP_KEYS
+    drop: set[str] = set(_SYSTEM_FIELDS)
+    if ignore_tools:
+        drop |= _TOOL_FIELDS
+    if ignore_sampling:
+        drop |= _SAMPLING_FIELDS
+    return frozenset(drop)
+
+
 def _strip_llm_noise(
     body: Any,
     *,
     ignore_tools: bool,
     ignore_sampling: bool,
     strip_dynamic: bool,
+    _drop_keys: frozenset[str] | None = None,
 ) -> Any:
     if not isinstance(body, dict):
         return _normalize_dynamic_node(body) if strip_dynamic else body
-    drop_keys = set(_SYSTEM_FIELDS)
-    if ignore_tools:
-        drop_keys |= _TOOL_FIELDS
-    if ignore_sampling:
-        drop_keys |= _SAMPLING_FIELDS
+    drop_keys = (
+        _drop_keys
+        if _drop_keys is not None
+        else _build_noise_drop_keys(ignore_tools=ignore_tools, ignore_sampling=ignore_sampling)
+    )
 
     cleaned: dict[str, Any] = {}
     for k, v in body.items():
         if k in drop_keys:
             continue
-        if k in {"messages", "input", "contents"} and isinstance(v, list):
+        if k in _MSG_CONTAINERS and isinstance(v, list):
             kept: list[Any] = []
             for item in v:
-                if isinstance(item, dict) and str(item.get("role", "")).lower() in {
-                    "system",
-                    "developer",
-                }:
-                    continue
-                kept.append(copy.deepcopy(item))
+                if isinstance(item, dict):
+                    role = item.get("role")
+                    if isinstance(role, str) and role.lower() in _SYSTEM_ROLES:
+                        continue
+                kept.append(_normalize_dynamic_node(item) if strip_dynamic else item)
             cleaned[k] = kept
         else:
-            cleaned[k] = copy.deepcopy(v)
-    return _normalize_dynamic_node(cleaned) if strip_dynamic else cleaned
+            cleaned[k] = _normalize_dynamic_node(v) if strip_dynamic else v
+    return cleaned
+
+
+def extract_heal_primary_body(body: Any) -> Any:
+    """Return normalized body structure used by default primary auto-healing."""
+    return _strip_llm_noise(
+        body,
+        ignore_tools=True,
+        ignore_sampling=True,
+        strip_dynamic=True,
+        _drop_keys=_DEFAULT_NOISE_DROP_KEYS,
+    )
+
+
+def extract_heal_secondary_turns(body: Any) -> list[str] | None:
+    """Return normalized user-turn list used by default secondary auto-healing."""
+    turns = _extract_user_turns(body)
+    if turns is None:
+        return None
+    return [" ".join(normalize_dynamic_prompt(t).split()) for t in turns]
 
 
 def match_without_system_prompt(
@@ -503,6 +555,7 @@ def match_without_system_prompt(
     strip_dynamic: bool = False,
 ) -> RequestMatcher:
     """Match LLM requests structurally while stripping system prompts, tools, and sampling."""
+    drop_keys = _build_noise_drop_keys(ignore_tools=ignore_tools, ignore_sampling=ignore_sampling)
 
     def _matcher(recorded: RecordedRequest, incoming: RecordedRequest) -> bool:
         rec_norm = _strip_llm_noise(
@@ -510,12 +563,14 @@ def match_without_system_prompt(
             ignore_tools=ignore_tools,
             ignore_sampling=ignore_sampling,
             strip_dynamic=strip_dynamic,
+            _drop_keys=drop_keys,
         )
         inc_norm = _strip_llm_noise(
             incoming.body,
             ignore_tools=ignore_tools,
             ignore_sampling=ignore_sampling,
             strip_dynamic=strip_dynamic,
+            _drop_keys=drop_keys,
         )
         return bool(rec_norm == inc_norm)
 
