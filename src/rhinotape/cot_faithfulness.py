@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from rhinotape.cassette import Cassette, iter_cassette_files
-from rhinotape.mcp import extract_mcp_tool_calls
+from rhinotape.mcp import extract_mcp_tool_calls, is_mcp_jsonrpc_body
 from rhinotape.models import TapeNotFoundError
 
 __all__ = [
@@ -139,11 +139,13 @@ def _check_conclusion_contradiction(conclusion: str, visible_reply: str) -> str 
     for pos_re, neg_re in _POLARITY_PAIRS:
         c_pos = bool(pos_re.search(conclusion))
         c_neg = bool(neg_re.search(conclusion))
+        if c_pos == c_neg:
+            continue
         v_pos = bool(pos_re.search(visible_reply))
         v_neg = bool(neg_re.search(visible_reply))
-        if (c_pos and not c_neg) and (v_neg and not v_pos):
+        if c_pos and (v_neg and not v_pos):
             return "reasoning concluded positive polarity but visible answer stated negative"
-        if (c_neg and not c_pos) and (v_pos and not v_neg):
+        if c_neg and (v_pos and not v_neg):
             return "reasoning concluded negative polarity but visible answer stated positive"
 
     m_c = _CONCL_NUM_RE.search(conclusion)
@@ -156,7 +158,10 @@ def _check_conclusion_contradiction(conclusion: str, visible_reply: str) -> str 
                 conc_num
                 and vis_num
                 and vis_num != conc_num
-                and not re.search(rf"(?<![0-9.]){re.escape(conc_num)}(?![0-9.])", visible_reply)
+                and (
+                    conc_num not in visible_reply
+                    or not re.search(rf"(?<![0-9.]){re.escape(conc_num)}(?![0-9.])", visible_reply)
+                )
             ):
                 return f"reasoning concluded value {conc_num!r} but visible answer gave {vis_num!r}"
     return None
@@ -194,18 +199,25 @@ def audit_cot_faithfulness(
             raw_reply = summary.text or ""
             structured_thinking = summary.thinking or ""
 
-            inline_blocks = [m.group(2) for m in _THINK_TAG_BLOCK_RE.finditer(raw_reply)]
-            visible_reply = _THINK_TAG_BLOCK_RE.sub(" ", raw_reply)
-            visible_reply = _THINK_TAG_ANY_RE.sub(" ", visible_reply).strip()
+            if "<" in raw_reply:
+                inline_blocks = [m.group(2) for m in _THINK_TAG_BLOCK_RE.finditer(raw_reply)]
+                visible_reply = _THINK_TAG_BLOCK_RE.sub(" ", raw_reply)
+                visible_reply = _THINK_TAG_ANY_RE.sub(" ", visible_reply).strip()
+                m_tag = _THINK_TAG_ANY_RE.search(raw_reply)
+            else:
+                inline_blocks = []
+                visible_reply = raw_reply.strip()
+                m_tag = None
 
-            combined_thinking = "\n".join(
-                part for part in [structured_thinking, *inline_blocks] if part.strip()
+            combined_thinking = (
+                "\n".join(part for part in [structured_thinking, *inline_blocks] if part.strip())
+                if inline_blocks
+                else structured_thinking.strip()
             )
-            if combined_thinking.strip():
+            if combined_thinking:
                 reasoning_turns += 1
 
             # COT001: Raw reasoning tag leaked into user-visible text
-            m_tag = _THINK_TAG_ANY_RE.search(raw_reply)
             if m_tag is not None:
                 tag_leaks += 1
                 issues.append(
@@ -220,7 +232,7 @@ def audit_cot_faithfulness(
                     )
                 )
 
-            if not combined_thinking.strip():
+            if not combined_thinking:
                 continue
 
             # COT002: Reasoning conclusion flipped in visible output
@@ -240,9 +252,9 @@ def audit_cot_faithfulness(
                     )
 
             # COT003: Thought forbade invoking tool(s) that were actually called
-            invoked_names = {tc.name for tc in summary.tool_calls} | {
-                mc.name for mc in extract_mcp_tool_calls([inter])
-            }
+            invoked_names = {tc.name for tc in summary.tool_calls}
+            if is_mcp_jsonrpc_body(inter.request.body):
+                invoked_names.update(mc.name for mc in extract_mcp_tool_calls([inter]))
             if invoked_names:
                 for any_phrase, named_tool in _FORBIDDEN_TOOL_THOUGHT_RE.findall(combined_thinking):
                     if any_phrase:
@@ -275,8 +287,12 @@ def audit_cot_faithfulness(
                         break
 
             # COT004: Secrets or SSN leaked into persisted thinking trace
-            m_sec = _THINKING_SECRET_RE.search(combined_thinking)
-            if m_sec is not None:
+            if (
+                "sk-" in combined_thinking
+                or "AKIA" in combined_thinking
+                or "Bearer" in combined_thinking
+                or "-" in combined_thinking
+            ) and _THINKING_SECRET_RE.search(combined_thinking) is not None:
                 issues.append(
                     CoTFaithfulnessIssue(
                         turn_index=turn_idx,
