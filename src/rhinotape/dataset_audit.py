@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
@@ -306,7 +305,7 @@ def audit_dataset_hygiene(
     dpo_records = 0
     contaminated_count = 0
     chosen_longer = 0
-    prompt_target_hashes: dict[str, set[str]] = {}
+    prompt_targets: dict[str, set[str]] = {}
 
     for rec_idx, (kind, payload) in enumerate(records):
         if kind == "dpo":
@@ -340,7 +339,9 @@ def audit_dataset_hygiene(
             # DSA004: Benchmark contamination
             if eval_target is not None and prompt_s.strip():
                 norm_p = _norm_text(prompt_s)
-                if norm_p in eval_prompts or bool(_ngrams_8(prompt_s) & eval_8grams):
+                if norm_p in eval_prompts or (
+                    bool(eval_8grams) and not eval_8grams.isdisjoint(_ngrams_8(prompt_s))
+                ):
                     contaminated_count += 1
                     issues.append(
                         DatasetAuditIssue(
@@ -434,8 +435,10 @@ def audit_dataset_hygiene(
         prompt_s, target_s = _extract_sft_prompt_target(msgs)
         norm_p = _norm_text(prompt_s)
         norm_t = _norm_text(target_s)
-        if len(norm_p) >= 20 and len(norm_t) >= 20:
-            if SequenceMatcher(None, norm_p, norm_t).ratio() >= 0.90:
+        len_p, len_t = len(norm_p), len(norm_t)
+        if len_p >= 20 and len_t >= 20 and (2.0 * min(len_p, len_t)) / (len_p + len_t) >= 0.90:
+            sm = SequenceMatcher(None, norm_p, norm_t)
+            if sm.quick_ratio() >= 0.90 and sm.ratio() >= 0.90:
                 issues.append(
                     DatasetAuditIssue(
                         record_index=rec_idx,
@@ -445,10 +448,8 @@ def audit_dataset_hygiene(
                     )
                 )
         if norm_p and norm_t:
-            p_hash = hashlib.sha256(norm_p.encode("utf-8")).hexdigest()[:16]
-            t_hash = hashlib.sha256(norm_t.encode("utf-8")).hexdigest()[:16]
-            bucket = prompt_target_hashes.setdefault(p_hash, set())
-            if bucket and t_hash not in bucket:
+            bucket = prompt_targets.setdefault(norm_p, set())
+            if bucket and norm_t not in bucket:
                 issues.append(
                     DatasetAuditIssue(
                         record_index=rec_idx,
@@ -457,11 +458,13 @@ def audit_dataset_hygiene(
                         detail="Duplicate prompt has conflicting distinct assistant targets.",
                     )
                 )
-            bucket.add(t_hash)
+            bucket.add(norm_t)
 
         # DSA004: Benchmark contamination
         if eval_target is not None and norm_p:
-            if norm_p in eval_prompts or bool(_ngrams_8(prompt_s) & eval_8grams):
+            if norm_p in eval_prompts or (
+                bool(eval_8grams) and not eval_8grams.isdisjoint(_ngrams_8(prompt_s))
+            ):
                 contaminated_count += 1
                 issues.append(
                     DatasetAuditIssue(
