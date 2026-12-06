@@ -116,6 +116,18 @@ def test_sqlite_store_encrypted_never_leaks_plaintext_into_index(tmp_path: Path)
     finally:
         conn.close()
 
+    # In-memory decryption allows querying encrypted cassettes when key is supplied,
+    # while returning 0 text matches when no key is available.
+    hits_with_key = search_cassettes(
+        db_path, text="PROJECT_ORION", encryption_key="correct-horse-battery-staple"
+    )
+    assert len(hits_with_key) == 1
+    assert hits_with_key[0].key == "secret.tape.json.enc"
+    assert "PROJECT_ORION" in hits_with_key[0].snippet
+
+    hits_without_key = search_cassettes(db_path, text="PROJECT_ORION")
+    assert hits_without_key == []
+
 
 def test_sqlite_store_concurrent_writes_and_search_directory_or_db(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -174,3 +186,34 @@ def test_sqlite_store_concurrent_writes_and_search_directory_or_db(
     assert out["imported"] == 2
     assert out["count"] == 1
     assert out["hits"][0]["key"] == "sub/b.tape.json.gz"
+
+
+def test_sqlite_store_batch_import_limit_pushdown_and_symlink_escape(tmp_path: Path) -> None:
+    corpus = tmp_path / "batch_corpus"
+    corpus.mkdir()
+    outside = tmp_path / "outside.tape.json"
+    CassetteBuilder(outside).add_openai_chat("outside secret", reply="nope").save()
+
+    for i in range(15):
+        CassetteBuilder(corpus / f"item_{i:02d}.tape.json").add_openai_chat(
+            f"Query number {i} with Strasse ß", reply=f"Reply {i}", model="gpt-4o-mini"
+        ).save()
+
+    link_path = corpus / "escaped_link.tape.json"
+    try:
+        link_path.symlink_to(outside)
+    except OSError:
+        pass
+
+    # Directory search must ignore symlinks resolving outside base_dir instead of raising ValueError
+    assert search_cassettes(corpus, text="outside secret") == []
+    unicode_hits = search_cassettes(corpus, text="STRASSE SS", limit=5)
+    assert len(unicode_hits) == 5
+
+    db_path = tmp_path / "batch.db"
+    with SQLiteCassetteStore(db_path) as store:
+        imported = store.import_directory(corpus)
+        assert imported == 15
+        assert len(store.query(limit=4)) == 4
+        assert len(store.query(text="query number 12")) == 1
+        assert len(store.query(text="STRASSE SS", limit=3)) == 3
