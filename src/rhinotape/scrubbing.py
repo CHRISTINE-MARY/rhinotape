@@ -814,8 +814,8 @@ def summarize_json_diff(recorded_body: Any, incoming_body: Any, *, max_paths: in
 
 
 _CANDIDATE_NARROW_THRESHOLD = 24
-_CANDIDATE_PRERANK_THRESHOLD = 32
-_CANDIDATE_PRERANK_TOP_K = 24
+_CANDIDATE_PRERANK_THRESHOLD = 24
+_CANDIDATE_PRERANK_TOP_K = 8
 _DIFF_PREVIEW_SAMPLE_CHARS = 1024
 _DIFF_TOKEN_TRANS = str.maketrans({ch: " " for ch in "{}[](),:\"'?!#;/\\=_-*"})
 
@@ -824,10 +824,14 @@ def _fast_preview_str(
     req: RecordedRequest,
     fields_tuple: tuple[str, ...],
     qparams_tuple: tuple[str, ...],
+    *,
+    body_only: bool = False,
 ) -> str:
-    url = scrub_url(req.url, ignore_query_params=qparams_tuple) if qparams_tuple else req.url
     body = strip_ignored_fields(req.body, fields_tuple) if fields_tuple else req.body
-    body_repr = "" if body is None else str(body)
+    body_repr = "" if body is None else (body if isinstance(body, str) else str(body))
+    if body_only and not qparams_tuple:
+        return body_repr
+    url = scrub_url(req.url, ignore_query_params=qparams_tuple) if qparams_tuple else req.url
     return f"{req.method.upper()} {url}\n{body_repr}"
 
 
@@ -837,7 +841,7 @@ def _preview_tokens(text: str) -> set[str]:
     else:
         sampled = text
     tokens = set(sampled.translate(_DIFF_TOKEN_TRANS).split())
-    for tok in list(tokens):
+    for tok in tuple(tokens):
         if len(tok) > 12:
             tokens.add(tok[:6])
             tokens.add(tok[-6:])
@@ -854,10 +858,14 @@ def _narrow_and_prerank_candidates(
     if len(candidates) <= _CANDIDATE_NARROW_THRESHOLD:
         return candidates
 
+    inc_url = incoming.url
     inc_method = incoming.method.upper()
-    inc_path = urlsplit(incoming.url).path
+    inc_path = urlsplit(inc_url).path
     same_endpoint = [
-        c for c in candidates if c.method.upper() == inc_method and urlsplit(c.url).path == inc_path
+        c
+        for c in candidates
+        if (c.method == incoming.method or c.method.upper() == inc_method)
+        and (c.url == inc_url or urlsplit(c.url).path == inc_path)
     ]
     if same_endpoint:
         pool: Sequence[RecordedRequest] = same_endpoint
@@ -868,12 +876,15 @@ def _narrow_and_prerank_candidates(
     if len(pool) <= _CANDIDATE_PRERANK_THRESHOLD:
         return pool
 
-    inc_preview = _fast_preview_str(incoming, fields_tuple, qparams_tuple)
+    use_body_only = bool(same_endpoint) and not qparams_tuple
+    inc_preview = _fast_preview_str(incoming, fields_tuple, qparams_tuple, body_only=use_body_only)
     inc_len = len(inc_preview)
     inc_tokens = _preview_tokens(inc_preview)
 
     def _rank_key(idx: int) -> tuple[float, int]:
-        cand_preview = _fast_preview_str(pool[idx], fields_tuple, qparams_tuple)
+        cand_preview = _fast_preview_str(
+            pool[idx], fields_tuple, qparams_tuple, body_only=use_body_only
+        )
         cand_len = len(cand_preview)
         total_len = cand_len + inc_len
         len_sim = (2.0 * min(cand_len, inc_len) / total_len) if total_len else 1.0
@@ -919,7 +930,10 @@ def _select_closest_with_lines(
         cand_lines = _render_request_for_diff(
             cand, ignore_fields=fields_tuple, ignore_query_params=qparams_tuple
         )
-        sm.set_seq1("\n".join(cand_lines))
+        cand_text = "\n".join(cand_lines)
+        if cand_text == incoming_text:
+            return cand, cand_lines
+        sm.set_seq1(cand_text)
         if best_ratio >= 0.0:
             if sm.real_quick_ratio() <= best_ratio:
                 continue
