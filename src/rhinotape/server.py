@@ -14,6 +14,8 @@ import random
 import re
 import select
 import socket
+import ssl
+import struct
 import threading
 import time
 from collections import defaultdict, deque
@@ -57,9 +59,21 @@ from rhinotape.scrubbing import (
     validate_match_on,
 )
 from rhinotape.server_ui import render_live_console_html
+from rhinotape.websocket_tape import (
+    WSCassette,
+    WSFrame,
+    _decode_raw_ws_payload,
+    _encode_ws_outbound_frame,
+    _normalize_ws_compare_key,
+    _scrub_ws_payload,
+    compute_ws_accept_key,
+    encode_ws_wire_frame,
+    is_ws_cassette_path,
+    read_ws_wire_frame,
+)
 
 _STRIP_HEADERS = frozenset(
-    {"content-encoding", "transfer-encoding", "content-length", "connection"}
+    {"content-encoding", "transfer-encoding", "content-length", "connection", "keep-alive"}
 )
 _HOP_BY_HOP_REQ_HEADERS = frozenset(
     {
@@ -228,6 +242,13 @@ class _BorrowedSyncTransport(httpx.BaseTransport):
         pass
 
 
+class _KeepAliveThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    """ThreadingHTTPServer with HTTP/1.1 daemon worker threads for instant shutdown."""
+
+    daemon_threads = True
+    block_on_close = False
+
+
 class TapeReplayServer:
     """Thread-safe local HTTP reverse-proxy & replay server with `/__tape__/*` control plane.
 
@@ -238,7 +259,7 @@ class TapeReplayServer:
 
     def __init__(
         self,
-        source: str | Path | Cassette,
+        source: str | Path | Cassette | WSCassette,
         *,
         host: str = "127.0.0.1",
         port: int = 0,
@@ -272,6 +293,7 @@ class TapeReplayServer:
         replay_latency_scale: float = 0.0,
         max_request_bytes: int = 10 * 1024 * 1024,
         request_timeout: float = 30.0,
+        ws_source: str | Path | WSCassette | None = None,
     ) -> None:
         coerced_mode = TapeMode.coerce(mode)
         if coerced_mode is TapeMode.NONE:
@@ -302,9 +324,9 @@ class TapeReplayServer:
         if upstream_url is not None:
             cleaned_upstream = upstream_url.strip().rstrip("/")
             up_parts = urlsplit(cleaned_upstream)
-            if up_parts.scheme.lower() not in {"http", "https"} or not up_parts.netloc:
+            if up_parts.scheme.lower() not in {"http", "https", "ws", "wss"} or not up_parts.netloc:
                 raise ValueError(
-                    f"Invalid upstream_url {upstream_url!r}: expected http(s)://host[:port]"
+                    f"Invalid upstream_url {upstream_url!r}: expected http(s):// or ws(s)://host[:port]"
                 )
 
         normalized_routes: dict[str, str] = {}
@@ -315,10 +337,13 @@ class TapeReplayServer:
                     raise ValueError(f"Invalid route prefix {raw_prefix!r}: must be non-empty")
                 cleaned_target = raw_target.strip().rstrip("/")
                 r_parts = urlsplit(cleaned_target)
-                if r_parts.scheme.lower() not in {"http", "https"} or not r_parts.netloc:
+                if (
+                    r_parts.scheme.lower() not in {"http", "https", "ws", "wss"}
+                    or not r_parts.netloc
+                ):
                     raise ValueError(
                         f"Invalid route upstream {raw_target!r} for {raw_prefix!r}: "
-                        "expected http(s)://host[:port]"
+                        "expected http(s):// or ws(s)://host[:port]"
                     )
                 normalized_routes[cleaned_prefix] = cleaned_target
 
@@ -399,7 +424,7 @@ class TapeReplayServer:
 
         if cassette_dir is not None:
             self.cassette_dir = Path(cassette_dir).resolve()
-        elif isinstance(source, Cassette):
+        elif isinstance(source, (Cassette, WSCassette)):
             self.cassette_dir = source.path.parent.resolve()
         else:
             src_path = Path(source)
@@ -409,6 +434,10 @@ class TapeReplayServer:
 
         self._lock = threading.Lock()
         self._save_lock = threading.Lock()
+        self._conns_lock = threading.Lock()
+        self._active_conns: set[socket.socket] = set()
+        self._ws_cassette: WSCassette | None = None
+        self._active_ws_path: Path | None = None
         self._queues: dict[str, deque[tuple[int, Interaction]]] = defaultdict(deque)
         self._initial_interactions: list[Interaction] = []
         self._initial_fps: list[str] = []
@@ -445,6 +474,55 @@ class TapeReplayServer:
         self._active_sse_subscribers = 0
 
         self._configure_source(source, self.mode, apply_fork=self.fork_at is not None)
+        if ws_source is not None:
+            self._configure_ws_source(ws_source, self.mode)
+
+    def _configure_ws_source(
+        self,
+        ws_src: str | Path | WSCassette,
+        mode: TapeMode,
+    ) -> None:
+        if isinstance(ws_src, WSCassette):
+            with self._lock:
+                self._ws_cassette = ws_src
+                self._active_ws_path = ws_src.path.resolve()
+                if mode is TapeMode.RECORD:
+                    self._is_replaying = False
+                    self._is_recording = True
+                elif mode is TapeMode.ONCE and not ws_src.frames:
+                    self._is_replaying = False
+                    self._is_recording = True
+                else:
+                    self._is_replaying = True
+                    self._is_recording = mode is TapeMode.NEW_EPISODES
+            return
+
+        p = Path(ws_src)
+        resolved = p.resolve()
+        loaded_ws: WSCassette | None = None
+        if mode is TapeMode.REPLAY:
+            if not p.is_file():
+                raise FileNotFoundError(f"WebSocket cassette source not found: {p}")
+            loaded_ws = WSCassette.load(p, encryption_key=self.encryption_key)
+            is_rep, is_rec = True, False
+        elif mode is TapeMode.RECORD:
+            is_rep, is_rec = False, True
+        elif mode is TapeMode.ONCE:
+            if p.is_file():
+                loaded_ws = WSCassette.load(p, encryption_key=self.encryption_key)
+                is_rep, is_rec = True, False
+            else:
+                is_rep, is_rec = False, True
+        else:  # NEW_EPISODES
+            if p.is_file():
+                loaded_ws = WSCassette.load(p, encryption_key=self.encryption_key)
+            is_rep, is_rec = loaded_ws is not None, True
+
+        with self._lock:
+            self._ws_cassette = loaded_ws
+            self._active_ws_path = resolved
+            self._is_replaying = is_rep
+            self._is_recording = is_rec
 
     def _compute_interaction_fp(self, inter: Interaction) -> str:
         clean_inter_url = (
@@ -487,11 +565,16 @@ class TapeReplayServer:
 
     def _configure_source(
         self,
-        source: str | Path | Cassette,
+        source: str | Path | Cassette | WSCassette,
         mode: TapeMode,
         *,
         apply_fork: bool = False,
     ) -> None:
+        if isinstance(source, WSCassette) or (
+            isinstance(source, (str, Path)) and is_ws_cassette_path(source)
+        ):
+            self._configure_ws_source(source, mode)
+            return
         initial: list[Interaction] = []
         recording_source_indices: range | None = None
         existing_meta: dict[str, Any] = {}
@@ -703,7 +786,7 @@ class TapeReplayServer:
             parts = urlsplit(cleaned)
             host = (parts.hostname or "").lower()
             if (
-                parts.scheme.lower() not in {"http", "https"}
+                parts.scheme.lower() not in {"http", "https", "ws", "wss"}
                 or not parts.netloc
                 or host not in self.allowed_upstream_hosts
             ):
@@ -877,7 +960,8 @@ class TapeReplayServer:
         assert eff_base is not None
         up_parts = urlsplit(eff_base)
         joined_path = self._join_upstream_path(stripped_path, eff_base)
-        return urlunsplit((up_parts.scheme, up_parts.netloc, joined_path, req_query, ""))
+        http_scheme = {"ws": "http", "wss": "https"}.get(up_parts.scheme.lower(), up_parts.scheme)
+        return urlunsplit((http_scheme, up_parts.netloc, joined_path, req_query, ""))
 
     def _switch_cassette_for_header(self, raw_name: str) -> tuple[int, dict[str, Any] | None]:
         cleaned = raw_name.strip()
@@ -1725,9 +1809,21 @@ class TapeReplayServer:
         server_ref = self
 
         class _Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+            disable_nagle_algorithm = True
+
             def setup(self) -> None:
                 self.request.settimeout(server_ref.request_timeout)
+                with server_ref._conns_lock:
+                    server_ref._active_conns.add(self.request)
                 super().setup()
+
+            def finish(self) -> None:
+                try:
+                    super().finish()
+                finally:
+                    with server_ref._conns_lock:
+                        server_ref._active_conns.discard(self.request)
 
             def log_message(self, format: str, *args: Any) -> None:
                 del format, args
@@ -2681,7 +2777,300 @@ class TapeReplayServer:
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     self.close_connection = True
 
+            def _handle_websocket_upgrade(self) -> None:
+                self.close_connection = True
+                sec_key = self.headers.get("Sec-WebSocket-Key")
+                if not sec_key or not sec_key.strip():
+                    self._send_json(400, {"error": "missing_sec_websocket_key"}, close_conn=True)
+                    return
+
+                with server_ref._lock:
+                    ws_cas = server_ref._ws_cassette
+                    ws_path = server_ref._active_ws_path
+                    is_rec = server_ref._is_recording
+                    is_rep = server_ref._is_replaying
+
+                if is_rep and ws_cas is not None and ws_cas.frames:
+                    accept = compute_ws_accept_key(sec_key)
+                    self.send_response(101, "Switching Protocols")
+                    self.send_header("Upgrade", "websocket")
+                    self.send_header("Connection", "Upgrade")
+                    self.send_header("Sec-WebSocket-Accept", accept)
+                    self.end_headers()
+                    self.wfile.flush()
+
+                    frames = list(ws_cas.frames)
+                    cursor = 0
+                    ignore_tuple = tuple(server_ref.ignore_fields)
+                    try:
+                        while cursor < len(frames) and frames[cursor].direction == "recv":
+                            out_payload = _encode_ws_outbound_frame(frames[cursor])
+                            if isinstance(out_payload, str):
+                                wire = encode_ws_wire_frame(0x1, out_payload.encode("utf-8"))
+                            else:
+                                wire = encode_ws_wire_frame(0x2, out_payload)
+                            self.wfile.write(wire)
+                            self.wfile.flush()
+                            cursor += 1
+
+                        while cursor < len(frames) and not server_ref._stop_event.is_set():
+                            parsed = read_ws_wire_frame(
+                                self.rfile, max_bytes=server_ref.max_request_bytes
+                            )
+                            if parsed is None:
+                                break
+                            opcode, payload_bytes = parsed
+                            if opcode == 0x8:
+                                self.wfile.write(encode_ws_wire_frame(0x8, payload_bytes[:2]))
+                                self.wfile.flush()
+                                return
+                            if opcode == 0x9:
+                                self.wfile.write(encode_ws_wire_frame(0xA, payload_bytes))
+                                self.wfile.flush()
+                                continue
+                            if opcode not in {0x1, 0x2}:
+                                continue
+
+                            raw_msg: str | bytes = (
+                                payload_bytes.decode("utf-8", errors="replace")
+                                if opcode == 0x1
+                                else payload_bytes
+                            )
+                            inc_op, inc_val, _ = _decode_raw_ws_payload(raw_msg)
+                            cleaned_inc = _scrub_ws_payload(
+                                inc_val, server_ref._compiled_redact_patterns
+                            )
+                            exp_frame = frames[cursor]
+                            inc_key = _normalize_ws_compare_key(
+                                inc_op, cleaned_inc, ignore_fields=ignore_tuple
+                            )
+                            exp_key = _normalize_ws_compare_key(
+                                exp_frame.opcode, exp_frame.payload, ignore_fields=ignore_tuple
+                            )
+                            if exp_frame.direction != "send" or inc_key != exp_key:
+                                with server_ref._lock:
+                                    server_ref._unmatched_count += 1
+                                close_payload = struct.pack("!H", 1008) + b"unmatched_ws_frame"
+                                self.wfile.write(encode_ws_wire_frame(0x8, close_payload))
+                                self.wfile.flush()
+                                return
+
+                            cursor += 1
+                            with server_ref._lock:
+                                server_ref._served_count += 1
+                            while cursor < len(frames) and frames[cursor].direction == "recv":
+                                resp_f = frames[cursor]
+                                delay_s = (
+                                    (resp_f.delay_ms * server_ref.replay_latency_scale) / 1000.0
+                                    if server_ref.replay_latency_scale > 0.0
+                                    and resp_f.delay_ms > 0.0
+                                    else 0.0
+                                )
+                                if delay_s > 0.0 and server_ref._stop_event.wait(timeout=delay_s):
+                                    return
+                                out_payload = _encode_ws_outbound_frame(resp_f)
+                                wire = (
+                                    encode_ws_wire_frame(0x1, out_payload.encode("utf-8"))
+                                    if isinstance(out_payload, str)
+                                    else encode_ws_wire_frame(0x2, out_payload)
+                                )
+                                self.wfile.write(wire)
+                                self.wfile.flush()
+                                cursor += 1
+
+                        self.wfile.write(encode_ws_wire_frame(0x8, struct.pack("!H", 1000)))
+                        self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
+                    return
+
+                if not is_rec:
+                    self._send_json(404, {"error": "unmatched_websocket_session"}, close_conn=True)
+                    return
+
+                req_path, _ = _extract_path_and_query(self.path)
+                resolved_up, _, forbidden = server_ref._resolve_request_upstream(
+                    req_path, self.headers.get("X-Tape-Upstream")
+                )
+                if forbidden:
+                    self._send_json(403, {"error": "forbidden_upstream"}, close_conn=True)
+                    return
+                if resolved_up is None:
+                    self._send_json(502, {"error": "upstream_not_configured"}, close_conn=True)
+                    return
+
+                up_http_url = server_ref._build_upstream_target_url(
+                    self.path, upstream_base=resolved_up
+                )
+                up_parts = urlsplit(up_http_url)
+                use_tls = up_parts.scheme.lower() in {"wss", "https"}
+                ws_scheme = "wss" if use_tls else "ws"
+                up_host = up_parts.hostname or "127.0.0.1"
+                up_port = up_parts.port or (443 if use_tls else 80)
+                up_req_target = (
+                    f"{up_parts.path or '/'}?{up_parts.query}"
+                    if up_parts.query
+                    else (up_parts.path or "/")
+                )
+                up_ws_url = urlunsplit(
+                    (ws_scheme, up_parts.netloc, up_parts.path or "/", up_parts.query, "")
+                )
+
+                up_key = os.urandom(16)
+                import base64 as _b64
+
+                up_sec_key = _b64.b64encode(up_key).decode("ascii")
+                raw_sock: socket.socket | None = None
+                try:
+                    raw_sock = socket.create_connection(
+                        (up_host, up_port), timeout=server_ref.request_timeout
+                    )
+                    raw_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    if use_tls:
+                        ctx = ssl.create_default_context()
+                        raw_sock = ctx.wrap_socket(raw_sock, server_hostname=up_host)
+
+                    req_lines = [
+                        f"GET {up_req_target} HTTP/1.1",
+                        f"Host: {up_parts.netloc}",
+                        "Upgrade: websocket",
+                        "Connection: Upgrade",
+                        f"Sec-WebSocket-Key: {up_sec_key}",
+                        "Sec-WebSocket-Version: 13",
+                    ]
+                    for hk, hv in self.headers.items():
+                        low = hk.lower()
+                        if low in _HOP_BY_HOP_REQ_HEADERS or low.startswith("sec-websocket-"):
+                            continue
+                        if "\r" not in hv and "\n" not in hv:
+                            req_lines.append(f"{hk}: {hv}")
+                    raw_sock.sendall(("\r\n".join(req_lines) + "\r\n\r\n").encode("utf-8"))
+
+                    up_rfile = raw_sock.makefile("rb", buffering=0)
+                    status_line = up_rfile.readline(8192).decode("latin-1", errors="replace")
+                    if " 101 " not in status_line:
+                        self._send_json(
+                            502,
+                            {
+                                "error": "upstream_ws_handshake_failed",
+                                "detail": status_line.strip(),
+                            },
+                            close_conn=True,
+                        )
+                        return
+                    while True:
+                        hline = up_rfile.readline(8192)
+                        if not hline or hline in {b"\r\n", b"\n"}:
+                            break
+
+                    accept = compute_ws_accept_key(sec_key)
+                    self.send_response(101, "Switching Protocols")
+                    self.send_header("Upgrade", "websocket")
+                    self.send_header("Connection", "Upgrade")
+                    self.send_header("Sec-WebSocket-Accept", accept)
+                    self.end_headers()
+                    self.wfile.flush()
+
+                    recorded_frames: list[WSFrame] = []
+                    last_tick = time.perf_counter()
+                    client_sock = self.connection
+
+                    while not server_ref._stop_event.is_set():
+                        tls_pending = isinstance(raw_sock, ssl.SSLSocket) and raw_sock.pending() > 0
+                        if tls_pending:
+                            readable: list[Any] = [raw_sock]
+                        else:
+                            readable, _, _ = select.select([client_sock, raw_sock], [], [], 0.05)
+                        if not readable:
+                            continue
+                        if client_sock in readable:
+                            c_frame = read_ws_wire_frame(
+                                self.rfile, max_bytes=server_ref.max_request_bytes
+                            )
+                            if c_frame is None:
+                                break
+                            c_op, c_payload = c_frame
+                            raw_sock.sendall(
+                                encode_ws_wire_frame(c_op, c_payload, mask_key=os.urandom(4))
+                            )
+                            if c_op == 0x8:
+                                break
+                            if c_op in {0x1, 0x2}:
+                                now = time.perf_counter()
+                                delay_ms = (now - last_tick) * 1000.0
+                                last_tick = now
+                                raw_c: str | bytes = (
+                                    c_payload.decode("utf-8", errors="replace")
+                                    if c_op == 0x1
+                                    else c_payload
+                                )
+                                f_op, f_val, f_ev = _decode_raw_ws_payload(raw_c)
+                                recorded_frames.append(
+                                    WSFrame(
+                                        direction="send",
+                                        opcode=f_op,
+                                        payload=_scrub_ws_payload(
+                                            f_val, server_ref._compiled_redact_patterns
+                                        ),
+                                        delay_ms=delay_ms,
+                                        event_type=f_ev,
+                                    )
+                                )
+                        if raw_sock in readable:
+                            u_frame = read_ws_wire_frame(up_rfile, max_bytes=MAX_CASSETTE_BYTES)
+                            if u_frame is None:
+                                break
+                            u_op, u_payload = u_frame
+                            self.wfile.write(encode_ws_wire_frame(u_op, u_payload))
+                            self.wfile.flush()
+                            if u_op == 0x8:
+                                break
+                            if u_op in {0x1, 0x2}:
+                                now = time.perf_counter()
+                                delay_ms = (now - last_tick) * 1000.0
+                                last_tick = now
+                                raw_u: str | bytes = (
+                                    u_payload.decode("utf-8", errors="replace")
+                                    if u_op == 0x1
+                                    else u_payload
+                                )
+                                f_op, f_val, f_ev = _decode_raw_ws_payload(raw_u)
+                                recorded_frames.append(
+                                    WSFrame(
+                                        direction="recv",
+                                        opcode=f_op,
+                                        payload=_scrub_ws_payload(
+                                            f_val, server_ref._compiled_redact_patterns
+                                        ),
+                                        delay_ms=delay_ms,
+                                        event_type=f_ev,
+                                    )
+                                )
+
+                    dest_ws_path = ws_path or (server_ref.cassette_dir / "recorded.ws.tape.json")
+                    new_ws_cas = WSCassette(
+                        path=dest_ws_path,
+                        url=up_ws_url,
+                        headers=dict(self.headers.items()),
+                        frames=recorded_frames,
+                    )
+                    with server_ref._lock:
+                        server_ref._ws_cassette = new_ws_cas
+                        server_ref._active_ws_path = dest_ws_path
+                        server_ref._served_count += 1
+                    if server_ref.auto_save:
+                        new_ws_cas.save(encryption_key=server_ref.encryption_key)
+                except (OSError, CorruptCassetteError):
+                    pass
+                finally:
+                    if raw_sock is not None:
+                        with contextlib.suppress(OSError):
+                            raw_sock.close()
+
             def do_GET(self) -> None:
+                if (self.headers.get("Upgrade") or "").strip().lower() == "websocket":
+                    self._handle_websocket_upgrade()
+                    return
                 self._handle("GET")
 
             def do_HEAD(self) -> None:
@@ -2722,11 +3111,15 @@ class TapeReplayServer:
     def url(self) -> str:
         return f"http://{self.host}:{self.port}"
 
+    @property
+    def ws_url(self) -> str:
+        return f"ws://{self.host}:{self.port}"
+
     def start(self) -> TapeReplayServer:
         if self._httpd is not None:
             return self
         self._stop_event.clear()
-        self._httpd = http.server.ThreadingHTTPServer(
+        self._httpd = _KeepAliveThreadingHTTPServer(
             (self.host, self.requested_port), self._make_handler_cls()
         )
         self._thread = threading.Thread(
@@ -2743,6 +3136,14 @@ class TapeReplayServer:
             self._httpd.shutdown()
             self._httpd.server_close()
             self._httpd = None
+        with self._conns_lock:
+            stale_conns = list(self._active_conns)
+            self._active_conns.clear()
+        for conn in stale_conns:
+            with contextlib.suppress(OSError):
+                conn.shutdown(socket.SHUT_RDWR)
+            with contextlib.suppress(OSError):
+                conn.close()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None

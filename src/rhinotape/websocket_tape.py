@@ -6,10 +6,12 @@ import asyncio
 import base64
 import copy
 import gzip
+import hashlib
 import io
 import json
 import math
 import os
+import struct
 import tempfile
 import time
 from collections import deque
@@ -58,11 +60,22 @@ __all__ = [
     "WSCassette",
     "WSFrame",
     "WSRealtimeSummary",
+    "compute_ws_accept_key",
+    "encode_ws_wire_frame",
+    "is_ws_cassette_path",
+    "read_ws_wire_frame",
     "summarize_ws_realtime",
     "ws_tape",
 ]
 
 WS_SCHEMA_VERSION = 1
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+WS_CASSETTE_EXTENSIONS: tuple[str, ...] = (
+    ".ws.tape.json",
+    ".ws.tape.json.gz",
+    ".ws.tape.json.enc",
+    ".ws.tape.json.gz.enc",
+)
 _GZIP_MAGIC = b"\x1f\x8b"
 
 
@@ -895,3 +908,114 @@ async def ws_tape(
                 encryption_key=encryption_key,
                 signing_key=signing_key,
             )
+
+
+def is_ws_cassette_path(path: str | Path) -> bool:
+    """Return True if path uses a WebSocket cassette extension (.ws.tape.json*)."""
+    name = path if isinstance(path, str) else path.name
+    return name.lower().endswith(WS_CASSETTE_EXTENSIONS)
+
+
+def compute_ws_accept_key(sec_websocket_key: str) -> str:
+    """Compute RFC 6455 Sec-WebSocket-Accept header value."""
+    digest = hashlib.sha1((sec_websocket_key.strip() + _WS_GUID).encode("ascii")).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def _xor_ws_mask(data: bytes, mask_key: bytes) -> bytes:
+    n = len(data)
+    if n == 0:
+        return b""
+    repeated = (mask_key * ((n // 4) + 1))[:n]
+    return (int.from_bytes(data, "big") ^ int.from_bytes(repeated, "big")).to_bytes(n, "big")
+
+
+def encode_ws_wire_frame(
+    opcode: int,
+    payload: bytes,
+    *,
+    mask_key: bytes | None = None,
+) -> bytes:
+    """Encode a single FIN=1 RFC 6455 WebSocket frame."""
+    first_byte = 0x80 | (opcode & 0x0F)
+    mask_bit = 0x80 if mask_key is not None else 0x00
+    length = len(payload)
+    header = bytearray([first_byte])
+    if length < 126:
+        header.append(mask_bit | length)
+    elif length < 65536:
+        header.append(mask_bit | 126)
+        header.extend(struct.pack("!H", length))
+    else:
+        header.append(mask_bit | 127)
+        header.extend(struct.pack("!Q", length))
+    if mask_key is not None:
+        if len(mask_key) != 4:
+            raise ValueError("WebSocket mask_key must be exactly 4 bytes.")
+        header.extend(mask_key)
+        return bytes(header) + _xor_ws_mask(payload, mask_key)
+    return bytes(header) + payload
+
+
+def _read_exact_stream(reader: Any, n: int) -> bytes | None:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = reader.read(n - len(buf))
+        if not chunk:
+            return None
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def read_ws_wire_frame(
+    reader: Any,
+    *,
+    max_bytes: int = MAX_CASSETTE_BYTES,
+) -> tuple[int, bytes] | None:
+    """Read and reassemble one RFC 6455 WebSocket message `(opcode, payload)` or `None` on EOF."""
+    msg_opcode: int | None = None
+    fragments: list[bytes] = []
+    total_len = 0
+
+    while True:
+        hdr = _read_exact_stream(reader, 2)
+        if hdr is None:
+            return None
+        b0, b1 = hdr[0], hdr[1]
+        fin = bool(b0 & 0x80)
+        opcode = b0 & 0x0F
+        masked = bool(b1 & 0x80)
+        length = b1 & 0x7F
+        if length == 126:
+            ext = _read_exact_stream(reader, 2)
+            if ext is None:
+                return None
+            length = struct.unpack("!H", ext)[0]
+        elif length == 127:
+            ext = _read_exact_stream(reader, 8)
+            if ext is None:
+                return None
+            length = struct.unpack("!Q", ext)[0]
+
+        if total_len + length > max_bytes:
+            raise CorruptCassetteError(f"WebSocket frame exceeds max_bytes ({max_bytes}).")
+
+        mask_key = _read_exact_stream(reader, 4) if masked else None
+        if masked and mask_key is None:
+            return None
+
+        raw_payload = _read_exact_stream(reader, length) if length > 0 else b""
+        if raw_payload is None:
+            return None
+        payload = _xor_ws_mask(raw_payload, mask_key) if mask_key is not None else raw_payload
+
+        # Control frames (close=0x8, ping=0x9, pong=0xA) can arrive mid-fragmentation
+        if opcode >= 0x8:
+            return opcode, payload
+
+        if msg_opcode is None:
+            msg_opcode = opcode
+        fragments.append(payload)
+        total_len += len(payload)
+        if fin:
+            return msg_opcode, b"".join(fragments)
