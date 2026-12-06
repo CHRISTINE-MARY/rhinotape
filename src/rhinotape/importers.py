@@ -627,30 +627,148 @@ def _safe_parse_json_or_str(raw: Any) -> Any:
     return None
 
 
+def _extract_indexed_messages(
+    attrs: dict[str, Any],
+    *,
+    prefixes: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    """Reconstruct ordered chat messages from flattened OTel/Langfuse/OpenInference attributes."""
+    by_idx: dict[int, dict[str, Any]] = {}
+    for key, val in attrs.items():
+        for pfx in prefixes:
+            if not key.startswith(pfx):
+                continue
+            rest = key[len(pfx) :]
+            dot_pos = rest.find(".")
+            if dot_pos <= 0:
+                continue
+            idx_str = rest[:dot_pos]
+            if not idx_str.isdigit():
+                continue
+            idx = int(idx_str)
+            field_tail = rest[dot_pos + 1 :]
+            if field_tail.startswith("message."):
+                field_tail = field_tail[len("message.") :]
+            entry = by_idx.setdefault(idx, {})
+            if field_tail == "role":
+                entry["role"] = str(val)
+            elif field_tail in {"content", "text"}:
+                entry["content"] = val
+            elif field_tail.startswith("tool_calls."):
+                tc_rest = field_tail[len("tool_calls.") :]
+                tc_dot = tc_rest.find(".")
+                if tc_dot > 0 and tc_rest[:tc_dot].isdigit():
+                    tc_idx = int(tc_rest[:tc_dot])
+                    tc_field = tc_rest[tc_dot + 1 :]
+                    if tc_field.startswith("tool_call."):
+                        tc_field = tc_field[len("tool_call.") :]
+                    if tc_field.startswith("function."):
+                        tc_field = tc_field[len("function.") :]
+                    tcs = entry.setdefault("_tool_calls", {})
+                    tc_obj = tcs.setdefault(tc_idx, {})
+                    if tc_field == "name":
+                        tc_obj["name"] = str(val)
+                    elif tc_field in {"arguments", "input"}:
+                        tc_obj["arguments"] = _safe_parse_json_or_str(val)
+                    elif tc_field == "id":
+                        tc_obj["call_id"] = str(val)
+    out: list[dict[str, Any]] = []
+    for idx in sorted(by_idx):
+        item = by_idx[idx]
+        msg: dict[str, Any] = {
+            "role": str(item.get("role") or "user"),
+            "content": item.get("content", ""),
+        }
+        if "_tool_calls" in item:
+            msg["_tool_calls"] = [
+                item["_tool_calls"][k]
+                for k in sorted(item["_tool_calls"])
+                if "name" in item["_tool_calls"][k]
+            ]
+        out.append(msg)
+    return out
+
+
+def _load_otel_payloads(
+    source: str | Path | bytes | dict[str, Any],
+) -> list[dict[str, Any]]:
+    if isinstance(source, dict):
+        return [source]
+    raw_text = _read_bounded_text(source, label="OTLP")
+    stripped = raw_text.strip()
+    if not stripped:
+        raise CorruptCassetteError("Invalid OTLP JSON: empty input.")
+    try:
+        parsed = json.loads(stripped)
+        if isinstance(parsed, dict):
+            return [parsed]
+        if isinstance(parsed, list) and all(isinstance(x, dict) for x in parsed):
+            return [{"spans": parsed}]
+        raise CorruptCassetteError("OTLP payload must be a JSON object or NDJSON stream.")
+    except json.JSONDecodeError as first_exc:
+        docs: list[dict[str, Any]] = []
+        for lineno, line in enumerate(stripped.splitlines(), start=1):
+            ln = line.strip()
+            if not ln:
+                continue
+            try:
+                obj = json.loads(ln)
+            except json.JSONDecodeError as exc:
+                raise CorruptCassetteError(f"Invalid OTLP JSON on line {lineno}: {exc}") from exc
+            if not isinstance(obj, dict):
+                raise CorruptCassetteError(
+                    f"OTLP NDJSON line {lineno} must be a JSON object."
+                ) from None
+            docs.append(obj)
+        if not docs:
+            raise CorruptCassetteError(f"Invalid OTLP JSON: {first_exc}") from first_exc
+        return docs
+
+
+def _is_llm_otel_span(attrs: dict[str, Any], events: Any) -> bool:
+    for k in attrs:
+        if k.startswith(("gen_ai.", "llm.", "openinference.")):
+            return True
+    if isinstance(events, list):
+        for ev in events:
+            if isinstance(ev, dict) and str(ev.get("name") or "").startswith(("gen_ai.", "llm.")):
+                return True
+    return False
+
+
 def import_from_otel(
     source: str | Path | bytes | dict[str, Any],
     *,
     output_path: str | Path = Path("imported.tape.json"),
+    filter_llm_only: bool = False,
     redact_pii: bool | str | Iterable[str] = False,
     custom_pricing: dict[str, ModelPrice] | None = None,
 ) -> Cassette:
-    """Import an OpenTelemetry OTLP JSON trace (spans or resourceSpans) into a Cassette."""
-    payload = _load_json_payload(source, label="OTLP")
+    """Import OTLP JSON/NDJSON, Langfuse, or Arize OpenInference spans into a Cassette."""
+    payloads = _load_otel_payloads(source)
 
     spans: list[dict[str, Any]] = []
-    if isinstance(payload.get("resourceSpans"), list):
-        for rs in payload["resourceSpans"]:
-            if not isinstance(rs, dict):
-                continue
-            for ss in rs.get("scopeSpans") or []:
-                if not isinstance(ss, dict):
+    saw_valid_container = False
+    for payload in payloads:
+        if isinstance(payload.get("resourceSpans"), list):
+            saw_valid_container = True
+            for rs in payload["resourceSpans"]:
+                if not isinstance(rs, dict):
                     continue
-                for sp in ss.get("spans") or []:
-                    if isinstance(sp, dict):
-                        spans.append(sp)
-    elif isinstance(payload.get("spans"), list):
-        spans = [sp for sp in payload["spans"] if isinstance(sp, dict)]
-    else:
+                for ss in rs.get("scopeSpans") or []:
+                    if not isinstance(ss, dict):
+                        continue
+                    for sp in ss.get("spans") or []:
+                        if isinstance(sp, dict):
+                            spans.append(sp)
+        elif isinstance(payload.get("spans"), list):
+            saw_valid_container = True
+            spans.extend(sp for sp in payload["spans"] if isinstance(sp, dict))
+        elif "attributes" in payload and ("name" in payload or "spanId" in payload):
+            saw_valid_container = True
+            spans.append(payload)
+
+    if not saw_valid_container:
         raise CorruptCassetteError("OTLP payload must contain 'resourceSpans' or 'spans'.")
 
     compiled_pii = resolve_pii_patterns(redact_pii)
@@ -658,8 +776,21 @@ def import_from_otel(
     interactions: list[Interaction] = []
     for sp in spans:
         attrs = _attrs_list_to_dict(sp.get("attributes"))
-        provider = str(attrs.get("gen_ai.system") or attrs.get("gen_ai.provider.name") or "openai")
-        raw_model = attrs.get("gen_ai.request.model") or attrs.get("gen_ai.response.model")
+        if filter_llm_only and not _is_llm_otel_span(attrs, sp.get("events")):
+            continue
+
+        provider = str(
+            attrs.get("gen_ai.system")
+            or attrs.get("gen_ai.provider.name")
+            or attrs.get("llm.provider")
+            or attrs.get("llm.system")
+            or "openai"
+        )
+        raw_model = (
+            attrs.get("gen_ai.request.model")
+            or attrs.get("gen_ai.response.model")
+            or attrs.get("llm.model_name")
+        )
         model = str(raw_model) if isinstance(raw_model, str) and raw_model != "unknown" else None
         method = str(attrs.get("http.request.method") or attrs.get("http.method") or "POST")
         url = str(attrs.get("url.full") or attrs.get("http.url") or "")
@@ -670,21 +801,49 @@ def import_from_otel(
         status_code = _coerce_status_code(raw_status, default=default_status)
 
         in_tok = int(
-            attrs.get("gen_ai.usage.input_tokens", attrs.get("gen_ai.usage.prompt_tokens", 0)) or 0
+            attrs.get(
+                "gen_ai.usage.input_tokens",
+                attrs.get(
+                    "gen_ai.usage.prompt_tokens",
+                    attrs.get("llm.token_count.prompt", 0),
+                ),
+            )
+            or 0
         )
         out_tok = int(
-            attrs.get("gen_ai.usage.output_tokens", attrs.get("gen_ai.usage.completion_tokens", 0))
+            attrs.get(
+                "gen_ai.usage.output_tokens",
+                attrs.get(
+                    "gen_ai.usage.completion_tokens",
+                    attrs.get("llm.token_count.completion", 0),
+                ),
+            )
             or 0
         )
         cached_tok = int(
             attrs.get(
                 "gen_ai.usage.cached_input_tokens",
-                attrs.get("gen_ai.usage.cache_read_input_tokens", 0),
+                attrs.get(
+                    "gen_ai.usage.cache_read_input_tokens",
+                    attrs.get("llm.token_count.prompt_details.cache_read", 0),
+                ),
             )
             or 0
         )
-        cache_create_tok = int(attrs.get("gen_ai.usage.cache_creation_tokens", 0) or 0)
-        reason_tok = int(attrs.get("gen_ai.usage.reasoning_tokens", 0) or 0)
+        cache_create_tok = int(
+            attrs.get(
+                "gen_ai.usage.cache_creation_tokens",
+                attrs.get("llm.token_count.prompt_details.cache_write", 0),
+            )
+            or 0
+        )
+        reason_tok = int(
+            attrs.get(
+                "gen_ai.usage.reasoning_tokens",
+                attrs.get("llm.token_count.completion_details.reasoning", 0),
+            )
+            or 0
+        )
 
         tool_calls: list[dict[str, Any]] = []
         for ev in sp.get("events") or []:
@@ -704,12 +863,56 @@ def import_from_otel(
             )
 
         raw_req_body = _safe_parse_json_or_str(
-            attrs.get("http.request.body", attrs.get("gen_ai.prompt"))
+            attrs.get(
+                "http.request.body",
+                attrs.get("gen_ai.prompt", attrs.get("llm.input_value")),
+            )
         )
+        if raw_req_body is None and "gen_ai.input.messages" in attrs:
+            parsed_in = _safe_parse_json_or_str(attrs["gen_ai.input.messages"])
+            if isinstance(parsed_in, list):
+                raw_req_body = {"model": model or "unknown", "messages": parsed_in}
+        if raw_req_body is None:
+            indexed_in = _extract_indexed_messages(
+                attrs, prefixes=("gen_ai.prompt.", "llm.input_messages.")
+            )
+            if indexed_in:
+                clean_msgs = [
+                    {"role": m["role"], "content": m.get("content", "")} for m in indexed_in
+                ]
+                raw_req_body = {"model": model or "unknown", "messages": clean_msgs}
+
         raw_resp_body = _safe_parse_json_or_str(
             attrs.get("http.response.body", attrs.get("gen_ai.completion"))
         )
-        text = str(attrs.get("gen_ai.output.text", attrs.get("gen_ai.completion.text", "")) or "")
+        text = str(
+            attrs.get(
+                "gen_ai.output.text",
+                attrs.get("gen_ai.completion.text", attrs.get("llm.output_value", "")),
+            )
+            or ""
+        )
+        if not text and "gen_ai.output.messages" in attrs:
+            parsed_out = _safe_parse_json_or_str(attrs["gen_ai.output.messages"])
+            if isinstance(parsed_out, list) and parsed_out and isinstance(parsed_out[0], dict):
+                text = str(parsed_out[0].get("content") or "")
+        indexed_out = _extract_indexed_messages(
+            attrs, prefixes=("gen_ai.completion.", "llm.output_messages.")
+        )
+        if indexed_out:
+            if not text:
+                text = str(indexed_out[0].get("content") or "")
+            for out_m in indexed_out:
+                for tc in out_m.get("_tool_calls", ()):
+                    t_args = tc.get("arguments")
+                    tool_calls.append(
+                        {
+                            "name": tc["name"],
+                            "call_id": tc.get("call_id"),
+                            "arguments": t_args if isinstance(t_args, dict) else {},
+                        }
+                    )
+
         thinking = str(attrs.get("gen_ai.output.thinking", "") or "")
 
         start_ns = int(sp.get("startTimeUnixNano", 0) or 0)
@@ -956,6 +1159,7 @@ def import_trace(
         return import_from_otel(
             source,
             output_path=output_path,
+            filter_llm_only=filter_llm_only,
             redact_pii=redact_pii,
             custom_pricing=custom_pricing,
         )
@@ -978,6 +1182,26 @@ def import_trace(
             custom_pricing=custom_pricing,
         )
     if name_low.endswith((".jsonl", ".ndjson")):
+        raw_ndjson = _read_bounded_text(path_obj, label="JSONL")
+        for line in raw_ndjson.splitlines():
+            sline = line.strip()
+            if not sline:
+                continue
+            try:
+                first_obj = json.loads(sline)
+            except json.JSONDecodeError:
+                first_obj = None
+            if isinstance(first_obj, dict) and (
+                "resourceSpans" in first_obj or "spans" in first_obj
+            ):
+                return import_from_otel(
+                    path_obj,
+                    output_path=output_path,
+                    filter_llm_only=filter_llm_only,
+                    redact_pii=redact_pii,
+                    custom_pricing=custom_pricing,
+                )
+            break
         return import_from_jsonl(
             path_obj,
             output_path=output_path,
@@ -1009,6 +1233,7 @@ def import_trace(
             return import_from_otel(
                 parsed,
                 output_path=output_path,
+                filter_llm_only=filter_llm_only,
                 redact_pii=redact_pii,
                 custom_pricing=custom_pricing,
             )

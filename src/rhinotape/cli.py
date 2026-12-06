@@ -3781,6 +3781,7 @@ def _cmd_import(
     redact_pii: str | None = None,
     gen_test: Path | None = None,
     force: bool = False,
+    as_json: bool = False,
 ) -> int:
     """Import HAR 1.2, OpenTelemetry OTLP JSON, or JSONL traces into a .tape.json cassette."""
     from rhinotape.codegen import generate_pytest_code
@@ -3819,11 +3820,25 @@ def _cmd_import(
         redact_pii=effective_pii,
     )
     cassette.save()
-    print(f"Imported {len(cassette.interactions)} interaction(s) -> {output}")
     if gen_test is not None:
         code = generate_pytest_code(cassette, cassette_ref=output.as_posix())
         _write_text_atomic(gen_test, code)
-        print(f"Generated pytest test -> {gen_test}")
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "source": str(source),
+                    "output": str(output),
+                    "interactions": len(cassette.interactions),
+                    "codegen": str(gen_test) if gen_test is not None else None,
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(f"Imported {len(cassette.interactions)} interaction(s) -> {output}")
+        if gen_test is not None:
+            print(f"Generated pytest test -> {gen_test}")
     return 0
 
 
@@ -4232,10 +4247,168 @@ class _FilteredSubparsers:
         return _NOOP_PARSER
 
 
+_CLI_HELP_CATEGORIES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "Core Record, Replay & Lifecycle",
+        (
+            "inspect",
+            "summary",
+            "stats",
+            "list",
+            "search",
+            "verify",
+            "replay-check",
+            "diff",
+            "semantic-diff",
+            "textconv",
+            "heal",
+            "reparse",
+            "redact",
+            "pseudonymize",
+            "encrypt",
+            "decrypt",
+            "rekey",
+            "convert",
+            "merge",
+            "split",
+            "fork",
+            "minimize",
+            "prune",
+            "gc",
+            "lock",
+            "push",
+            "pull",
+            "bundle",
+            "schema",
+            "doctor",
+            "pre-commit",
+        ),
+    ),
+    (
+        "Servers, Proxies & Execution",
+        (
+            "serve",
+            "run",
+            "mcp-proxy",
+            "shadow",
+            "benchmark",
+        ),
+    ),
+    (
+        "Import, Export & Codegen",
+        (
+            "import",
+            "import-otel",
+            "export",
+            "gen-test",
+            "dataset",
+            "batch",
+            "bridge",
+            "transpile",
+            "synth",
+            "openapi",
+            "env-manifest",
+        ),
+    ),
+    (
+        "Eval, FinOps & Analytics",
+        (
+            "compare",
+            "eval",
+            "rubric",
+            "agreement",
+            "metamorphic",
+            "experiment",
+            "drift",
+            "consistency",
+            "finops",
+            "pricing",
+            "chargeback",
+            "sustainability",
+            "cascade",
+            "semcache",
+            "prefix-cache",
+            "token-budget",
+            "context",
+            "stream-profile",
+            "tool-profile",
+            "tool-diet",
+            "prompts",
+            "compactor",
+            "corpus-prune",
+            "coverage",
+            "dashboard",
+            "report",
+            "ci-report",
+            "quarantine",
+            "shards",
+            "slo",
+            "slo-burn",
+            "canary",
+            "quota",
+            "circuit-breaker",
+            "failover",
+            "lineage",
+            "taxonomy",
+            "invariants",
+        ),
+    ),
+)
+
+
+class _CategorizedArgumentParser(argparse.ArgumentParser):
+    """Root ArgumentParser that renders subcommands grouped into 5 product sections."""
+
+    def format_help(self) -> str:
+        sub_actions = [a for a in self._actions if isinstance(a, argparse._SubParsersAction)]
+        if not sub_actions:
+            return super().format_help()
+        sub_action = sub_actions[0]
+        help_by_cmd: dict[str, str] = {}
+        order_cmds: list[str] = []
+        for choice_action in getattr(sub_action, "_choices_actions", ()):
+            cmd_name = choice_action.dest
+            order_cmds.append(cmd_name)
+            help_by_cmd[cmd_name] = choice_action.help or ""
+        for cmd_name in sub_action.choices:
+            if cmd_name not in help_by_cmd:
+                order_cmds.append(cmd_name)
+                help_by_cmd[cmd_name] = ""
+
+        lines = [
+            f"usage: {self.prog} [-h] [--version] <command> [args ...]",
+            "",
+            self.description or "",
+            "",
+            "options:",
+            "  -h, --help            show this help message and exit",
+            "  --version             show program's version number and exit",
+        ]
+        assigned: set[str] = set()
+        col_width = max((len(c) for c in order_cmds), default=18) + 2
+        for title, explicit_cmds in _CLI_HELP_CATEGORIES:
+            present = [c for c in explicit_cmds if c in help_by_cmd and c not in assigned]
+            if not present:
+                continue
+            assigned.update(present)
+            lines.extend(["", f"{title}:"])
+            for c in present:
+                lines.append(f"  {c:<{col_width}}{help_by_cmd[c]}".rstrip())
+
+        remaining = [c for c in order_cmds if c not in assigned]
+        if remaining:
+            lines.extend(["", "Security, Safety & Domain Audits:"])
+            for c in remaining:
+                lines.append(f"  {c:<{col_width}}{help_by_cmd[c]}".rstrip())
+        lines.append("")
+        return "\n".join(lines)
+
+
 def _build_parser_internal(
     only_command: str | None = None,
 ) -> tuple[argparse.ArgumentParser, bool]:
-    parser = argparse.ArgumentParser(
+    parser_cls = _CategorizedArgumentParser if only_command is None else argparse.ArgumentParser
+    parser = parser_cls(
         prog="rhinotape",
         description="Inspect, verify, diff, and redact rhinotape .tape.json cassettes.",
     )
@@ -4244,7 +4417,7 @@ def _build_parser_internal(
         action="version",
         version=f"%(prog)s {_VERSION}",
     )
-    real_sub = parser.add_subparsers(dest="command", required=True)
+    real_sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
     filtered: _FilteredSubparsers | None = (
         _FilteredSubparsers(real_sub, only_command) if only_command is not None else None
     )
@@ -10086,6 +10259,90 @@ def _build_parser_internal(
     p_srh.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_srh.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
+    p_iotel = sub.add_parser(
+        "import-otel",
+        help="Import OTel GenAI, OpenInference/Phoenix, Langfuse, or NDJSON OTLP spans.",
+    )
+    p_iotel.add_argument(
+        "source",
+        type=Path,
+        help="Path to OTLP JSON/NDJSON, OpenInference, or Langfuse span export.",
+    )
+    p_iotel.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=Path("imported.tape.json"),
+        help="Destination cassette path (default: imported.tape.json).",
+    )
+    p_iotel.add_argument(
+        "--llm-only",
+        action="store_true",
+        help="Skip non-LLM database, HTTP, or internal spans.",
+    )
+    p_iotel.add_argument(
+        "--redact-pii",
+        nargs="?",
+        const="",
+        default=None,
+        help="Redact PII (all built-in presets by default, or comma-separated list).",
+    )
+    p_iotel.add_argument(
+        "--codegen",
+        "--gen-test",
+        type=Path,
+        default=None,
+        dest="gen_test",
+        help="Also generate a ready-to-run pytest regression file.",
+    )
+    p_iotel.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite existing output cassette or generated pytest file.",
+    )
+    p_iotel.add_argument("--json", action="store_true", dest="as_json", help="Output JSON summary.")
+
+    p_gc = sub.add_parser(
+        "gc",
+        help="Detect and delete orphaned cassettes not referenced by tests or CI reports.",
+    )
+    p_gc.add_argument(
+        "cassette_dir",
+        type=Path,
+        nargs="?",
+        default=Path("."),
+        help="Cassette directory or file to scan (default: current directory).",
+    )
+    p_gc.add_argument(
+        "--tape-report",
+        type=Path,
+        default=None,
+        help="Path to pytest --tape-json-report JSON manifest.",
+    )
+    p_gc.add_argument(
+        "--source-dir",
+        type=Path,
+        action="append",
+        default=[],
+        dest="source_dirs",
+        help="Test or config directory/file to scan for cassette references (repeatable).",
+    )
+    p_gc.add_argument(
+        "--delete",
+        action="store_true",
+        help="Delete orphaned cassette files on disk (default: dry-run).",
+    )
+    p_gc.add_argument(
+        "--fail-on-unused",
+        action="store_true",
+        help="Exit 1 when orphaned cassettes exist in dry-run mode.",
+    )
+    p_gc.add_argument(
+        "--markdown", action="store_true", dest="as_markdown", help="Markdown report."
+    )
+    p_gc.add_argument("--json", action="store_true", dest="as_json", help="Output JSON report.")
+    p_gc.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
+
     return parser, (filtered.matched if filtered is not None else True)
 
 
@@ -10124,6 +10381,30 @@ def main(argv: list[str] | None = None) -> int:
         parser = _get_full_parser()
     args = parser.parse_args(raw_argv)
     try:
+        if args.command == "import-otel":
+            return _cmd_import(
+                args.source,
+                output=args.output,
+                fmt="otel",
+                llm_only=args.llm_only,
+                redact_pii=args.redact_pii,
+                gen_test=args.gen_test,
+                force=args.force,
+                as_json=args.as_json,
+            )
+        if args.command == "gc":
+            from rhinotape.gc import run_gc_cli
+
+            return run_gc_cli(
+                args.cassette_dir,
+                tape_report=args.tape_report,
+                source_dirs=args.source_dirs,
+                delete=args.delete,
+                fail_on_unused=args.fail_on_unused,
+                as_markdown=args.as_markdown,
+                as_json=args.as_json,
+                output=args.output,
+            )
         if args.command == "search-index-audit":
             from rhinotape.search_index_audit import run_search_index_cli
 
