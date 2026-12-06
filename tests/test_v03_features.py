@@ -32,7 +32,7 @@ pytest_plugins = ["pytester"]
 
 
 def test_single_source_version() -> None:
-    assert __version__ == "1.0.0"
+    assert __version__ == "1.1.0"
 
 
 def test_cached_input_pricing_and_pricing_file(

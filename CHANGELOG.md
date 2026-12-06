@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-06
+
+### Added
+- **Append-Only Streaming JSONL Cassettes (`.tape.jsonl`, `.tape.jsonl.gz`, `.tape.jsonl.enc`, `.tape.jsonl.gz.enc`):** `Cassette.iter_jsonl()` $O(1)$ memory streaming reader, `Cassette.append_jsonl_interactions()` $O(1)$ disk append, and `TapeSession` incremental append support (`3.65x` faster multi-turn sequential saves) (#196).
+- **HTTP/1.1 Keep-Alive & Bidirectional RFC 6455 WebSocket Proxy in `TapeReplayServer`:** Upgraded `TapeReplayServer` to `HTTP/1.1` with `TCP_NODELAY` (`10.83x` faster pooled throughput) and non-blocking idle socket shutdown, plus live `ws://` / `wss://` WebSocket passthrough recording with PII scrubbing and offline `.ws.tape.json*` replay (`srv.ws_url`, automatic Ping/Pong) (#197).
+- **Production OTel / OpenInference / Langfuse Trace Importer (`rhinotape import-otel`):** Multi-line NDJSON OTLP Collector ingestion, Arize Phoenix / OpenInference (`llm.*`), Langfuse / Traceloop (`gen_ai.prompt.<i>.*`), and OTel GenAI v1.28+ (`gen_ai.input.messages`) message & tool-call extraction, `--llm-only` span filtering, and `--codegen` pytest generation (#198).
+- **Cassette Garbage Collection (`rhinotape gc` / `collect_unused_cassettes()`):** Cross-reference `pytest --tape-json-report` manifests and/or test source directories to detect, gate (`--fail-on-unused`), or delete (`--delete`) orphaned cassettes (#198).
+- **Sticky PR Comment Upserts & Hardened Composite GitHub Action (`action.yml`):** Added `comment-on-pr: true` + `upsert_github_pr_comment()` idempotent marker updates, hardened `RHINOTAPE_VERSION` against shell injection, and fixed `$GITHUB_STEP_SUMMARY` append behavior (#194).
+- **Categorized CLI `--help`:** Grouped `rhinotape --help` into 5 scannable product sections (`Core Record, Replay & Lifecycle`, `Servers, Proxies & Execution`, `Import, Export & Codegen`, `Eval, FinOps & Analytics`, `Security, Safety & Domain Audits`) (#198).
+- **Expanded Domain & Security Audit Suite:** Added comprehensive offline audit modules and CLI subcommands across MCP, A2A, RAG, OAuth delegation, SQL, webhooks, sandbox execution, computer-use, realtime audio/WebSocket, FinOps chargeback, SLO burn rates, model cascades, and enterprise infrastructure guardrails.
+
+### Changed
+- **12.4× Faster Package Import & Zero-Overhead Pytest Autoload (`__init__.pyi`):** Split static PEP 561 type re-exports into `src/rhinotape/__init__.pyi` and deferred runtime `importlib`/`typing` loading (`import rhinotape` dropped from `13.7 ms` to `1.1 ms`) alongside lazy `pytest11` plugin hook imports (#146, #195).
+- **2×–200× Hot-Path Runtime & CLI Optimizations:** Copy-on-write redaction, cached fingerprints & encoded replay responses, pre-compiled regexes, streaming JSONL/SARIF/FinOps/policy scanners, single-subparser CLI construction (`rhinotape --version` / single-command startup `16x` faster), and parallelized test suites (`2x` faster local pytest, `4.5x` faster macOS CI) (#146–#180).
+
 ### Fixed
 - Expose botocore patching, signing, healing, and extra sensitive header/query settings through `TapeConfig` and its environment bootstrap; resolve per-session `tape_dir` overrides without forwarding them to `TapeSession` (#83).
 - Show `n/a` instead of a negative latency on HTML trace viewer cards, and make thinking text and request bodies searchable in the viewer (rest of #71).
