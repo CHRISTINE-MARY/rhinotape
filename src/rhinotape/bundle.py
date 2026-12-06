@@ -35,6 +35,7 @@ from rhinotape.models import (
 )
 from rhinotape.scrubbing import (
     BUILTIN_SECRET_PATTERNS,
+    compile_sensitive_headers,
     fingerprint_request,
     redact_body,
     redact_text,
@@ -55,6 +56,11 @@ __all__ = [
 BUNDLE_VERSION = 1
 MAX_BUNDLE_BYTES = 200 * 1024 * 1024
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_.-]+")
+_DEFAULT_SENSITIVE_HEADERS = compile_sensitive_headers()
+_BUNDLE_SCRUB_PATTERNS: tuple[re.Pattern[str], ...] = (
+    *resolve_pii_patterns("all"),
+    *(pat for _, pat in BUILTIN_SECRET_PATTERNS),
+)
 
 
 @dataclass(frozen=True)
@@ -152,15 +158,12 @@ class BundleManifest:
 def _scrub_header_map(
     headers: dict[str, str], patterns: tuple[re.Pattern[str], ...]
 ) -> dict[str, str]:
-    base = scrub_headers(list(headers.items()))
+    base = scrub_headers(headers, compiled=_DEFAULT_SENSITIVE_HEADERS)
     return {k: redact_text(v, patterns) for k, v in base.items()}
 
 
 def _scrub_cassette_for_bundle(cassette: Cassette) -> Cassette:
-    patterns: tuple[re.Pattern[str], ...] = (
-        *resolve_pii_patterns("all"),
-        *(pat for _, pat in BUILTIN_SECRET_PATTERNS),
-    )
+    patterns = _BUNDLE_SCRUB_PATTERNS
     cleaned: list[Interaction] = []
 
     for inter in cassette.interactions:
@@ -168,7 +171,7 @@ def _scrub_cassette_for_bundle(cassette: Cassette) -> Cassette:
         clean_url = redact_text(scrub_url(req.url), patterns)
         clean_req_headers = _scrub_header_map(req.headers, patterns)
         if req.body_encoding not in {"empty", "base64"}:
-            clean_req_body = redact_body(copy.deepcopy(req.body), redact_patterns=patterns)
+            clean_req_body = redact_body(req.body, redact_patterns=patterns)
         else:
             clean_req_body = copy.deepcopy(req.body)
         if clean_url != req.url or clean_req_body != req.body or clean_req_headers != req.headers:
@@ -189,7 +192,7 @@ def _scrub_cassette_for_bundle(cassette: Cassette) -> Cassette:
         resp = inter.response
         clean_resp_headers = _scrub_header_map(resp.headers, patterns)
         if resp.body_encoding not in {"empty", "base64"}:
-            clean_resp_body = redact_body(copy.deepcopy(resp.body), redact_patterns=patterns)
+            clean_resp_body = redact_body(resp.body, redact_patterns=patterns)
         else:
             clean_resp_body = copy.deepcopy(resp.body)
         clean_chunks = (
@@ -209,7 +212,7 @@ def _scrub_cassette_for_bundle(cassette: Cassette) -> Cassette:
         clean_tcs = tuple(
             replace(
                 tc,
-                arguments=redact_body(copy.deepcopy(tc.arguments), redact_patterns=patterns),
+                arguments=redact_body(tc.arguments, redact_patterns=patterns),
             )
             for tc in inter.llm.tool_calls
         )

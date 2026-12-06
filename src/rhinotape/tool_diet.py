@@ -356,8 +356,9 @@ def _slim_payload_field(
         raw if isinstance(raw, str) else json.dumps(raw, separators=(",", ":"), ensure_ascii=False)
     )
     stats = {"null_empty": 0, "noise_keys": 0}
+    slim_input = parsed if isinstance(raw, str) else copy.deepcopy(parsed)
     slimmed = _slim_value(
-        copy.deepcopy(parsed),
+        slim_input,
         drop_nulls=drop_nulls,
         drop_empty_containers=drop_empty_containers,
         strip_keys=strip_set,
@@ -395,15 +396,19 @@ def slim_cassette_tool_outputs(
     for inter in cassette.interactions:
         req = inter.request
         resp = inter.response
-        new_req_body = copy.deepcopy(req.body)
-        new_resp_body = copy.deepcopy(resp.body)
+        new_req_body = req.body
+        new_resp_body = resp.body
         req_changed = False
         resp_changed = False
 
-        if isinstance(new_req_body, dict) and isinstance(new_req_body.get("messages"), list):
-            for msg in new_req_body["messages"]:
+        if isinstance(req.body, dict) and isinstance(req.body.get("messages"), list):
+            orig_msgs = req.body["messages"]
+            cloned_msgs: list[Any] | None = None
+            for m_idx, msg in enumerate(orig_msgs):
                 if not isinstance(msg, dict):
                     continue
+                cur_msg = msg
+                msg_cloned = False
                 if str(msg.get("role") or "").lower() == "tool":
                     new_val, cb, ca, chg = _slim_payload_field(
                         msg.get("content"),
@@ -415,10 +420,13 @@ def slim_cassette_tool_outputs(
                     chars_before += cb
                     chars_after += ca
                     if chg:
-                        msg["content"] = new_val
+                        cur_msg = {**cur_msg, "content": new_val}
+                        msg_cloned = True
                         req_changed = True
-                if isinstance(msg.get("content"), list):
-                    for part in msg["content"]:
+                if isinstance(cur_msg.get("content"), list):
+                    orig_parts = cur_msg["content"]
+                    cloned_parts: list[Any] | None = None
+                    for p_idx, part in enumerate(orig_parts):
                         if isinstance(part, dict) and part.get("type") == "tool_result":
                             new_val, cb, ca, chg = _slim_payload_field(
                                 part.get("content"),
@@ -430,17 +438,28 @@ def slim_cassette_tool_outputs(
                             chars_before += cb
                             chars_after += ca
                             if chg:
-                                part["content"] = new_val
+                                if cloned_parts is None:
+                                    cloned_parts = list(orig_parts)
+                                cloned_parts[p_idx] = {**part, "content": new_val}
                                 req_changed = True
+                    if cloned_parts is not None:
+                        cur_msg = {**cur_msg, "content": cloned_parts}
+                        msg_cloned = True
+                if msg_cloned:
+                    if cloned_msgs is None:
+                        cloned_msgs = list(orig_msgs)
+                    cloned_msgs[m_idx] = cur_msg
+            if cloned_msgs is not None:
+                new_req_body = {**req.body, "messages": cloned_msgs}
 
         # MCP JSON-RPC response result slimming
         if (
-            isinstance(new_resp_body, dict)
-            and new_resp_body.get("jsonrpc") == "2.0"
-            and "result" in new_resp_body
+            isinstance(resp.body, dict)
+            and resp.body.get("jsonrpc") == "2.0"
+            and "result" in resp.body
         ):
             new_res, cb, ca, chg = _slim_payload_field(
-                new_resp_body["result"],
+                resp.body["result"],
                 drop_nulls=drop_nulls,
                 drop_empty_containers=drop_empty_containers,
                 strip_set=strip_set,
@@ -449,7 +468,7 @@ def slim_cassette_tool_outputs(
             chars_before += cb
             chars_after += ca
             if chg:
-                new_resp_body["result"] = new_res
+                new_resp_body = {**resp.body, "result": new_res}
                 resp_changed = True
 
         if not req_changed and not resp_changed:
