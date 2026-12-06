@@ -1,5 +1,5 @@
 name: "rhinotape CI Gate"
-description: "Verify LLM cassettes for secrets, PII, staleness, deprecated models, eval suites, and cost regressions."
+description: "Verify LLM cassettes for secrets, PII, staleness, deprecated models, eval suites, cost regressions, and sticky PR comments."
 branding:
   icon: "shield"
   color: "blue"
@@ -41,6 +41,14 @@ inputs:
     description: "Optional max cassette age (e.g. 30d)"
     required: false
     default: ""
+  max-cost-increase-pct:
+    description: "Optional max percentage cost increase allowed in compare/diff mode"
+    required: false
+    default: ""
+  fail-on-tool-change:
+    description: "Fail compare/diff mode if tool call sequences change"
+    required: false
+    default: "false"
   sarif-file:
     description: "Optional output path for SARIF v2.1.0 findings (verify mode)"
     required: false
@@ -49,6 +57,18 @@ inputs:
     description: "Append Markdown report to GITHUB_STEP_SUMMARY when supported"
     required: false
     default: "true"
+  comment-on-pr:
+    description: "Post or update a single sticky pull request comment with the Markdown report"
+    required: false
+    default: "false"
+  comment-tag:
+    description: "HTML marker tag used to identify and update the sticky PR comment"
+    required: false
+    default: "rhinotape-ci-report"
+  github-token:
+    description: "GitHub token with pull-requests:write permission for sticky PR comments"
+    required: false
+    default: ${{ github.token }}
   python-version:
     description: "Python version to install via setup-python"
     required: false
@@ -62,6 +82,9 @@ outputs:
   sarif-file:
     description: "Path to generated SARIF v2.1.0 report, if requested"
     value: ${{ steps.run_rhinotape.outputs.sarif_file }}
+  comment-id:
+    description: "GitHub issue comment ID created or updated when comment-on-pr is enabled"
+    value: ${{ steps.run_rhinotape.outputs.comment_id }}
 
 runs:
   using: "composite"
@@ -73,7 +96,9 @@ runs:
 
     - name: Install rhinotape
       shell: bash
-      run: python -m pip install --upgrade "${{ inputs.rhinotape-version }}"
+      env:
+        RHINOTAPE_VERSION: ${{ inputs.rhinotape-version }}
+      run: python -m pip install --upgrade -- "$RHINOTAPE_VERSION"
 
     - name: Execute rhinotape
       id: run_rhinotape
@@ -88,10 +113,19 @@ runs:
         CHECK_PII: ${{ inputs.check-pii }}
         VERIFY_SIGNATURES: ${{ inputs.verify-signatures }}
         MAX_AGE: ${{ inputs.max-age }}
+        MAX_COST_INCREASE_PCT: ${{ inputs.max-cost-increase-pct }}
+        FAIL_ON_TOOL_CHANGE: ${{ inputs.fail-on-tool-change }}
         SARIF_FILE: ${{ inputs.sarif-file }}
         MD_SUMMARY: ${{ inputs.markdown-summary }}
+        COMMENT_ON_PR: ${{ inputs.comment-on-pr }}
+        COMMENT_TAG: ${{ inputs.comment-tag }}
+        GH_TOKEN_INPUT: ${{ inputs.github-token }}
       run: |
         set -euo pipefail
+        report_md="$(mktemp)"
+        trap 'rm -f "$report_md"' EXIT
+        rc=0
+
         case "$MODE" in
           verify)
             args=(verify "$TARGET")
@@ -103,43 +137,87 @@ runs:
               args+=(--format sarif -o "$SARIF_FILE")
               echo "sarif_file=$SARIF_FILE" >> "$GITHUB_OUTPUT"
             fi
-            rhinotape "${args[@]}"
+            rhinotape "${args[@]}" || rc=$?
+            if [ "$MD_SUMMARY" = "true" ] || [ "$COMMENT_ON_PR" = "true" ]; then
+              rhinotape ci-report "$TARGET" --format step-summary --warn-only -o "$report_md" || true
+            fi
             ;;
           eval)
             if [ -z "$SUITE" ]; then
               echo "Error: 'suite' input is required for mode=eval" >&2
               exit 1
             fi
-            if [ "$MD_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-              rhinotape eval "$SUITE" --format markdown -o "$GITHUB_STEP_SUMMARY"
-            else
-              rhinotape eval "$SUITE"
-            fi
+            rhinotape eval "$SUITE" --format markdown -o "$report_md" || rc=$?
+            cat "$report_md"
             ;;
           compare)
             if [ -z "$BASELINE" ] || [ -z "$CANDIDATE" ]; then
               echo "Error: 'baseline' and 'candidate' inputs are required for mode=compare" >&2
               exit 1
             fi
-            if [ "$MD_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-              rhinotape compare "$BASELINE" "$CANDIDATE" --markdown | tee -a "$GITHUB_STEP_SUMMARY"
-            else
-              rhinotape compare "$BASELINE" "$CANDIDATE"
+            c_args=(compare "$BASELINE" "$CANDIDATE" --markdown -o "$report_md")
+            if [ -n "$MAX_COST_INCREASE_PCT" ]; then
+              c_args+=(--max-cost-increase-pct "$MAX_COST_INCREASE_PCT")
             fi
+            if [ "$FAIL_ON_TOOL_CHANGE" = "true" ]; then
+              c_args+=(--fail-on-tool-drift)
+            fi
+            rhinotape "${c_args[@]}" || rc=$?
+            cat "$report_md"
             ;;
           diff)
             if [ -z "$BASELINE" ] || [ -z "$CANDIDATE" ]; then
               echo "Error: 'baseline' and 'candidate' inputs are required for mode=diff" >&2
               exit 1
             fi
-            if [ "$MD_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-              rhinotape diff "$BASELINE" "$CANDIDATE" --markdown | tee -a "$GITHUB_STEP_SUMMARY"
-            else
-              rhinotape diff "$BASELINE" "$CANDIDATE"
+            d_args=(diff "$BASELINE" "$CANDIDATE" --markdown)
+            if [ -n "$MAX_COST_INCREASE_PCT" ]; then
+              d_args+=(--max-cost-increase-pct "$MAX_COST_INCREASE_PCT")
             fi
+            if [ "$FAIL_ON_TOOL_CHANGE" = "true" ]; then
+              d_args+=(--fail-on-tool-change)
+            fi
+            rhinotape "${d_args[@]}" > "$report_md" || rc=$?
+            cat "$report_md"
             ;;
           *)
             echo "Error: unsupported mode '$MODE' (expected verify, eval, compare, or diff)" >&2
             exit 1
             ;;
         esac
+
+        if [ "$MD_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -s "$report_md" ]; then
+          {
+            cat "$report_md"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        if [ "$COMMENT_ON_PR" = "true" ] && [ -s "$report_md" ] && [ -n "${GH_TOKEN_INPUT:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+          REPORT_MD_FILE="$report_md" python - <<'PY'
+        import os
+        from pathlib import Path
+        from rhinotape.ci_reporters import resolve_github_pr_number, upsert_github_pr_comment
+
+        pr_num = resolve_github_pr_number(
+            event_path=os.environ.get("GITHUB_EVENT_PATH"),
+            github_ref=os.environ.get("GITHUB_REF"),
+        )
+        if pr_num is not None:
+            body = Path(os.environ["REPORT_MD_FILE"]).read_text(encoding="utf-8")
+            res = upsert_github_pr_comment(
+                os.environ["GITHUB_REPOSITORY"],
+                pr_num,
+                body,
+                token=os.environ["GH_TOKEN_INPUT"],
+                api_url=os.environ.get("GITHUB_API_URL", "https://api.github.com"),
+                comment_tag=os.environ.get("COMMENT_TAG", "rhinotape-ci-report"),
+            )
+            gh_out = os.environ.get("GITHUB_OUTPUT")
+            if gh_out and res.get("comment_id"):
+                with open(gh_out, "a", encoding="utf-8") as fh:
+                    fh.write(f"comment_id={res['comment_id']}\n")
+        PY
+        fi
+
+        exit "$rc"

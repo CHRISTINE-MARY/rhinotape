@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from rhinotape.cassette import Cassette, iter_cassette_files
 from rhinotape.context_window import inspect_context_window
@@ -19,10 +21,13 @@ __all__ = [
     "CIAnnotation",
     "CIReportSummary",
     "collect_ci_report",
+    "format_pr_comment_markdown",
     "render_ci_junit_xml",
     "render_github_annotations",
     "render_github_step_summary",
     "render_gitlab_codequality",
+    "resolve_github_pr_number",
+    "upsert_github_pr_comment",
 ]
 
 
@@ -400,7 +405,8 @@ def run_ci_report_cli(
 
     if step_summary_file is not None:
         step_summary_file.parent.mkdir(parents=True, exist_ok=True)
-        step_summary_file.write_text(render_github_step_summary(summary), encoding="utf-8")
+        with step_summary_file.open("a", encoding="utf-8") as sf:
+            sf.write(render_github_step_summary(summary))
 
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -411,3 +417,148 @@ def run_ci_report_cli(
     if warn_only or summary.passed:
         return 0
     return 1
+
+
+_SAFE_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_SAFE_COMMENT_TAG_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
+_PR_REF_RE = re.compile(r"^refs/pull/(\d+)/")
+
+
+def format_pr_comment_markdown(
+    body_markdown: str,
+    *,
+    comment_tag: str = "rhinotape-ci-report",
+) -> str:
+    """Attach an idempotent HTML marker comment for sticky GitHub PR updates."""
+    clean_tag = comment_tag.strip()
+    if not clean_tag or not _SAFE_COMMENT_TAG_RE.match(clean_tag):
+        raise ValueError(f"Invalid comment_tag {comment_tag!r}; use alphanumeric/dash characters.")
+    marker = f"<!-- {clean_tag} -->"
+    stripped = body_markdown.strip()
+    if marker in stripped:
+        return stripped + "\n"
+    return f"{marker}\n{stripped}\n"
+
+
+def resolve_github_pr_number(
+    *,
+    event_path: Path | str | None = None,
+    github_ref: str | None = None,
+) -> int | None:
+    """Extract pull request number from GITHUB_EVENT_PATH payload or GITHUB_REF."""
+    if event_path:
+        p = Path(event_path)
+        if p.is_file():
+            try:
+                payload = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                payload = None
+            if isinstance(payload, dict):
+                pr_obj = payload.get("pull_request")
+                if isinstance(pr_obj, dict):
+                    num = pr_obj.get("number")
+                    if isinstance(num, int) and not isinstance(num, bool) and num > 0:
+                        return num
+                issue_obj = payload.get("issue")
+                if isinstance(issue_obj, dict) and "pull_request" in issue_obj:
+                    num = issue_obj.get("number")
+                    if isinstance(num, int) and not isinstance(num, bool) and num > 0:
+                        return num
+                raw_num = payload.get("number")
+                if (
+                    isinstance(raw_num, int)
+                    and not isinstance(raw_num, bool)
+                    and raw_num > 0
+                    and isinstance(payload.get("pull_request"), dict)
+                ):
+                    return raw_num
+
+    if github_ref:
+        m = _PR_REF_RE.match(github_ref.strip())
+        if m is not None:
+            return int(m.group(1))
+    return None
+
+
+def upsert_github_pr_comment(
+    repo: str,
+    pr_number: int,
+    body_markdown: str,
+    *,
+    token: str,
+    api_url: str = "https://api.github.com",
+    comment_tag: str = "rhinotape-ci-report",
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    """Create or update a single sticky GitHub PR comment identified by `comment_tag`."""
+    clean_repo = repo.strip()
+    if not _SAFE_REPO_RE.match(clean_repo):
+        raise ValueError(f"Invalid GitHub repository slug {repo!r}; expected 'owner/name'.")
+    if isinstance(pr_number, bool) or not isinstance(pr_number, int) or pr_number < 1:
+        raise ValueError(f"pr_number must be a positive integer, got {pr_number!r}.")
+    clean_token = token.strip()
+    if not clean_token:
+        raise ValueError("GitHub token must be a non-empty string.")
+    base = api_url.strip().rstrip("/")
+    parsed_api = urlsplit(base)
+    if parsed_api.scheme not in {"http", "https"} or not parsed_api.netloc:
+        raise ValueError(f"Invalid GitHub API URL {api_url!r}.")
+
+    marked_body = format_pr_comment_markdown(body_markdown, comment_tag=comment_tag)
+    marker = f"<!-- {comment_tag.strip()} -->"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {clean_token}",
+        "Content-Type": "application/json",
+        "User-Agent": "rhinotape-ci",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+    existing_id: int | None = None
+    for page in range(1, 11):
+        list_url = f"{base}/repos/{clean_repo}/issues/{pr_number}/comments?per_page=100&page={page}"
+        req = urllib.request.Request(list_url, headers=headers, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+            items = json.loads(resp.read().decode("utf-8"))
+        if not isinstance(items, list) or not items:
+            break
+        for item in items:
+            if isinstance(item, dict) and marker in str(item.get("body") or ""):
+                cid = item.get("id")
+                if isinstance(cid, int) and not isinstance(cid, bool):
+                    existing_id = cid
+                    break
+        if existing_id is not None or len(items) < 100:
+            break
+
+    payload_bytes = json.dumps({"body": marked_body}, ensure_ascii=False).encode("utf-8")
+    if existing_id is not None:
+        target_url = f"{base}/repos/{clean_repo}/issues/comments/{existing_id}"
+        method = "PATCH"
+        action = "updated"
+    else:
+        target_url = f"{base}/repos/{clean_repo}/issues/{pr_number}/comments"
+        method = "POST"
+        action = "created"
+
+    write_req = urllib.request.Request(
+        target_url, data=payload_bytes, headers=headers, method=method
+    )
+    with urllib.request.urlopen(write_req, timeout=timeout) as resp:  # noqa: S310
+        created_or_updated = json.loads(resp.read().decode("utf-8"))
+
+    out_id = (
+        created_or_updated.get("id", existing_id)
+        if isinstance(created_or_updated, dict)
+        else existing_id
+    )
+    html_url = (
+        str(created_or_updated.get("html_url") or "")
+        if isinstance(created_or_updated, dict)
+        else ""
+    )
+    return {
+        "action": action,
+        "comment_id": out_id,
+        "html_url": html_url,
+    }
