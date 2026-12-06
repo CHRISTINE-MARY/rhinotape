@@ -14,7 +14,7 @@ from typing import Any
 
 from rhinotape.cassette import Cassette, iter_cassette_files
 from rhinotape.models import Interaction, TapeNotFoundError
-from rhinotape.pricing import estimate_cache_savings_usd, estimate_cost_usd
+from rhinotape.pricing import ModelPrice, estimate_cache_savings_usd, estimate_cost_usd
 
 __all__ = [
     "ChargebackReport",
@@ -137,31 +137,43 @@ def _resolve_tenant(inter: Interaction, cas_metadata: Mapping[str, Any]) -> str:
     return "unattributed"
 
 
-def _interaction_cost_and_savings(inter: Interaction) -> tuple[float, float]:
+def _interaction_cost_and_savings(
+    inter: Interaction,
+    custom_pricing: dict[str, ModelPrice] | None = None,
+) -> tuple[float, float]:
     usage = inter.llm.usage
-    cost = 0.0
+    rec_cost = inter.llm.estimated_cost_usd
+    cost = (
+        float(rec_cost)
+        if (custom_pricing is None and math.isfinite(rec_cost) and rec_cost > 0.0)
+        else 0.0
+    )
     savings = 0.0
     if inter.llm.model:
-        est = estimate_cost_usd(
-            inter.llm.model,
-            usage.input_tokens,
-            usage.output_tokens,
-            cached_input_tokens=usage.cached_input_tokens,
-            cache_creation_tokens=usage.cache_creation_tokens,
-        )
-        if math.isfinite(est) and est > 0.0:
-            cost = est
-        sav = estimate_cache_savings_usd(
-            inter.llm.model,
-            usage.input_tokens,
-            usage.output_tokens,
-            cached_input_tokens=usage.cached_input_tokens,
-            cache_creation_tokens=usage.cache_creation_tokens,
-        )
-        if math.isfinite(sav) and sav > 0.0:
-            savings = sav
-    if cost <= 0.0 and math.isfinite(inter.llm.estimated_cost_usd):
-        cost = max(0.0, float(inter.llm.estimated_cost_usd))
+        if cost <= 0.0 and (
+            custom_pricing is not None or usage.input_tokens > 0 or usage.output_tokens > 0
+        ):
+            est = estimate_cost_usd(
+                inter.llm.model,
+                usage.input_tokens,
+                usage.output_tokens,
+                custom_pricing=custom_pricing,
+                cached_input_tokens=usage.cached_input_tokens,
+                cache_creation_tokens=usage.cache_creation_tokens,
+            )
+            if math.isfinite(est) and est > 0.0:
+                cost = est
+        if usage.cached_input_tokens > 0 or usage.cache_creation_tokens > 0:
+            sav = estimate_cache_savings_usd(
+                inter.llm.model,
+                usage.input_tokens,
+                usage.output_tokens,
+                custom_pricing=custom_pricing,
+                cached_input_tokens=usage.cached_input_tokens,
+                cache_creation_tokens=usage.cache_creation_tokens,
+            )
+            if math.isfinite(sav):
+                savings = sav
     return (cost, savings)
 
 
@@ -188,9 +200,13 @@ def build_chargeback_report(
     *,
     budgets: Mapping[str, float] | None = None,
     forbid_unattributed: bool = False,
+    custom_pricing: Mapping[str, ModelPrice] | None = None,
     encryption_key: str | bytes | None = None,
 ) -> ChargebackReport:
     """Aggregate LLM spend and cache savings per attributed tenant and check USD budgets."""
+    pricing_dict: dict[str, ModelPrice] | None = (
+        dict(custom_pricing) if custom_pricing is not None else None
+    )
     norm_budgets: dict[str, float] = {}
     if budgets is not None:
         for k, v in budgets.items():
@@ -211,7 +227,7 @@ def build_chargeback_report(
         for inter in cas.interactions:
             total_calls += 1
             tenant = _resolve_tenant(inter, cas.metadata)
-            cost, savings = _interaction_cost_and_savings(inter)
+            cost, savings = _interaction_cost_and_savings(inter, pricing_dict)
 
             b = buckets[tenant]
             b.calls += 1

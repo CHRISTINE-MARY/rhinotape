@@ -26,6 +26,14 @@ _FENCE_CLOSED_RE = re.compile(
     re.S,
 )
 _FENCE_OPEN_RE = re.compile(r"^\s*```(?:json|[A-Za-z0-9_-]+)?\s*\n(.*)$", re.S)
+_EMBEDDED_FENCE_CLOSED_RE = re.compile(
+    r"```(?:[A-Za-z0-9_+.-]+)?[ \t]*\r?\n?(.*?)\r?\n?[ \t]*```",
+    re.S,
+)
+_EMBEDDED_FENCE_OPEN_RE = re.compile(
+    r"```(?:json|[A-Za-z0-9_+.-]+)?[ \t]*\r?\n(.*)$",
+    re.S,
+)
 
 
 @dataclass(frozen=True)
@@ -277,9 +285,27 @@ def repair_json_text(
         if m_open is not None:
             cur = m_open.group(1).strip()
             steps.append("strip_markdown_fence")
+        elif "```" in cur:
+            m_emb_closed = _EMBEDDED_FENCE_CLOSED_RE.search(cur)
+            if m_emb_closed is not None:
+                had_outer_prose = bool(
+                    cur[: m_emb_closed.start()].strip() or cur[m_emb_closed.end() :].strip()
+                )
+                cur = m_emb_closed.group(1).strip()
+                if had_outer_prose:
+                    steps.append("strip_prose_wrapper")
+                steps.append("strip_markdown_fence")
+            else:
+                m_emb_open = _EMBEDDED_FENCE_OPEN_RE.search(cur)
+                if m_emb_open is not None:
+                    had_outer_prose = bool(cur[: m_emb_open.start()].strip())
+                    cur = m_emb_open.group(1).strip()
+                    if had_outer_prose:
+                        steps.append("strip_prose_wrapper")
+                    steps.append("strip_markdown_fence")
 
     cur, prose_changed = _strip_outer_prose(cur)
-    if prose_changed:
+    if prose_changed and "strip_prose_wrapper" not in steps:
         steps.append("strip_prose_wrapper")
 
     cur, py_changed = _replace_python_literals_outside_strings(cur)
