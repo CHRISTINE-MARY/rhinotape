@@ -189,7 +189,7 @@ def _extract_turn_sources(inter: Interaction) -> tuple[int, dict[int, str], str]
         indexed[next_idx] = src_txt
         next_idx += 1
 
-    source_count = max(indexed.keys(), default=0)
+    source_count = len(indexed)
     return (source_count, indexed, "\n".join(prompt_parts))
 
 
@@ -259,7 +259,7 @@ def verify_citations(
                                 detail="Citation index [0] is invalid for 1-based sources.",
                             )
                         )
-                    elif source_count == 0 or num > source_count:
+                    elif source_count == 0 or num not in indexed_sources:
                         issues.append(
                             CitationIssue(
                                 rule_id="CIT002",
@@ -286,7 +286,7 @@ def verify_citations(
                             detail=f"Malformed 0-indexed keyed citation {cite_lbl}.",
                         )
                     )
-                elif source_count == 0 or num > source_count:
+                elif source_count == 0 or num not in indexed_sources:
                     issues.append(
                         CitationIssue(
                             rule_id="CIT002",
