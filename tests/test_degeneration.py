@@ -270,3 +270,30 @@ def test_dgn001_ignores_repeated_urls() -> None:
     reply = "References: " + "https://example.org/a/repeated/path/to/document " * 5
     cas = CassetteBuilder().add_openai_chat("References", reply=reply).build()
     assert not any(i.rule_id == "DGN001" for i in audit_degeneration(cas).issues)
+
+
+def test_dgn004_identical_prompt_after_intervening_turn_is_not_stale() -> None:
+    repeated = "The requested operation has completed successfully."
+    builder = CassetteBuilder()
+    for prompt, answer in [
+        ("A", repeated),
+        ("A", repeated),
+        ("B", "Different response"),
+        ("A", repeated),
+    ]:
+        builder.add_openai_responses(prompt, reply=answer)
+    assert not any(i.rule_id == "DGN004" for i in audit_degeneration(builder.build()).issues)
+
+
+def test_dgn004_short_nonconsecutive_echo_across_distinct_prompts() -> None:
+    repeated = "The requested operation is complete."
+    builder = CassetteBuilder()
+    for prompt, answer in [
+        ("A", repeated),
+        ("B", repeated),
+        ("C", "Different response"),
+        ("B", repeated),
+    ]:
+        builder.add_openai_responses(prompt, reply=answer)
+    issues = [i for i in audit_degeneration(builder.build()).issues if i.rule_id == "DGN004"]
+    assert [i.turn_index for i in issues] == [3]

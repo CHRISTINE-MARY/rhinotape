@@ -143,6 +143,9 @@ def _inspect_sse_framing(chunks: Sequence[str]) -> tuple[int, bool]:
                     "content-start",
                     "content-delta",
                     "content-end",
+                    "tool-call-start",
+                    "tool-call-delta",
+                    "tool-call-end",
                     "message-end",
                 }:
                     saw_cohere_event = True
@@ -192,6 +195,9 @@ def _inspect_sse_framing(chunks: Sequence[str]) -> tuple[int, bool]:
                 "content-start",
                 "content-delta",
                 "content-end",
+                "tool-call-start",
+                "tool-call-delta",
+                "tool-call-end",
                 "message-end",
             }:
                 saw_cohere_event = True

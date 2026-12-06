@@ -223,6 +223,7 @@ def audit_degeneration(
         prev_norm_reply: str | None = None
         prev_prompt: str | None = None
         reply_counts: Counter[str] = Counter()
+        reply_prompts: dict[str, set[str]] = {}
 
         for inter in item.interactions:
             summary = inter.llm
@@ -333,16 +334,15 @@ def audit_degeneration(
             norm_reply = _WS_RUN_RE.sub(" ", reply.strip().lower())
             prompt = _latest_user_prompt(inter.request.body).lower()
             reply_counts[norm_reply] += 1
+            # Compare with prompts that produced this reply, even across intervening turns.
+            prior_prompts = reply_prompts.setdefault(norm_reply, set())
+            different_prompt = not prompt or any(p != prompt for p in prior_prompts)
             # Repeating a deterministic answer to the same prompt is not a stale echo.
             if (
                 len(norm_reply) >= 40
                 and prev_norm_reply == norm_reply
                 and (not prompt or prompt != prev_prompt)
-            ) or (
-                len(norm_reply) >= 24
-                and reply_counts[norm_reply] >= 3
-                and (not prompt or prompt != prev_prompt)
-            ):
+            ) or (len(norm_reply) >= 24 and reply_counts[norm_reply] >= 3 and different_prompt):
                 cross_turn_echoes += 1
                 issues.append(
                     DegenerationIssue(
@@ -357,6 +357,7 @@ def audit_degeneration(
                     )
                 )
 
+            prior_prompts.add(prompt)
             prev_norm_reply = norm_reply
             prev_prompt = prompt
 

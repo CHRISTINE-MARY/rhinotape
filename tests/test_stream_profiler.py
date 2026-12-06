@@ -194,3 +194,10 @@ def test_terminal_event_does_not_hide_malformed_frame() -> None:
     assert _inspect_sse_framing(
         ["data: {bad json}\n\n", 'data: {"type":"response.completed"}\n\n']
     ) == (1, False)
+
+
+@pytest.mark.parametrize("event", ["tool-call-start", "tool-call-delta", "tool-call-end"])
+def test_cohere_tool_event_without_message_end_is_truncated(event: str) -> None:
+    from rhinotape.stream_profile import _inspect_sse_framing
+
+    assert _inspect_sse_framing([f"event: {event}\n\n"]) == (0, True)
