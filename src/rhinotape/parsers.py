@@ -661,10 +661,14 @@ def redact_stream_chunks(
     patterns: Sequence[re.Pattern[str]],
 ) -> list[str]:
     """Redact regex patterns across stream chunks, keeping one output chunk per input chunk."""
-    if not patterns:
+    if not patterns or not chunks:
+        return list(chunks)
+    joined = "".join(chunks)
+    redacted_joined = redact_text(joined, patterns)
+    if redacted_joined == joined:
         return list(chunks)
     per_chunk = [redact_text(c, patterns) for c in chunks]
-    if redact_text("".join(chunks), patterns) == "".join(per_chunk):
+    if redacted_joined == "".join(per_chunk):
         return per_chunk
     return _redact_aligned(chunks, patterns)
 
@@ -675,35 +679,36 @@ def _strip_one_leading_space(value: str) -> str:
 
 def parse_sse_events(raw_sse: str) -> list[tuple[str | None, Any]]:
     """Parse SSE text into a list of (event_name, parsed_json_or_str) tuples per WHATWG SSE spec."""
+    if not raw_sse:
+        return []
     if raw_sse.startswith("\ufeff"):
         raw_sse = raw_sse[1:]
 
+    normalized = raw_sse.replace("\r\n", "\n").replace("\r", "\n") if "\r" in raw_sse else raw_sse
     events: list[tuple[str | None, Any]] = []
     current_event: str | None = None
     data_lines: list[str] = []
 
-    def _dispatch() -> None:
-        nonlocal current_event, data_lines
-        if data_lines:
-            raw_data = "\n".join(data_lines)
-            if raw_data.strip() != "[DONE]":
-                try:
-                    parsed: Any = json.loads(raw_data)
-                except json.JSONDecodeError:
-                    parsed = raw_data
-                events.append((current_event, parsed))
-            data_lines = []
-        current_event = None
-
-    for line in _SSE_LINE_SPLIT_RE.split(raw_sse):
+    for line in normalized.split("\n"):
         if line == "":
-            _dispatch()
+            if data_lines:
+                raw_data = data_lines[0] if len(data_lines) == 1 else "\n".join(data_lines)
+                if raw_data != "[DONE]" and raw_data.strip() != "[DONE]":
+                    try:
+                        parsed: Any = json.loads(raw_data)
+                    except json.JSONDecodeError:
+                        parsed = raw_data
+                    events.append((current_event, parsed))
+                data_lines = []
+            current_event = None
             continue
         if line.startswith(":"):
             continue
-        if ":" in line:
-            field_name, raw_val = line.split(":", 1)
-            value = _strip_one_leading_space(raw_val)
+        colon_idx = line.find(":")
+        if colon_idx >= 0:
+            field_name = line[:colon_idx]
+            raw_val = line[colon_idx + 1 :]
+            value = raw_val[1:] if raw_val.startswith(" ") else raw_val
         else:
             field_name = line
             value = ""
@@ -713,7 +718,14 @@ def parse_sse_events(raw_sse: str) -> list[tuple[str | None, Any]]:
         elif field_name == "data":
             data_lines.append(value)
 
-    _dispatch()
+    if data_lines:
+        raw_data = data_lines[0] if len(data_lines) == 1 else "\n".join(data_lines)
+        if raw_data != "[DONE]" and raw_data.strip() != "[DONE]":
+            try:
+                parsed = json.loads(raw_data)
+            except json.JSONDecodeError:
+                parsed = raw_data
+            events.append((current_event, parsed))
     return events
 
 
