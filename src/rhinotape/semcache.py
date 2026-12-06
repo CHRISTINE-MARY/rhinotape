@@ -92,6 +92,7 @@ class _CachedSlot:
     scope: str
     exact_text: str
     shingles: frozenset[str]
+    shingle_count: int
     tool_digest: str
     numbers: tuple[str, ...]
 
@@ -187,11 +188,18 @@ def _trigrams(text: str) -> frozenset[str]:
     return frozenset(grams)
 
 
-def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:
-    if not a or not b:
+def _jaccard(a: frozenset[str], b: frozenset[str], *, min_score: float = 0.0) -> float:
+    len_a = len(a)
+    len_b = len(b)
+    if not len_a or not len_b:
         return 0.0
-    union = a | b
-    return len(a & b) / len(union) if union else 0.0
+    if min_score > 0.0:
+        lo, hi = (len_a, len_b) if len_a <= len_b else (len_b, len_a)
+        if lo < min_score * hi:
+            return 0.0
+    inter = len(a & b)
+    union = len_a + len_b - inter
+    return inter / union if union else 0.0
 
 
 def _load_interactions(
@@ -241,6 +249,9 @@ def simulate_semantic_cache(
 
     label, interactions = _load_interactions(target, encryption_key=encryption_key)
     lru: OrderedDict[int, _CachedSlot] = OrderedDict()
+    exact_index: dict[tuple[str, str], int] = {}
+    tool_memo: dict[int, tuple[Any, str]] = {}
+    norm_piece_memo: dict[str, str] = {}
     matches: list[CacheEntryMatch] = []
 
     exact_hits = 0
@@ -251,30 +262,45 @@ def simulate_semantic_cache(
     saved_lat = 0.0
     collision_risks = 0
 
+    def _cached_norm_piece(piece: str) -> str:
+        cached = norm_piece_memo.get(piece)
+        if cached is None:
+            cached = _WS_RE.sub(" ", normalize_dynamic_prompt(piece)).strip().lower()
+            norm_piece_memo[piece] = cached
+        return cached
+
+    def _cached_tool_digest(body: Any) -> str:
+        if not isinstance(body, dict):
+            return ""
+        tools = body.get("tools") or body.get("functions")
+        if not tools:
+            return ""
+        tid = id(tools)
+        hit = tool_memo.get(tid)
+        if hit is not None and hit[0] is tools:
+            return hit[1]
+        canon = json.dumps(tools, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        digest = hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
+        tool_memo[tid] = (tools, digest)
+        return digest
+
     for idx, inter in enumerate(interactions):
         raw_prompt = _extract_prompt_text(inter.request.body)
-        norm_prompt = _WS_RE.sub(" ", normalize_dynamic_prompt(raw_prompt)).strip().lower()
+        if "\n" in raw_prompt:
+            norm_pieces = [_cached_norm_piece(ln) for ln in raw_prompt.split("\n")]
+            norm_prompt = " ".join(p for p in norm_pieces if p)
+        else:
+            norm_prompt = _cached_norm_piece(raw_prompt)
         scope = (inter.llm.model or inter.llm.provider or "") if scope_by_model else ""
-        t_digest = _tool_digest(inter.request.body)
-        nums = tuple(_NUM_RE.findall(raw_prompt))
-        grams = _trigrams(norm_prompt)
+        t_digest = _cached_tool_digest(inter.request.body)
 
         exact_slot: _CachedSlot | None = None
-        for slot in reversed(lru.values()):
-            if slot.scope == scope and slot.exact_text == norm_prompt and norm_prompt:
-                exact_slot = slot
-                break
-
-        best_slot: _CachedSlot | None = None
-        best_sim = 0.0
-        if exact_slot is None and not exact_only and grams:
-            for slot in lru.values():
-                if slot.scope != scope:
-                    continue
-                sim = _jaccard(grams, slot.shingles)
-                if sim >= similarity_threshold and sim > best_sim:
-                    best_sim = sim
-                    best_slot = slot
+        if norm_prompt:
+            exact_idx = exact_index.get((scope, norm_prompt))
+            if exact_idx is not None:
+                cand_exact = lru.get(exact_idx)
+                if cand_exact is not None:
+                    exact_slot = cand_exact
 
         if exact_slot is not None:
             lru.move_to_end(exact_slot.turn_index)
@@ -301,6 +327,29 @@ def simulate_semantic_cache(
                 )
             )
             continue
+
+        nums = tuple(_NUM_RE.findall(raw_prompt))
+        grams = _trigrams(norm_prompt)
+        len_grams = len(grams)
+
+        best_slot: _CachedSlot | None = None
+        best_sim = 0.0
+        if not exact_only and len_grams:
+            for slot in lru.values():
+                if slot.scope != scope:
+                    continue
+                thresh = similarity_threshold if similarity_threshold >= best_sim else best_sim
+                len_b = slot.shingle_count
+                if not len_b:
+                    continue
+                lo, hi = (len_grams, len_b) if len_grams <= len_b else (len_b, len_grams)
+                if lo < thresh * hi:
+                    continue
+                inter_len = len(grams & slot.shingles)
+                sim = inter_len / (len_grams + len_b - inter_len)
+                if sim >= similarity_threshold and sim > best_sim:
+                    best_sim = sim
+                    best_slot = slot
 
         if best_slot is not None:
             lru.move_to_end(best_slot.turn_index)
@@ -343,15 +392,20 @@ def simulate_semantic_cache(
         )
         if inter.response.status_code < 400 and norm_prompt:
             if len(lru) >= max_entries:
-                lru.popitem(last=False)
+                evicted_idx, evicted_slot = lru.popitem(last=False)
+                ekey = (evicted_slot.scope, evicted_slot.exact_text)
+                if exact_index.get(ekey) == evicted_idx:
+                    del exact_index[ekey]
             lru[idx] = _CachedSlot(
                 turn_index=idx,
                 scope=scope,
                 exact_text=norm_prompt,
                 shingles=grams,
+                shingle_count=len_grams,
                 tool_digest=t_digest,
                 numbers=nums,
             )
+            exact_index[(scope, norm_prompt)] = idx
 
     total_calls = len(interactions)
     hit_rate = ((exact_hits + semantic_hits) / total_calls) if total_calls > 0 else 0.0
