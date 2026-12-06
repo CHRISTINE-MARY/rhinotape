@@ -227,6 +227,18 @@ def _extract_prompt_text(body: Any, path: str | None) -> str | None:
     return None
 
 
+def _fuzzy_ratio_at_least(left: str, right: str, threshold: float) -> bool:
+    if left == right or threshold == 0.0:
+        return True
+    total_len = len(left) + len(right)
+    if total_len == 0:
+        return True
+    if (2.0 * min(len(left), len(right))) / total_len < threshold:
+        return False
+    sm = difflib.SequenceMatcher(None, left, right)
+    return sm.quick_ratio() >= threshold and sm.ratio() >= threshold
+
+
 def match_fuzzy_text(
     path: str | None = None,
     *,
@@ -255,12 +267,10 @@ def match_fuzzy_text(
             return False
         rec_norm = _normalize(rec_raw)
         inc_norm = _normalize(inc_raw)
-        score = (
-            float(scorer(rec_norm, inc_norm))
-            if scorer is not None
-            else difflib.SequenceMatcher(None, rec_norm, inc_norm).ratio()
-        )
-        return math.isfinite(score) and score >= threshold
+        if scorer is not None:
+            score = float(scorer(rec_norm, inc_norm))
+            return math.isfinite(score) and score >= threshold
+        return _fuzzy_ratio_at_least(rec_norm, inc_norm, threshold)
 
     return _matcher
 
@@ -432,7 +442,7 @@ def _match_extracted_text(
             left, right = " ".join(left.split()), " ".join(right.split())
         if threshold is None:
             return left == right
-        return difflib.SequenceMatcher(None, left, right).ratio() >= threshold
+        return _fuzzy_ratio_at_least(left, right, threshold)
 
     return matcher
 
@@ -473,6 +483,11 @@ def match_user_messages(
         rec_turns = _extract_user_turns(recorded.body)
         inc_turns = _extract_user_turns(incoming.body)
         if rec_turns is None or inc_turns is None:
+            return False
+        if last_n is None:
+            if len(rec_turns) != len(inc_turns):
+                return False
+        elif min(len(rec_turns), last_n) != min(len(inc_turns), last_n):
             return False
         return _clean_turns(rec_turns) == _clean_turns(inc_turns)
 
@@ -632,13 +647,19 @@ def match_token_jaccard(
         inc_raw = _extract_prompt_text(incoming.body, path)
         if rec_raw is None or inc_raw is None:
             return False
+        if rec_raw == inc_raw:
+            return True
         s_a = _shingles(rec_raw)
         s_b = _shingles(inc_raw)
         if not s_a and not s_b:
             return True
-        union_len = len(s_a | s_b)
-        if union_len == 0:
+        if not s_a or not s_b:
+            return threshold == 0.0
+        len_a, len_b = len(s_a), len(s_b)
+        if threshold > 0.0 and (min(len_a, len_b) / max(len_a, len_b)) < threshold:
             return False
-        return (len(s_a & s_b) / union_len) >= threshold
+        inter_len = len(s_a & s_b)
+        union_len = len_a + len_b - inter_len
+        return (inter_len / union_len) >= threshold
 
     return _matcher
