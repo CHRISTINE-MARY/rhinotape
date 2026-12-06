@@ -412,6 +412,25 @@ class TapeConfig:
         """Return a decorator wrapping a sync or async callable in a configured TapeSession."""
 
         def _decorate(fn: Callable[P, R]) -> Callable[P, R]:
+            if inspect.isasyncgenfunction(fn):
+
+                @functools.wraps(fn)
+                async def _async_gen_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
+                    async with self.session(name_or_path, **overrides):
+                        async for item in fn(*args, **kwargs):
+                            yield item
+
+                return _async_gen_wrapper
+
+            if inspect.isgeneratorfunction(fn):
+
+                @functools.wraps(fn)
+                def _sync_gen_wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
+                    with self.session(name_or_path, **overrides):
+                        yield from fn(*args, **kwargs)
+
+                return _sync_gen_wrapper
+
             if inspect.iscoroutinefunction(fn):
 
                 @functools.wraps(fn)
@@ -848,19 +867,28 @@ class TapeTestCaseMixin:
         self.rhinotape = session
         self._rhinotape_session = session
         self._rhinotape_ctx_token = ctx_token
+        add_cleanup = getattr(self, "addCleanup", None)
+        if callable(add_cleanup):
+            add_cleanup(self._cleanup_rhinotape_if_active)
 
         try:
             super_setup = getattr(super(), "setUp", None)
             if callable(super_setup):
                 super_setup()
         except BaseException:
-            self._rhinotape_session = None
-            self._rhinotape_ctx_token = None
+            self._cleanup_rhinotape_if_active(exc_occurred=True)
+            raise
+
+    def _cleanup_rhinotape_if_active(self, *, exc_occurred: bool = True) -> None:
+        session = self._rhinotape_session
+        ctx_token = self._rhinotape_ctx_token
+        self._rhinotape_session = None
+        self._rhinotape_ctx_token = None
+        if session is not None:
             try:
-                session._finalize(exc_occurred=True)
+                session._finalize(exc_occurred=exc_occurred)
             finally:
                 _reset_context_session(ctx_token)
-            raise
 
     def tearDown(self) -> None:
         session = self._rhinotape_session
@@ -1000,6 +1028,13 @@ class GenericHTTPResponse:
     body: bytes = b""
 
 
+_STRIP_DECODED_BRIDGE_HEADERS = frozenset({"content-encoding", "transfer-encoding"})
+
+
+def _filter_decoded_bridge_headers(headers: dict[str, str]) -> dict[str, str]:
+    return {k: v for k, v in headers.items() if k.lower() not in _STRIP_DECODED_BRIDGE_HEADERS}
+
+
 def handle_generic_request(
     session: TapeSession,
     request: GenericHTTPRequest,
@@ -1017,7 +1052,7 @@ def handle_generic_request(
         generic_resp = sender(request)
         return httpx.Response(
             status_code=generic_resp.status_code,
-            headers=generic_resp.headers,
+            headers=_filter_decoded_bridge_headers(generic_resp.headers),
             content=generic_resp.body,
             request=req,
         )
@@ -1048,7 +1083,7 @@ async def handle_generic_request_async(
         generic_resp = await sender(request)
         return httpx.Response(
             status_code=generic_resp.status_code,
-            headers=generic_resp.headers,
+            headers=_filter_decoded_bridge_headers(generic_resp.headers),
             content=generic_resp.body,
             request=req,
         )
