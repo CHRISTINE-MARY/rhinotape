@@ -100,3 +100,22 @@ def test_consistency_cli_json_and_strict(
     rc_strict = main(["consistency", str(cas_path), "--strict"])
     assert rc_strict == 1
     assert "analyze_consistency" in rhinotape.__all__
+
+
+def test_weighted_unique_reply_jaccard_and_empty_word_edge_cases(tmp_path: Path) -> None:
+    cas_path = tmp_path / "weighted_cons.tape.json"
+    b = CassetteBuilder(cas_path)
+    # 2x "alpha beta" + 1x "alpha gamma" -> pairs: (1.0, 1/3, 1/3) -> mean 5/9 = 0.5556
+    b.add_openai_chat("Repeat check", reply="alpha beta")
+    b.add_openai_chat("Repeat check", reply="alpha beta")
+    b.add_openai_chat("Repeat check", reply="alpha gamma")
+    # Punctuation-only vs non-empty replies
+    b.add_openai_chat("Punct check", reply="")
+    b.add_openai_chat("Punct check", reply="!!!")
+    b.add_openai_chat("Punct check", reply="hello")
+    b.build().save()
+
+    rep = analyze_consistency(cas_path)
+    assert rep.groups[0].pairwise_jaccard == 0.5556
+    assert rep.groups[0].json_schema_stable is True
+    assert rep.groups[1].pairwise_jaccard == 0.3333

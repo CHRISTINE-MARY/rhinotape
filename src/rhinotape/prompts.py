@@ -170,6 +170,7 @@ def catalog_prompts(
     grouped_cas: dict[str, set[str]] = defaultdict(set)
     grouped_models: dict[str, set[str]] = defaultdict(set)
     grouped_cost: dict[str, float] = defaultdict(float)
+    raw_memo: dict[str, tuple[str, str, str]] = {}
 
     for cas_name, cas in pairs:
         for inter in cas.interactions:
@@ -180,12 +181,18 @@ def catalog_prompts(
             cost = raw_cost if (math.isfinite(raw_cost) and raw_cost >= 0.0) else 0.0
             model_name = inter.llm.model or "unknown"
             for raw_txt in sys_texts:
-                norm_txt = normalize_dynamic_prompt(raw_txt).strip()
-                pid = hashlib.sha256(norm_txt.encode("utf-8")).hexdigest()[:12]
+                cached = raw_memo.get(raw_txt)
+                if cached is None:
+                    norm_txt = normalize_dynamic_prompt(raw_txt).strip()
+                    pid = hashlib.sha256(norm_txt.encode("utf-8")).hexdigest()[:12]
+                    compact = " ".join(raw_txt.split())
+                    preview = compact if len(compact) <= 80 else compact[:77] + "..."
+                    cached = (pid, norm_txt, preview)
+                    raw_memo[raw_txt] = cached
+                pid, norm_txt, preview = cached
                 if pid not in grouped_norm:
                     grouped_norm[pid] = norm_txt
-                    compact = " ".join(raw_txt.split())
-                    grouped_preview[pid] = compact if len(compact) <= 80 else compact[:77] + "..."
+                    grouped_preview[pid] = preview
                 grouped_occ[pid] += 1
                 grouped_cas[pid].add(cas_name)
                 grouped_models[pid].add(model_name)
