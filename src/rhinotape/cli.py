@@ -7,6 +7,8 @@ import ast
 import base64
 import csv
 import difflib
+import functools
+import importlib
 import io
 import json
 import math
@@ -21,18 +23,10 @@ import xml.etree.ElementTree as ET
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qsl, urlsplit
 
 from rhinotape._version import __version__ as _VERSION
-from rhinotape.cas_store import (
-    LOCKFILE_NAME,
-    build_lockfile,
-    load_lockfile,
-    pull_cassettes,
-    push_cassettes,
-    write_lockfile,
-)
 from rhinotape.cassette import (
     MERGE_CONFLICT_STRATEGIES,
     MERGE_DUPLICATE_STRATEGIES,
@@ -43,42 +37,10 @@ from rhinotape.cassette import (
     is_cassette_file,
     iter_cassette_files,
 )
-from rhinotape.codegen import generate_pytest_code
-from rhinotape.compare import (
-    compare_cassettes,
-    evaluate_compare_gates,
-    render_compare_markdown,
-    render_compare_text,
-)
 from rhinotape.crypto import (
     SUPPORTED_ENCRYPTION_ALGS,
     is_encrypted_cassette_path,
 )
-from rhinotape.dataset import (
-    SUPPORTED_DATASET_FORMATS,
-    export_dataset_jsonl,
-    extract_dpo_pairs,
-    extract_sft_records,
-)
-from rhinotape.eval_runner import (
-    render_eval_junit,
-    render_eval_markdown,
-    render_eval_text,
-    run_eval_suite,
-)
-from rhinotape.finops import (
-    DEFAULT_CANDIDATE_MODELS,
-    analyze_finops,
-    render_finops_markdown,
-    render_finops_text,
-    write_finops_output,
-)
-from rhinotape.fuzz import FUZZ_POSITIONS, INJECTION_PAYLOADS, fuzz_cassette
-from rhinotape.graph import render_ascii_graph, render_mermaid_graph
-from rhinotape.heal import rehash_cassette
-from rhinotape.importers import import_trace
-from rhinotape.mcp import MCPStdioProxy
-from rhinotape.minimize import compact_stream_chunks, minimize_cassette
 from rhinotape.models import (
     CorruptCassetteError,
     Interaction,
@@ -89,13 +51,6 @@ from rhinotape.models import (
     ToolCall,
 )
 from rhinotape.parsers import parse_llm_interaction, redact_stream_chunks
-from rhinotape.policy import (
-    evaluate_policy,
-    render_policy_markdown,
-    render_policy_sarif,
-    render_policy_text,
-    write_policy_output,
-)
 from rhinotape.pricing import (
     DEFAULT_PRICING,
     PRICING_FILE_ENV,
@@ -104,8 +59,6 @@ from rhinotape.pricing import (
     get_deprecation_notice,
     load_pricing_file,
 )
-from rhinotape.pseudonymize import PSEUDO_SALT_ENV, Pseudonymizer
-from rhinotape.sarif import SecretScanCache, render_verify_sarif
 from rhinotape.scrubbing import (
     BUILTIN_SECRET_PATTERNS as _BUILTIN_SECRET_PATTERNS,
 )
@@ -121,7 +74,75 @@ from rhinotape.scrubbing import (
     scrub_url,
     validate_match_on,
 )
-from rhinotape.sqlite_store import SQLiteCassetteStore, search_cassettes
+
+if TYPE_CHECKING:
+    from rhinotape.sarif import SecretScanCache
+
+PSEUDO_SALT_ENV = "RHINOTAPE_PSEUDO_SALT"
+SUPPORTED_DATASET_FORMATS: tuple[str, ...] = (
+    "openai",
+    "anthropic",
+    "sharegpt",
+    "alpaca",
+    "dpo",
+)
+
+_LAZY_CLI_ATTRS: dict[str, tuple[str, str]] = {
+    "LOCKFILE_NAME": ("rhinotape.cas_store", "LOCKFILE_NAME"),
+    "build_lockfile": ("rhinotape.cas_store", "build_lockfile"),
+    "load_lockfile": ("rhinotape.cas_store", "load_lockfile"),
+    "pull_cassettes": ("rhinotape.cas_store", "pull_cassettes"),
+    "push_cassettes": ("rhinotape.cas_store", "push_cassettes"),
+    "write_lockfile": ("rhinotape.cas_store", "write_lockfile"),
+    "generate_pytest_code": ("rhinotape.codegen", "generate_pytest_code"),
+    "compare_cassettes": ("rhinotape.compare", "compare_cassettes"),
+    "evaluate_compare_gates": ("rhinotape.compare", "evaluate_compare_gates"),
+    "render_compare_markdown": ("rhinotape.compare", "render_compare_markdown"),
+    "render_compare_text": ("rhinotape.compare", "render_compare_text"),
+    "export_dataset_jsonl": ("rhinotape.dataset", "export_dataset_jsonl"),
+    "extract_dpo_pairs": ("rhinotape.dataset", "extract_dpo_pairs"),
+    "extract_sft_records": ("rhinotape.dataset", "extract_sft_records"),
+    "render_eval_junit": ("rhinotape.eval_runner", "render_eval_junit"),
+    "render_eval_markdown": ("rhinotape.eval_runner", "render_eval_markdown"),
+    "render_eval_text": ("rhinotape.eval_runner", "render_eval_text"),
+    "run_eval_suite": ("rhinotape.eval_runner", "run_eval_suite"),
+    "DEFAULT_CANDIDATE_MODELS": ("rhinotape.finops", "DEFAULT_CANDIDATE_MODELS"),
+    "analyze_finops": ("rhinotape.finops", "analyze_finops"),
+    "render_finops_markdown": ("rhinotape.finops", "render_finops_markdown"),
+    "render_finops_text": ("rhinotape.finops", "render_finops_text"),
+    "write_finops_output": ("rhinotape.finops", "write_finops_output"),
+    "FUZZ_POSITIONS": ("rhinotape.fuzz", "FUZZ_POSITIONS"),
+    "INJECTION_PAYLOADS": ("rhinotape.fuzz", "INJECTION_PAYLOADS"),
+    "fuzz_cassette": ("rhinotape.fuzz", "fuzz_cassette"),
+    "render_ascii_graph": ("rhinotape.graph", "render_ascii_graph"),
+    "render_mermaid_graph": ("rhinotape.graph", "render_mermaid_graph"),
+    "rehash_cassette": ("rhinotape.heal", "rehash_cassette"),
+    "import_trace": ("rhinotape.importers", "import_trace"),
+    "MCPStdioProxy": ("rhinotape.mcp", "MCPStdioProxy"),
+    "compact_stream_chunks": ("rhinotape.minimize", "compact_stream_chunks"),
+    "minimize_cassette": ("rhinotape.minimize", "minimize_cassette"),
+    "evaluate_policy": ("rhinotape.policy", "evaluate_policy"),
+    "render_policy_markdown": ("rhinotape.policy", "render_policy_markdown"),
+    "render_policy_sarif": ("rhinotape.policy", "render_policy_sarif"),
+    "render_policy_text": ("rhinotape.policy", "render_policy_text"),
+    "write_policy_output": ("rhinotape.policy", "write_policy_output"),
+    "Pseudonymizer": ("rhinotape.pseudonymize", "Pseudonymizer"),
+    "SecretScanCache": ("rhinotape.sarif", "SecretScanCache"),
+    "render_verify_sarif": ("rhinotape.sarif", "render_verify_sarif"),
+    "SQLiteCassetteStore": ("rhinotape.sqlite_store", "SQLiteCassetteStore"),
+    "search_cassettes": ("rhinotape.sqlite_store", "search_cassettes"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_CLI_ATTRS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    mod = importlib.import_module(target[0])
+    val = getattr(mod, target[1])
+    globals()[name] = val
+    return val
+
 
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
@@ -171,6 +192,8 @@ def _cmd_inspect(
         indexed = [indexed[interaction_index - 1]]
 
     if graph is not None:
+        from rhinotape.graph import render_ascii_graph, render_mermaid_graph
+
         target_cassette = (
             cassette.slice(interaction_index - 1, interaction_index)
             if interaction_index is not None
@@ -488,8 +511,11 @@ def _scan_cassette_secrets(
     *,
     cache: SecretScanCache | None = None,
 ) -> list[dict[str, str]]:
-    scanner = cache if cache is not None else SecretScanCache(patterns)
-    return scanner.scan_cassette(cassette)
+    if cache is not None:
+        return cache.scan_cassette(cassette)
+    from rhinotape.sarif import SecretScanCache
+
+    return SecretScanCache(patterns).scan_cassette(cassette)
 
 
 def _parse_age_to_timedelta(raw: str) -> timedelta:
@@ -550,6 +576,8 @@ def _cmd_verify(
     output: Path | None = None,
 ) -> int:
     """Validate .tape.json(.gz/.enc) cassettes for schema, secrets, staleness, and signatures."""
+    from rhinotape.sarif import SecretScanCache, render_verify_sarif
+
     eff_fmt = "json" if as_json else (fmt or "text")
     is_machine = eff_fmt in {"json", "sarif"}
     if output is not None and output.exists() and output.is_dir():
@@ -2793,6 +2821,8 @@ def _cmd_gen_test(
     force: bool = False,
 ) -> int:
     """Generate a ready-to-run pytest regression test file from a recorded cassette."""
+    from rhinotape.codegen import generate_pytest_code
+
     if not path.exists() or not path.is_file():
         print(f"Error: cassette file not found: {path}", file=sys.stderr)
         return 1
@@ -2854,6 +2884,13 @@ def _cmd_compare(
     fail_on_tool_drift: bool = False,
 ) -> int:
     """Compare baseline vs. candidate model cassettes and enforce optional CI gates."""
+    from rhinotape.compare import (
+        compare_cassettes,
+        evaluate_compare_gates,
+        render_compare_markdown,
+        render_compare_text,
+    )
+
     if as_markdown and as_json:
         print("Error: --markdown and --json cannot be used together.", file=sys.stderr)
         return 1
@@ -3220,6 +3257,13 @@ def _cmd_eval(
     min_pass_rate: float | None = None,
 ) -> int:
     """Run a declarative .toml or .json LLM evaluation suite against recorded cassettes."""
+    from rhinotape.eval_runner import (
+        render_eval_junit,
+        render_eval_markdown,
+        render_eval_text,
+        run_eval_suite,
+    )
+
     if min_pass_rate is not None and (
         isinstance(min_pass_rate, bool)
         or not math.isfinite(min_pass_rate)
@@ -3282,6 +3326,8 @@ def _cmd_fuzz(
     force: bool = False,
 ) -> int:
     """Generate prompt-injection / red-team fuzzed cassette variants from a source cassette."""
+    from rhinotape.fuzz import FUZZ_POSITIONS, INJECTION_PAYLOADS, fuzz_cassette
+
     if not source.is_file():
         print(f"Error: cassette file not found: {source}", file=sys.stderr)
         return 1
@@ -3519,6 +3565,8 @@ def _cmd_heal(
     as_json: bool = False,
 ) -> int:
     """Recompute deterministic request fingerprints across cassette(s) offline."""
+    from rhinotape.heal import rehash_cassette
+
     if not target.exists():
         print(f"Error: path not found: {target}", file=sys.stderr)
         return 1
@@ -3596,6 +3644,8 @@ def _cmd_mcp_proxy(
     redact_pii: str | None = None,
 ) -> int:
     """Run an MCP stdio proxy recording or replaying JSON-RPC 2.0 traffic."""
+    from rhinotape.mcp import MCPStdioProxy
+
     cmd = list(command)
     if cmd and cmd[0] == "--":
         cmd = cmd[1:]
@@ -3626,6 +3676,8 @@ def _cmd_lock(
     as_json: bool = False,
 ) -> int:
     """Generate or verify `tapes.lock.json` CAS manifest for a cassette directory."""
+    from rhinotape.cas_store import LOCKFILE_NAME, build_lockfile, load_lockfile, write_lockfile
+
     if not directory.is_dir():
         print(f"Error: directory not found: {directory}", file=sys.stderr)
         return 1
@@ -3682,6 +3734,8 @@ def _cmd_push(
     as_json: bool = False,
 ) -> int:
     """Push CAS cassette blobs to remote store and update `tapes.lock.json`."""
+    from rhinotape.cas_store import push_cassettes
+
     if not directory.is_dir():
         print(f"Error: directory not found: {directory}", file=sys.stderr)
         return 1
@@ -3705,6 +3759,8 @@ def _cmd_pull(
     as_json: bool = False,
 ) -> int:
     """Pull cassettes from remote CAS store with SHA-256 verification."""
+    from rhinotape.cas_store import pull_cassettes
+
     result = pull_cassettes(directory, remote, lock_path=lock_path, force=force)
     if as_json:
         print(json.dumps(result, indent=2))
@@ -3727,6 +3783,9 @@ def _cmd_import(
     force: bool = False,
 ) -> int:
     """Import HAR 1.2, OpenTelemetry OTLP JSON, or JSONL traces into a .tape.json cassette."""
+    from rhinotape.codegen import generate_pytest_code
+    from rhinotape.importers import import_trace
+
     if not source.exists():
         print(f"Error: source trace file not found: {source}", file=sys.stderr)
         return 1
@@ -3793,6 +3852,8 @@ def _cmd_dataset(
     stats_json: bool = False,
 ) -> int:
     """Extract fine-tuning SFT or DPO preference datasets from recorded cassettes."""
+    from rhinotape.dataset import export_dataset_jsonl, extract_dpo_pairs, extract_sft_records
+
     effective_pii = _parse_redact_pii_flag(redact_pii)
     if _pii_presets_invalid(effective_pii):
         return 1
@@ -3842,6 +3903,14 @@ def _cmd_policy(
     signing_key: str | None = None,
 ) -> int:
     """Evaluate recorded cassettes against a declarative TOML/JSON governance policy."""
+    from rhinotape.policy import (
+        evaluate_policy,
+        render_policy_markdown,
+        render_policy_sarif,
+        render_policy_text,
+        write_policy_output,
+    )
+
     eff_fmt = "json" if as_json else fmt
     report = evaluate_policy(
         target,
@@ -3879,6 +3948,14 @@ def _cmd_finops(
     output: Path | None = None,
 ) -> int:
     """Analyze prompt-caching opportunities and cross-model FinOps cost projections."""
+    from rhinotape.finops import (
+        DEFAULT_CANDIDATE_MODELS,
+        analyze_finops,
+        render_finops_markdown,
+        render_finops_text,
+        write_finops_output,
+    )
+
     custom_pricing = load_pricing_file(pricing_file) if pricing_file is not None else None
     candidates = tuple(_parse_csv_flags(models)) if models else DEFAULT_CANDIDATE_MODELS
     report = analyze_finops(
@@ -3911,6 +3988,8 @@ def _cmd_pseudonymize(
     as_json: bool = False,
 ) -> int:
     """Deterministically pseudonymize PII across cassette(s) with HMAC-SHA256."""
+    from rhinotape.pseudonymize import Pseudonymizer
+
     if not target.exists():
         print(f"Error: path not found: {target}", file=sys.stderr)
         return 1
@@ -3967,6 +4046,8 @@ def _cmd_minimize(
     as_json: bool = False,
 ) -> int:
     """Delta-debug minimize a failing cassette (`-- <cmd...>`) or compact its SSE streams."""
+    from rhinotape.minimize import compact_stream_chunks, minimize_cassette
+
     cassette = Cassette.load(source)
     if not cmd:
         if not compact_streams:
@@ -4058,6 +4139,8 @@ def _cmd_sqlite_search(
     err = _validate_non_negative_float("--min-cost", min_cost) or _validate_non_negative_float(
         "--max-cost", max_cost
     )
+    from rhinotape.sqlite_store import SQLiteCassetteStore, search_cassettes
+
     if err:
         print(err, file=sys.stderr)
         return 1
@@ -4116,7 +4199,42 @@ def _cmd_sqlite_search(
     return 0
 
 
-def build_parser() -> argparse.ArgumentParser:
+class _NoopParser:
+    """Zero-allocation sink skipping non-target subparsers during single-command CLI runs."""
+
+    __slots__ = ()
+
+    def add_argument(self, *args: Any, **kwargs: Any) -> _NoopParser:
+        return self
+
+    def add_subparsers(self, *args: Any, **kwargs: Any) -> _NoopParser:
+        return self
+
+    def add_parser(self, *args: Any, **kwargs: Any) -> _NoopParser:
+        return self
+
+
+_NOOP_PARSER = _NoopParser()
+
+
+class _FilteredSubparsers:
+    __slots__ = ("_real_sub", "_target", "matched")
+
+    def __init__(self, real_sub: Any, target_command: str) -> None:
+        self._real_sub = real_sub
+        self._target = target_command
+        self.matched = False
+
+    def add_parser(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == self._target:
+            self.matched = True
+            return self._real_sub.add_parser(name, *args, **kwargs)
+        return _NOOP_PARSER
+
+
+def _build_parser_internal(
+    only_command: str | None = None,
+) -> tuple[argparse.ArgumentParser, bool]:
     parser = argparse.ArgumentParser(
         prog="rhinotape",
         description="Inspect, verify, diff, and redact rhinotape .tape.json cassettes.",
@@ -4126,7 +4244,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="version",
         version=f"%(prog)s {_VERSION}",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    real_sub = parser.add_subparsers(dest="command", required=True)
+    filtered: _FilteredSubparsers | None = (
+        _FilteredSubparsers(real_sub, only_command) if only_command is not None else None
+    )
+    sub: Any = filtered if filtered is not None else real_sub
 
     p_inspect = sub.add_parser("inspect", help="Inspect a single .tape.json(.gz) cassette.")
     p_inspect.add_argument("path", type=Path, help="Path to the cassette file.")
@@ -9964,7 +10086,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_srh.add_argument("-o", "--output", type=Path, default=None, help="Output file path.")
     p_srh.add_argument("--encryption-key", default=None, help="Cassette decryption passphrase.")
 
-    return parser
+    return parser, (filtered.matched if filtered is not None else True)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    return _build_parser_internal(None)[0]
+
+
+@functools.lru_cache(maxsize=1)
+def _get_full_parser() -> argparse.ArgumentParser:
+    return _build_parser_internal(None)[0]
+
+
+@functools.lru_cache(maxsize=64)
+def _get_command_parser(command: str) -> argparse.ArgumentParser | None:
+    parser, matched = _build_parser_internal(command)
+    return parser if matched else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -9975,7 +10112,16 @@ def main(argv: list[str] | None = None) -> int:
         run_passthrough = raw_argv[sep_idx + 1 :]
         raw_argv = raw_argv[:sep_idx]
 
-    parser = build_parser()
+    if raw_argv == ["--version"]:
+        ver_parser = argparse.ArgumentParser(prog="rhinotape")
+        ver_parser.add_argument("--version", action="version", version=f"%(prog)s {_VERSION}")
+        ver_parser.parse_args(raw_argv)
+
+    parser: argparse.ArgumentParser | None = None
+    if raw_argv and not raw_argv[0].startswith("-"):
+        parser = _get_command_parser(raw_argv[0])
+    if parser is None:
+        parser = _get_full_parser()
     args = parser.parse_args(raw_argv)
     try:
         if args.command == "search-index-audit":
