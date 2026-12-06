@@ -110,18 +110,110 @@ def _compact_tool_payloads(body: dict[str, Any], max_tool_chars: int) -> int:
     return truncated_count
 
 
+_ANTHROPIC_BLOCK_TYPES = frozenset({"tool_use", "tool_result", "thinking"})
+
+
+def _needs_tool_truncation(body: dict[str, Any], max_tool_chars: int) -> bool:
+    msgs = body.get("messages")
+    if isinstance(msgs, list):
+        for msg in msgs:
+            if not isinstance(msg, dict):
+                continue
+            role = str(msg.get("role", "")).lower().strip()
+            content = msg.get("content")
+            if role == "tool" and isinstance(content, str):
+                if len(content) > max_tool_chars:
+                    return True
+            elif role == "user" and isinstance(content, list):
+                for blk in content:
+                    if not isinstance(blk, dict) or blk.get("type") != "tool_result":
+                        continue
+                    b_cont = blk.get("content")
+                    if isinstance(b_cont, str) and len(b_cont) > max_tool_chars:
+                        return True
+                    if isinstance(b_cont, list):
+                        for sub in b_cont:
+                            if (
+                                isinstance(sub, dict)
+                                and isinstance(sub.get("text"), str)
+                                and len(sub["text"]) > max_tool_chars
+                            ):
+                                return True
+    contents = body.get("contents")
+    if isinstance(contents, list):
+        for item in contents:
+            if not isinstance(item, dict):
+                continue
+            parts = item.get("parts")
+            if not isinstance(parts, list):
+                continue
+            for part in parts:
+                if not isinstance(part, dict):
+                    continue
+                fr = part.get("functionResponse")
+                if isinstance(fr, dict) and isinstance(fr.get("response"), dict):
+                    for rv in fr["response"].values():
+                        if isinstance(rv, str) and len(rv) > max_tool_chars:
+                            return True
+    return False
+
+
+def _looks_like_anthropic_payload(body: dict[str, Any], url: str = "") -> bool:
+    lower_url = url.lower()
+    if "anthropic" in lower_url or lower_url.rstrip("/").endswith("/v1/messages"):
+        return True
+    if "system" in body:
+        return True
+    msgs = body.get("messages")
+    if isinstance(msgs, list):
+        for msg in msgs:
+            if isinstance(msg, dict) and isinstance(msg.get("content"), list):
+                for blk in msg["content"]:
+                    if isinstance(blk, dict) and blk.get("type") in _ANTHROPIC_BLOCK_TYPES:
+                        return True
+    return False
+
+
 def _compact_request_body(
     body: Any,
     *,
     keep_recent_messages: int,
     max_tool_chars: int,
     insert_summary_marker: bool,
+    url: str = "",
 ) -> tuple[Any, int, int]:
     if not isinstance(body, dict):
         return (body, 0, 0)
 
+    raw_msgs = body.get("messages")
+    will_evict_msgs = False
+    if isinstance(raw_msgs, list):
+        seen_conv = False
+        conv_count = 0
+        for msg in raw_msgs:
+            if not isinstance(msg, dict):
+                continue
+            role = str(msg.get("role", "")).lower().strip()
+            if not seen_conv and role in {"system", "developer"}:
+                continue
+            seen_conv = True
+            conv_count += 1
+        will_evict_msgs = conv_count > keep_recent_messages
+
+    raw_contents_in = body.get("contents")
+    will_evict_contents = (
+        isinstance(raw_contents_in, list) and len(raw_contents_in) > keep_recent_messages
+    )
+    if (
+        not will_evict_msgs
+        and not will_evict_contents
+        and not _needs_tool_truncation(body, max_tool_chars)
+    ):
+        return (body, 0, 0)
+
     out = copy.deepcopy(body)
     evicted = 0
+    is_anthropic = _looks_like_anthropic_payload(out, url)
 
     raw_msgs = out.get("messages")
     if isinstance(raw_msgs, list):
@@ -143,6 +235,10 @@ def _compact_request_body(
                 marker = f"[rhinotape compacted {evicted} earlier messages]"
                 if "system" in out and isinstance(out["system"], str):
                     out["system"] = f"{out['system']}\n{marker}".strip()
+                elif "system" in out and isinstance(out["system"], list):
+                    out["system"] = [*out["system"], {"type": "text", "text": marker}]
+                elif is_anthropic:
+                    out["system"] = marker
                 elif sys_prefix or any(k in out for k in ("tools", "model")):
                     new_msgs.append({"role": "system", "content": marker})
             new_msgs.extend(kept_conv)
@@ -212,9 +308,15 @@ def compact_cassette_history(
             keep_recent_messages=keep_recent_messages,
             max_tool_chars=max_tool_chars,
             insert_summary_marker=insert_summary_marker,
+            url=req.url,
         )
         total_evicted += evicted
         total_truncated += trunc_tools
+
+        if compacted_body is raw_b and evicted == 0 and trunc_tools == 0:
+            chars_after += before_len
+            new_interactions.append(inter)
+            continue
 
         after_len = (
             len(json.dumps(compacted_body, ensure_ascii=False))
