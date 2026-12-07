@@ -332,3 +332,138 @@ def test_categorized_cli_root_help_includes_all_categories_and_every_subcommand(
     assert len(sub_actions) == 1
     for cmd_name in sub_actions[0].choices:
         assert f"  {cmd_name} " in help_text, f"Subcommand {cmd_name!r} missing from --help"
+
+
+def test_otel_import_tolerates_invalid_ints_extracts_parts_and_gc_resolves_short_stems(
+    tmp_path: Path,
+) -> None:
+    # 1. OTel import handles non-numeric strings/NaN/bool tokens, bad timestamps, and v1.29 parts
+    otel_payload = {
+        "resourceSpans": [
+            {
+                "scopeSpans": [
+                    {
+                        "spans": [
+                            {
+                                "name": "gen_ai.chat",
+                                "startTimeUnixNano": "not-a-ns",
+                                "endTimeUnixNano": True,
+                                "attributes": [
+                                    {"key": "gen_ai.system", "value": {"stringValue": "openai"}},
+                                    {
+                                        "key": "gen_ai.request.model",
+                                        "value": {"stringValue": "gpt-4o"},
+                                    },
+                                    {
+                                        "key": "gen_ai.usage.input_tokens",
+                                        "value": {"stringValue": "oops"},
+                                    },
+                                    {
+                                        "key": "gen_ai.usage.output_tokens",
+                                        "value": {"boolValue": True},
+                                    },
+                                    {
+                                        "key": "gen_ai.prompt.0.role",
+                                        "value": {"stringValue": "assistant"},
+                                    },
+                                    {
+                                        "key": "gen_ai.prompt.0.content",
+                                        "value": {"stringValue": ""},
+                                    },
+                                    {
+                                        "key": "gen_ai.prompt.0.tool_calls.0.id",
+                                        "value": {"stringValue": "call_prev"},
+                                    },
+                                    {
+                                        "key": "gen_ai.prompt.0.tool_calls.0.function.name",
+                                        "value": {"stringValue": "fetch_doc"},
+                                    },
+                                    {
+                                        "key": "gen_ai.prompt.0.tool_calls.0.function.arguments",
+                                        "value": {"stringValue": '{"id": 1}'},
+                                    },
+                                    {
+                                        "key": "gen_ai.prompt.1.role",
+                                        "value": {"stringValue": "tool"},
+                                    },
+                                    {
+                                        "key": "gen_ai.prompt.1.tool_call_id",
+                                        "value": {"stringValue": "call_prev"},
+                                    },
+                                    {
+                                        "key": "gen_ai.prompt.1.content",
+                                        "value": {"stringValue": "doc-body"},
+                                    },
+                                    {
+                                        "key": "gen_ai.output.messages",
+                                        "value": {
+                                            "stringValue": json.dumps(
+                                                [
+                                                    {
+                                                        "role": "assistant",
+                                                        "parts": [
+                                                            {
+                                                                "type": "text",
+                                                                "content": "Checking parts.",
+                                                            },
+                                                            {
+                                                                "type": "tool_call",
+                                                                "id": "call_part_1",
+                                                                "name": "lookup_order",
+                                                                "arguments": {"order_id": "A1"},
+                                                            },
+                                                        ],
+                                                    }
+                                                ]
+                                            )
+                                        },
+                                    },
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+    otel_path = tmp_path / "edge.otel.json"
+    otel_path.write_text(json.dumps(otel_payload), encoding="utf-8")
+    cas = import_from_otel(otel_path)
+    assert len(cas.interactions) == 1
+    inter = cas.interactions[0]
+    assert inter.llm.usage.input_tokens == 0
+    assert inter.llm.usage.output_tokens == 0
+    assert inter.latency_ms == 0.0
+    assert inter.llm.text == "Checking parts."
+    assert [tc.name for tc in inter.llm.tool_calls] == ["lookup_order"]
+    assert inter.llm.tool_calls[0].call_id == "call_part_1"
+    assert isinstance(inter.request.body, dict)
+    assert inter.request.body["messages"][0]["tool_calls"][0]["function"]["name"] == "fetch_doc"
+    assert inter.request.body["messages"][1]["tool_call_id"] == "call_prev"
+
+    # 2. GC resolves relative paths against tape_report.parent and short (<3 char) stems via markers
+    tapes_dir = tmp_path / "tapes"
+    reports_dir = tmp_path / "reports"
+    tests_dir = tmp_path / "gc_tests"
+    tapes_dir.mkdir()
+    reports_dir.mkdir()
+    tests_dir.mkdir()
+
+    short_stem = tapes_dir / "qa.tape.json"
+    rel_reported = tapes_dir / "report_rel.tape.json"
+    unreferenced_short = tapes_dir / "in.tape.json"
+    for p in (short_stem, rel_reported, unreferenced_short):
+        CassetteBuilder(p).add_openai_chat("hi", reply="ok").save()
+
+    (tests_dir / "test_short.py").write_text(
+        '@pytest.mark.tape("qa")\ndef test_qa(): pass\n# uses python keyword in here\n',
+        encoding="utf-8",
+    )
+    report_path = reports_dir / "tape-report.json"
+    report_path.write_text(
+        json.dumps({"tests": [{"nodeid": "test_x", "cassette": "../tapes/report_rel.tape.json"}]}),
+        encoding="utf-8",
+    )
+
+    gc_rep = collect_unused_cassettes(tapes_dir, tape_report=report_path, source_dirs=[tests_dir])
+    assert gc_rep.unused_cassettes == ("in.tape.json",)

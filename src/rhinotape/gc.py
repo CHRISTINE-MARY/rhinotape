@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -66,7 +67,16 @@ def _collect_report_paths(tape_report: Path) -> set[Path]:
             if isinstance(item, dict) and isinstance(item.get("cassette"), str):
                 cstr = item["cassette"].strip()
                 if cstr:
-                    used.add(Path(cstr).resolve())
+                    cand = Path(cstr)
+                    if cand.is_absolute():
+                        used.add(cand.resolve())
+                    else:
+                        rel_report = (tape_report.parent / cand).resolve()
+                        rel_cwd = cand.resolve()
+                        if rel_report.exists() or not rel_cwd.exists():
+                            used.add(rel_report)
+                        if rel_cwd.exists() or not rel_report.exists():
+                            used.add(rel_cwd)
     return used
 
 
@@ -124,7 +134,20 @@ def collect_unused_cassettes(
             is_used = True
         if not is_used and check_sources:
             stem = _strip_cassette_ext(resolved.name)
-            if resolved.name in source_corpus or (len(stem) >= 3 and stem in source_corpus):
+            if resolved.name in source_corpus or (
+                bool(stem)
+                and (
+                    (len(stem) >= 3 and stem in source_corpus)
+                    or (
+                        len(stem) < 3
+                        and re.search(
+                            rf"""(?:['"]{re.escape(stem)}['"]|[/\\]{re.escape(stem)}(?=[.'"/\\\s)]|$))""",
+                            source_corpus,
+                        )
+                        is not None
+                    )
+                )
+            ):
                 is_used = True
         if not is_used:
             unused.append(resolved)

@@ -126,3 +126,31 @@ def test_jsonl_incremental_append_and_new_episodes_preserve_prefix_bytes(tmp_pat
     bad_jsonl.write_text('{"schema_version":2,"interactions":[]}\n', encoding="utf-8")
     with pytest.raises(CorruptCassetteError, match="non-JSONL"):
         Cassette.append_jsonl_interactions(bad_jsonl, reloaded.interactions)
+
+
+def test_jsonl_append_supports_large_header_and_interaction_only_files(tmp_path: Path) -> None:
+    import json
+
+    sample = (
+        CassetteBuilder(tmp_path / "seed.tape.jsonl")
+        .add_openai_chat("hello", reply="world")
+        .build()
+        .interactions
+    )
+
+    # 1. Header metadata > 64 KiB should still be recognized as valid .tape.jsonl
+    large_hdr_path = tmp_path / "large_hdr.tape.jsonl"
+    Cassette(
+        path=large_hdr_path,
+        interactions=list(sample),
+        metadata={"blob": "x" * 70_000},
+    ).save()
+    appended = Cassette.append_jsonl_interactions(large_hdr_path, sample)
+    assert appended == 1
+    assert len(Cassette.load(large_hdr_path).interactions) == 2
+
+    # 2. Interaction-only JSONL files (without header line) should accept appends cleanly
+    bare_path = tmp_path / "bare.tape.jsonl"
+    bare_path.write_text(json.dumps(sample[0].to_dict()) + "\n", encoding="utf-8")
+    assert Cassette.append_jsonl_interactions(bare_path, sample) == 1
+    assert len(Cassette.load(bare_path).interactions) == 2

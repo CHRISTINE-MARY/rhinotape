@@ -214,3 +214,127 @@ def test_websocket_proxy_live_record_and_offline_replay(tmp_path: Path) -> None:
         finally:
             ws_sock2.close()
         assert rep_srv.stats()["served_requests"] == 1
+
+
+def test_websocket_proxy_coalesced_frame_scrubs_secrets_and_subprotocol(tmp_path: Path) -> None:
+    import pytest
+
+    from rhinotape.models import CorruptCassetteError
+    from rhinotape.scrubbing import REDACTED
+
+    seen_client_proto: list[str | None] = []
+
+    class _ImmediateUpstreamWSHandler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: object) -> None:
+            del format, args
+
+        def do_GET(self) -> None:
+            self.close_connection = True
+            seen_client_proto.append(self.headers.get("Sec-WebSocket-Protocol"))
+            accept = compute_ws_accept_key(self.headers.get("Sec-WebSocket-Key", ""))
+            self.send_response(101, "Switching Protocols")
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", accept)
+            if self.headers.get("Sec-WebSocket-Protocol"):
+                self.send_header("Sec-WebSocket-Protocol", "realtime-v1")
+            self.end_headers()
+            self.wfile.flush()
+
+            # Do NOT send a greeting first: wait directly for the client's coalesced frame.
+            frame = read_ws_wire_frame(self.rfile)
+            assert frame is not None
+            op, data = frame
+            assert op == 0x1
+            msg = json.loads(data.decode("utf-8"))
+            reply = json.dumps({"echo": msg["text"]}).encode("utf-8")
+            self.wfile.write(encode_ws_wire_frame(0x1, reply))
+            self.wfile.write(encode_ws_wire_frame(0x8, struct.pack("!H", 1000)))
+            self.wfile.flush()
+
+    up_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ImmediateUpstreamWSHandler)
+    up_port = up_srv.server_address[1]
+    up_thread = threading.Thread(
+        target=up_srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+    )
+    up_thread.start()
+
+    ws_tape_path = tmp_path / "coalesced.ws.tape.json"
+    demo_bearer = "demo-ws-token-alpha"
+    demo_api_key = "demo-ws-key-beta"
+    try:
+        with TapeReplayServer(
+            ws_tape_path,
+            mode=TapeMode.RECORD,
+            upstream_url=f"ws://127.0.0.1:{up_port}",
+        ) as rec_srv:
+            sock = socket.create_connection(("127.0.0.1", rec_srv.port), timeout=2.5)
+            try:
+                sec_key = base64.b64encode(os.urandom(16)).decode("ascii")
+                expected_accept = compute_ws_accept_key(sec_key)
+                upgrade_hdrs = (
+                    "GET /v1/realtime HTTP/1.1\r\n"
+                    f"Host: 127.0.0.1:{rec_srv.port}\r\n"
+                    "Upgrade: websocket\r\n"
+                    "Connection: Upgrade\r\n"
+                    f"Sec-WebSocket-Key: {sec_key}\r\n"
+                    "Sec-WebSocket-Version: 13\r\n"
+                    "Sec-WebSocket-Protocol: realtime-v1\r\n"
+                    f"Authorization: Bearer {demo_bearer}\r\n"
+                    f"X-Api-Key: {demo_api_key}\r\n\r\n"
+                ).encode()
+                first_msg = json.dumps({"text": "coalesced-hello"}).encode()
+                first_frame = encode_ws_wire_frame(0x1, first_msg, mask_key=b"\x11\x22\x33\x44")
+                # Coalesce HTTP Upgrade and initial WebSocket frame into one TCP send!
+                sock.sendall(upgrade_hdrs + first_frame)
+
+                rf = sock.makefile("rb")
+                try:
+                    status = rf.readline(4096).decode("latin-1")
+                    assert " 101 " in status
+                    resp_headers: dict[str, str] = {}
+                    while True:
+                        hl = rf.readline(4096).decode("latin-1")
+                        if not hl or hl in {"\r\n", "\n"}:
+                            break
+                        if ":" in hl:
+                            k, v = hl.split(":", 1)
+                            resp_headers[k.strip().lower()] = v.strip()
+                    assert resp_headers.get("sec-websocket-accept") == expected_accept
+                    assert resp_headers.get("sec-websocket-protocol") == "realtime-v1"
+
+                    r_op, r_bytes = read_ws_wire_frame(rf)  # type: ignore[misc]
+                    assert r_op == 0x1
+                    assert json.loads(r_bytes) == {"echo": "coalesced-hello"}
+                finally:
+                    rf.close()
+            finally:
+                sock.close()
+    finally:
+        up_srv.shutdown()
+        up_srv.server_close()
+
+    assert seen_client_proto == ["realtime-v1"]
+    saved_ws = WSCassette.load(ws_tape_path)
+    assert demo_bearer not in saved_ws.to_json()
+    assert demo_api_key not in saved_ws.to_json()
+    lower_hdrs = {k.lower(): v for k, v in saved_ws.headers.items()}
+    assert lower_hdrs.get("authorization") == REDACTED
+    assert lower_hdrs.get("x-api-key") == REDACTED
+
+    # Mid-fragmentation control frame must preserve prior fragments in read_ws_wire_frame
+    wire_stream = io.BytesIO(
+        bytes([0x01, 0x03])
+        + b"hel"
+        + encode_ws_wire_frame(0x9, b"hb")
+        + encode_ws_wire_frame(0x0, b"lo")
+    )
+    assert read_ws_wire_frame(wire_stream) == (0x9, b"hb")
+    assert read_ws_wire_frame(wire_stream) == (0x1, b"hello")
+
+    # Control frame larger than 125 bytes must raise CorruptCassetteError
+    oversized_ping = encode_ws_wire_frame(0x9, b"x" * 126)
+    with pytest.raises(CorruptCassetteError, match="<= 125"):
+        read_ws_wire_frame(io.BytesIO(oversized_ping))
