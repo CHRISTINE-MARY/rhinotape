@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-
+from unittest.mock import patch
 import httpx
 import pytest
+
 
 import rhinotape
 from rhinotape import (
@@ -17,11 +18,9 @@ from rhinotape import (
     render_unicode_markdown,
     render_unicode_text,
     tape,
+    unicode_audit,
 )
 from rhinotape.cli import main
-from unittest.mock import patch
-
-from rhinotape import unicode_audit
 
 
 def test_clean_multilingual_utf8_passes_without_false_positives(tmp_path: Path) -> None:
@@ -134,11 +133,6 @@ def test_reports_same_unicode_issue_in_multiple_cassettes(tmp_path: Path) -> Non
     assert rep.passed is False
     assert len(rep.issues) == 2
     assert {issue.rule_id for issue in rep.issues} == {"UNI001"}
-
-
-from unittest.mock import patch
-
-from rhinotape import unicode_audit
 
 
 def test_ascii_text_skips_regex_scanning() -> None:
