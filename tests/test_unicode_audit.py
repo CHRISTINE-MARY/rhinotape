@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from unittest.mock import patch
+
 import httpx
 import pytest
-
 
 import rhinotape
 from rhinotape import (
