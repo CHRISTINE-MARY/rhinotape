@@ -627,6 +627,89 @@ def _safe_parse_json_or_str(raw: Any) -> Any:
     return None
 
 
+def _safe_nonneg_int(raw: Any) -> int:
+    if raw is None or isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return max(0, raw)
+    if isinstance(raw, float):
+        return max(0, int(raw)) if math.isfinite(raw) else 0
+    if isinstance(raw, str):
+        stripped = raw.strip()
+        if not stripped:
+            return 0
+        try:
+            return max(0, int(stripped))
+        except ValueError:
+            return 0
+    return 0
+
+
+def _extract_otel_output_message(msg: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
+    text_parts: list[str] = []
+    extracted_tools: list[dict[str, Any]] = []
+    content = msg.get("content")
+    if isinstance(content, str) and content:
+        text_parts.append(content)
+    elif isinstance(content, list):
+        for block in content:
+            if isinstance(block, str) and block:
+                text_parts.append(block)
+            elif isinstance(block, dict):
+                btext = (
+                    block.get("text")
+                    if isinstance(block.get("text"), str)
+                    else block.get("content")
+                )
+                if isinstance(btext, str) and btext:
+                    text_parts.append(btext)
+
+    parts = msg.get("parts")
+    if isinstance(parts, list):
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            ptype = str(part.get("type") or "").lower()
+            if ptype == "tool_call" or (ptype != "text" and isinstance(part.get("name"), str)):
+                t_name = part.get("name")
+                if isinstance(t_name, str) and t_name:
+                    t_args = _safe_parse_json_or_str(part.get("arguments"))
+                    extracted_tools.append(
+                        {
+                            "name": t_name,
+                            "call_id": part.get("id") or part.get("call_id"),
+                            "arguments": t_args if isinstance(t_args, dict) else (t_args or {}),
+                        }
+                    )
+            elif ptype in {"", "text"}:
+                ptext = (
+                    part.get("content")
+                    if isinstance(part.get("content"), str)
+                    else part.get("text")
+                )
+                if isinstance(ptext, str) and ptext:
+                    text_parts.append(ptext)
+
+    raw_tcs = msg.get("tool_calls")
+    if isinstance(raw_tcs, list):
+        for tc in raw_tcs:
+            if not isinstance(tc, dict):
+                continue
+            raw_fn = tc.get("function")
+            fn = raw_fn if isinstance(raw_fn, dict) else tc
+            t_name = fn.get("name")
+            if isinstance(t_name, str) and t_name:
+                t_args = _safe_parse_json_or_str(fn.get("arguments"))
+                extracted_tools.append(
+                    {
+                        "name": t_name,
+                        "call_id": tc.get("id") or tc.get("call_id"),
+                        "arguments": t_args if isinstance(t_args, dict) else (t_args or {}),
+                    }
+                )
+    return "\n".join(text_parts), extracted_tools
+
+
 def _extract_indexed_messages(
     attrs: dict[str, Any],
     *,
@@ -654,6 +737,8 @@ def _extract_indexed_messages(
                 entry["role"] = str(val)
             elif field_tail in {"content", "text"}:
                 entry["content"] = val
+            elif field_tail == "tool_call_id" and val is not None:
+                entry["tool_call_id"] = str(val)
             elif field_tail.startswith("tool_calls."):
                 tc_rest = field_tail[len("tool_calls.") :]
                 tc_dot = tc_rest.find(".")
@@ -679,6 +764,8 @@ def _extract_indexed_messages(
             "role": str(item.get("role") or "user"),
             "content": item.get("content", ""),
         }
+        if "tool_call_id" in item:
+            msg["tool_call_id"] = item["tool_call_id"]
         if "_tool_calls" in item:
             msg["_tool_calls"] = [
                 item["_tool_calls"][k]
@@ -800,7 +887,7 @@ def import_from_otel(
         raw_status = attrs.get("http.response.status_code", attrs.get("http.status_code"))
         status_code = _coerce_status_code(raw_status, default=default_status)
 
-        in_tok = int(
+        in_tok = _safe_nonneg_int(
             attrs.get(
                 "gen_ai.usage.input_tokens",
                 attrs.get(
@@ -808,9 +895,8 @@ def import_from_otel(
                     attrs.get("llm.token_count.prompt", 0),
                 ),
             )
-            or 0
         )
-        out_tok = int(
+        out_tok = _safe_nonneg_int(
             attrs.get(
                 "gen_ai.usage.output_tokens",
                 attrs.get(
@@ -818,9 +904,8 @@ def import_from_otel(
                     attrs.get("llm.token_count.completion", 0),
                 ),
             )
-            or 0
         )
-        cached_tok = int(
+        cached_tok = _safe_nonneg_int(
             attrs.get(
                 "gen_ai.usage.cached_input_tokens",
                 attrs.get(
@@ -828,21 +913,18 @@ def import_from_otel(
                     attrs.get("llm.token_count.prompt_details.cache_read", 0),
                 ),
             )
-            or 0
         )
-        cache_create_tok = int(
+        cache_create_tok = _safe_nonneg_int(
             attrs.get(
                 "gen_ai.usage.cache_creation_tokens",
                 attrs.get("llm.token_count.prompt_details.cache_write", 0),
             )
-            or 0
         )
-        reason_tok = int(
+        reason_tok = _safe_nonneg_int(
             attrs.get(
                 "gen_ai.usage.reasoning_tokens",
                 attrs.get("llm.token_count.completion_details.reasoning", 0),
             )
-            or 0
         )
 
         tool_calls: list[dict[str, Any]] = []
@@ -877,9 +959,27 @@ def import_from_otel(
                 attrs, prefixes=("gen_ai.prompt.", "llm.input_messages.")
             )
             if indexed_in:
-                clean_msgs = [
-                    {"role": m["role"], "content": m.get("content", "")} for m in indexed_in
-                ]
+                clean_msgs: list[dict[str, Any]] = []
+                for m in indexed_in:
+                    msg_entry: dict[str, Any] = {
+                        "role": m["role"],
+                        "content": m.get("content", ""),
+                    }
+                    if m.get("tool_call_id"):
+                        msg_entry["tool_call_id"] = m["tool_call_id"]
+                    if m.get("_tool_calls"):
+                        msg_entry["tool_calls"] = [
+                            {
+                                "id": tc.get("call_id") or f"call_{i}",
+                                "type": "function",
+                                "function": {
+                                    "name": tc["name"],
+                                    "arguments": json.dumps(tc.get("arguments") or {}),
+                                },
+                            }
+                            for i, tc in enumerate(m["_tool_calls"])
+                        ]
+                    clean_msgs.append(msg_entry)
                 raw_req_body = {"model": model or "unknown", "messages": clean_msgs}
 
         raw_resp_body = _safe_parse_json_or_str(
@@ -892,10 +992,21 @@ def import_from_otel(
             )
             or ""
         )
-        if not text and "gen_ai.output.messages" in attrs:
+        seen_tc_keys = {(tc["name"], tc.get("call_id")) for tc in tool_calls}
+        if "gen_ai.output.messages" in attrs:
             parsed_out = _safe_parse_json_or_str(attrs["gen_ai.output.messages"])
-            if isinstance(parsed_out, list) and parsed_out and isinstance(parsed_out[0], dict):
-                text = str(parsed_out[0].get("content") or "")
+            if isinstance(parsed_out, list):
+                for out_item in parsed_out:
+                    if not isinstance(out_item, dict):
+                        continue
+                    out_txt, out_tcs = _extract_otel_output_message(out_item)
+                    if not text and out_txt:
+                        text = out_txt
+                    for tc in out_tcs:
+                        key = (tc["name"], tc.get("call_id"))
+                        if key not in seen_tc_keys or tc.get("call_id") is None:
+                            tool_calls.append(tc)
+                            seen_tc_keys.add(key)
         indexed_out = _extract_indexed_messages(
             attrs, prefixes=("gen_ai.completion.", "llm.output_messages.")
         )
@@ -915,8 +1026,8 @@ def import_from_otel(
 
         thinking = str(attrs.get("gen_ai.output.thinking", "") or "")
 
-        start_ns = int(sp.get("startTimeUnixNano", 0) or 0)
-        end_ns = int(sp.get("endTimeUnixNano", 0) or 0)
+        start_ns = _safe_nonneg_int(sp.get("startTimeUnixNano", 0))
+        end_ns = _safe_nonneg_int(sp.get("endTimeUnixNano", 0))
         latency_ms = max(0.0, (end_ns - start_ns) / 1_000_000.0) if end_ns > start_ns else 0.0
 
         eff_method, eff_url, eff_req_body, eff_req_enc, synth_resp_body, synth_resp_enc = (

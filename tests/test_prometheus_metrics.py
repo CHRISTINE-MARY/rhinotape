@@ -104,3 +104,63 @@ def test_export_metrics_from_sqlite_and_cli(
 
     assert cli_main(["metrics", str(db_path)]) == 0
     assert "rhinotape_llm_cost_usd_total" in capsys.readouterr().out
+
+
+def test_make_session_hook_distinguishes_live_and_replay_sources_and_escapes_cr(
+    tmp_path: Path,
+) -> None:
+    cas_path = tmp_path / "hook_sources.tape.json"
+    url = "https://api.openai.com/v1/chat/completions"
+
+    def _upstream(request: httpx.Request) -> httpx.Response:
+        del request
+        return httpx.Response(
+            200,
+            json={
+                "id": "cmpl_hook_1",
+                "model": "gpt-4o\rmini",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "hook-ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+            },
+        )
+
+    live_reg = MetricsRegistry()
+    with tape(
+        cas_path,
+        mode=TapeMode.RECORD,
+        on_interaction=live_reg.make_session_hook(),
+    ):
+        with httpx.Client(transport=httpx.MockTransport(_upstream)) as client:
+            resp = client.post(
+                url,
+                json={"model": "gpt-4o\rmini", "messages": [{"role": "user", "content": "hi"}]},
+            )
+            assert resp.status_code == 200
+
+    live_text = live_reg.render_openmetrics()
+    assert 'model="gpt-4o\\rmini"' in live_text
+    assert 'source="live"} 1' in live_text
+    assert 'source="replay"}' not in live_text
+
+    replay_reg = MetricsRegistry()
+    with tape(
+        cas_path,
+        mode=TapeMode.REPLAY,
+        on_interaction=replay_reg.make_session_hook(),
+    ):
+        with httpx.Client() as client:
+            rep = client.post(
+                url,
+                json={"model": "gpt-4o\rmini", "messages": [{"role": "user", "content": "hi"}]},
+            )
+            assert rep.status_code == 200
+
+    replay_text = replay_reg.render_openmetrics()
+    assert 'source="replay"} 1' in replay_text
+    assert 'source="live"}' not in replay_text

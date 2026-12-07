@@ -13,7 +13,9 @@ import math
 import os
 import struct
 import tempfile
+import threading
 import time
+import weakref
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from contextlib import asynccontextmanager
@@ -967,6 +969,12 @@ def _read_exact_stream(reader: Any, n: int) -> bytes | None:
     return bytes(buf)
 
 
+_WS_FRAG_LOCK = threading.Lock()
+_WS_FRAG_STATE: weakref.WeakKeyDictionary[Any, tuple[int, list[bytes], int]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
 def read_ws_wire_frame(
     reader: Any,
     *,
@@ -976,6 +984,13 @@ def read_ws_wire_frame(
     msg_opcode: int | None = None
     fragments: list[bytes] = []
     total_len = 0
+    try:
+        with _WS_FRAG_LOCK:
+            saved = _WS_FRAG_STATE.pop(reader, None)
+    except TypeError:
+        saved = None
+    if saved is not None:
+        msg_opcode, fragments, total_len = saved
 
     while True:
         hdr = _read_exact_stream(reader, 2)
@@ -997,6 +1012,10 @@ def read_ws_wire_frame(
                 return None
             length = struct.unpack("!Q", ext)[0]
 
+        if opcode >= 0x8 and (not fin or length > 125):
+            raise CorruptCassetteError(
+                "WebSocket control frames must be unfragmented and <= 125 bytes."
+            )
         if total_len + length > max_bytes:
             raise CorruptCassetteError(f"WebSocket frame exceeds max_bytes ({max_bytes}).")
 
@@ -1009,11 +1028,25 @@ def read_ws_wire_frame(
             return None
         payload = _xor_ws_mask(raw_payload, mask_key) if mask_key is not None else raw_payload
 
-        # Control frames (close=0x8, ping=0x9, pong=0xA) can arrive mid-fragmentation
+        # Control frames (close=0x8, ping=0x9, pong=0xA) can arrive mid-fragmentation;
+        # preserve accumulated fragments on `reader` so continuation resumes seamlessly.
         if opcode >= 0x8:
+            if msg_opcode is not None:
+                try:
+                    with _WS_FRAG_LOCK:
+                        _WS_FRAG_STATE[reader] = (msg_opcode, fragments, total_len)
+                except TypeError:
+                    pass
             return opcode, payload
 
-        if msg_opcode is None:
+        if opcode == 0x0:
+            if msg_opcode is None:
+                raise CorruptCassetteError("Unexpected WebSocket continuation frame.")
+        elif msg_opcode is not None:
+            raise CorruptCassetteError(
+                "Unexpected non-continuation frame during fragmented WebSocket message."
+            )
+        else:
             msg_opcode = opcode
         fragments.append(payload)
         total_len += len(payload)

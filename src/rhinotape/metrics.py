@@ -32,7 +32,7 @@ _SQLITE_SUFFIXES = frozenset({".db", ".sqlite", ".sqlite3"})
 
 
 def _escape_label(value: str) -> str:
-    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "\\r")
 
 
 def _format_labels(pairs: tuple[tuple[str, str], ...]) -> str:
@@ -110,8 +110,8 @@ class MetricsRegistry:
     def make_session_hook(self) -> Callable[[Interaction, bool], None]:
         """Return an `on_interaction` callback compatible with `tape(..., on_interaction=...)`."""
 
-        def _hook(inter: Interaction, is_replay: bool) -> None:
-            self.record_interaction(inter, is_replay=is_replay)
+        def _hook(inter: Interaction, was_recorded: bool) -> None:
+            self.record_interaction(inter, is_replay=not was_recorded)
 
         return _hook
 

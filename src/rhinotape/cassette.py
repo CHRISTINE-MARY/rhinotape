@@ -1017,10 +1017,35 @@ class Cassette:
                 return len(interactions)
 
             with cassette_path.open("rb") as check_fh:
-                first_line = check_fh.readline(65536)
+                first_line = b""
+                while True:
+                    candidate = check_fh.readline(MAX_CASSETTE_BYTES + 1)
+                    if len(candidate) > MAX_CASSETTE_BYTES:
+                        raise CorruptCassetteError(
+                            f"Cannot append JSONL: header in {cassette_path} exceeds limit."
+                        )
+                    if not candidate:
+                        break
+                    if candidate.strip():
+                        first_line = candidate
+                        break
                 check_fh.seek(-1, os.SEEK_END)
                 needs_nl = check_fh.read(1) != b"\n"
-            if b'"rhinotape_jsonl"' not in first_line:
+            try:
+                first_obj = json.loads(first_line.decode("utf-8")) if first_line else None
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise CorruptCassetteError(
+                    f"Cannot append JSONL interactions to non-JSONL file {cassette_path}."
+                ) from exc
+            is_valid_jsonl = isinstance(first_obj, dict) and (
+                "rhinotape_jsonl" in first_obj
+                or (
+                    isinstance(first_obj.get("request"), dict)
+                    and isinstance(first_obj.get("response"), dict)
+                    and "interactions" not in first_obj
+                )
+            )
+            if not is_valid_jsonl:
                 raise CorruptCassetteError(
                     f"Cannot append JSONL interactions to non-JSONL file {cassette_path}."
                 )

@@ -7,6 +7,7 @@ import contextlib
 import copy
 import hmac
 import http.server
+import io
 import json
 import math
 import os
@@ -19,7 +20,7 @@ import struct
 import threading
 import time
 from collections import defaultdict, deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit, urlunsplit
@@ -93,6 +94,65 @@ _HOP_BY_HOP_REQ_HEADERS = frozenset(
         "x-tape-admin-token",
     }
 )
+
+
+class _PrefixedBinaryReader:
+    """Expose pre-drained buffered bytes followed by an unbuffered socket stream."""
+
+    def __init__(self, prefix: bytes, raw: Any) -> None:
+        self._buf = prefix
+        self._pos = 0
+        self._raw = raw
+
+    def has_buffered(self) -> bool:
+        return self._pos < len(self._buf)
+
+    def read(self, n: int = -1) -> bytes:
+        if n == 0:
+            return b""
+        if self._pos < len(self._buf):
+            if n < 0:
+                chunk = self._buf[self._pos :]
+                self._buf = b""
+                self._pos = 0
+                return chunk
+            end = min(len(self._buf), self._pos + n)
+            chunk = self._buf[self._pos : end]
+            self._pos = end
+            if self._pos >= len(self._buf):
+                self._buf = b""
+                self._pos = 0
+            return chunk
+        data = self._raw.read(n)
+        return data if data is not None else b""
+
+
+def _open_ws_client_reader(rfile: Any, sock: Any) -> tuple[Any, Callable[[], bool], Any]:
+    """Drain excess bytes from `rfile` and switch client WS reads to unbuffered I/O."""
+    if not isinstance(rfile, io.BufferedReader) or not hasattr(sock, "makefile"):
+        return rfile, lambda: False, None
+    chunks: list[bytes] = []
+    orig_timeout = sock.gettimeout() if hasattr(sock, "gettimeout") else None
+    try:
+        sock.settimeout(0.0)
+        while True:
+            try:
+                chunk = rfile.read1(65536)
+            except (BlockingIOError, ssl.SSLWantReadError):
+                break
+            if not chunk:
+                break
+            chunks.append(chunk)
+    except OSError:
+        return rfile, lambda: False, None
+    finally:
+        with contextlib.suppress(OSError):
+            sock.settimeout(orig_timeout)
+    raw_client = sock.makefile("rb", buffering=0)
+    reader = _PrefixedBinaryReader(b"".join(chunks), raw_client)
+    return reader, reader.has_buffered, raw_client
+
+
 AUTO_PROVIDER_ROUTES: dict[str, str] = {
     "/openai": "https://api.openai.com",
     "/anthropic": "https://api.anthropic.com",
@@ -2921,6 +2981,8 @@ class TapeReplayServer:
 
                 up_sec_key = _b64.b64encode(up_key).decode("ascii")
                 raw_sock: socket.socket | None = None
+                up_rfile: Any = None
+                raw_client_rfile: Any = None
                 try:
                     raw_sock = socket.create_connection(
                         (up_host, up_port), timeout=server_ref.request_timeout
@@ -2940,7 +3002,9 @@ class TapeReplayServer:
                     ]
                     for hk, hv in self.headers.items():
                         low = hk.lower()
-                        if low in _HOP_BY_HOP_REQ_HEADERS or low.startswith("sec-websocket-"):
+                        if low in _HOP_BY_HOP_REQ_HEADERS or (
+                            low.startswith("sec-websocket-") and low != "sec-websocket-protocol"
+                        ):
                             continue
                         if "\r" not in hv and "\n" not in hv:
                             req_lines.append(f"{hk}: {hv}")
@@ -2958,34 +3022,50 @@ class TapeReplayServer:
                             close_conn=True,
                         )
                         return
+                    negotiated_ws_proto: str | None = None
                     while True:
                         hline = up_rfile.readline(8192)
                         if not hline or hline in {b"\r\n", b"\n"}:
                             break
+                        if b":" in hline:
+                            hname, hval = hline.split(b":", 1)
+                            if hname.strip().lower() == b"sec-websocket-protocol":
+                                cleaned = hval.decode("latin-1", errors="replace").strip()
+                                if cleaned and "\r" not in cleaned and "\n" not in cleaned:
+                                    negotiated_ws_proto = cleaned
 
                     accept = compute_ws_accept_key(sec_key)
                     self.send_response(101, "Switching Protocols")
                     self.send_header("Upgrade", "websocket")
                     self.send_header("Connection", "Upgrade")
                     self.send_header("Sec-WebSocket-Accept", accept)
+                    if negotiated_ws_proto is not None:
+                        self.send_header("Sec-WebSocket-Protocol", negotiated_ws_proto)
                     self.end_headers()
                     self.wfile.flush()
 
                     recorded_frames: list[WSFrame] = []
                     last_tick = time.perf_counter()
                     client_sock = self.connection
+                    client_rfile, client_has_buffered, raw_client_rfile = _open_ws_client_reader(
+                        self.rfile, client_sock
+                    )
 
                     while not server_ref._stop_event.is_set():
-                        tls_pending = isinstance(raw_sock, ssl.SSLSocket) and raw_sock.pending() > 0
-                        if tls_pending:
-                            readable: list[Any] = [raw_sock]
-                        else:
+                        readable: list[Any] = []
+                        if client_has_buffered() or (
+                            isinstance(client_sock, ssl.SSLSocket) and client_sock.pending() > 0
+                        ):
+                            readable.append(client_sock)
+                        if isinstance(raw_sock, ssl.SSLSocket) and raw_sock.pending() > 0:
+                            readable.append(raw_sock)
+                        if not readable:
                             readable, _, _ = select.select([client_sock, raw_sock], [], [], 0.05)
                         if not readable:
                             continue
                         if client_sock in readable:
                             c_frame = read_ws_wire_frame(
-                                self.rfile, max_bytes=server_ref.max_request_bytes
+                                client_rfile, max_bytes=server_ref.max_request_bytes
                             )
                             if c_frame is None:
                                 break
@@ -3051,7 +3131,10 @@ class TapeReplayServer:
                     new_ws_cas = WSCassette(
                         path=dest_ws_path,
                         url=up_ws_url,
-                        headers=dict(self.headers.items()),
+                        headers=scrub_headers(
+                            self.headers.items(),
+                            compiled=server_ref._compiled_sensitive_headers,
+                        ),
                         frames=recorded_frames,
                     )
                     with server_ref._lock:
@@ -3063,9 +3146,10 @@ class TapeReplayServer:
                 except (OSError, CorruptCassetteError):
                     pass
                 finally:
-                    if raw_sock is not None:
-                        with contextlib.suppress(OSError):
-                            raw_sock.close()
+                    for handle in (up_rfile, raw_client_rfile, raw_sock):
+                        if handle is not None:
+                            with contextlib.suppress(OSError):
+                                handle.close()
 
             def do_GET(self) -> None:
                 if (self.headers.get("Upgrade") or "").strip().lower() == "websocket":
