@@ -19,6 +19,9 @@ from rhinotape import (
     tape,
 )
 from rhinotape.cli import main
+from unittest.mock import patch
+
+from rhinotape import unicode_audit
 
 
 def test_clean_multilingual_utf8_passes_without_false_positives(tmp_path: Path) -> None:
@@ -116,3 +119,45 @@ def test_unicode_audit_cli_and_all_exports(
         "render_unicode_text",
     ):
         assert sym in rhinotape.__all__
+
+
+def test_reports_same_unicode_issue_in_multiple_cassettes(tmp_path: Path) -> None:
+    for name in ("a", "b"):
+        cas = tmp_path / f"{name}.tape.json"
+        CassetteBuilder().add_openai_chat(
+            "Check access control",
+            reply="Approve \u202eadmin role",
+        ).save(cas)
+
+    rep = audit_unicode_integrity(tmp_path)
+
+    assert rep.passed is False
+    assert len(rep.issues) == 2
+    assert {issue.rule_id for issue in rep.issues} == {"UNI001"}
+
+
+from unittest.mock import patch
+
+from rhinotape import unicode_audit
+
+
+def test_ascii_text_skips_regex_scanning() -> None:
+    with (
+        patch.object(unicode_audit, "_BIDI_RE") as bidi,
+        patch.object(unicode_audit, "_TOKEN_RE") as token,
+        patch.object(unicode_audit, "_REPLACE_SURR_RE") as replace,
+        patch.object(unicode_audit, "_MOJIBAKE_RE") as mojibake,
+    ):
+        unicode_audit._scan_text_fragment(
+            0,
+            "llm.text",
+            "Hello, this is plain ASCII text.",
+            check_mojibake=True,
+            seen=set(),
+            issues=[],
+        )
+
+        bidi.search.assert_not_called()
+        token.finditer.assert_not_called()
+        replace.search.assert_not_called()
+        mojibake.search.assert_not_called()

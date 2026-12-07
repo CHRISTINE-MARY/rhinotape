@@ -88,7 +88,7 @@ def _scan_text_fragment(
     seen: set[tuple[str, int, str]],
     issues: list[UnicodeAuditIssue],
 ) -> None:
-    if not text:
+    if not text or text.isascii():
         return
 
     bidi_m = _BIDI_RE.search(text)
@@ -181,9 +181,9 @@ def audit_unicode_integrity(
     target_label, cassettes = _resolve_cassettes(target, encryption_key=encryption_key)
     turns_checked = 0
     issues: list[UnicodeAuditIssue] = []
-    seen: set[tuple[str, int, str]] = set()
 
     for cas in cassettes:
+        seen: set[tuple[str, int, str]] = set()
         for turn_idx, inter in enumerate(cas.interactions):
             turns_checked += 1
             for req_str in _iter_strings(inter.request.body):
