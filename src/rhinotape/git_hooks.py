@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -91,7 +92,8 @@ def validate_staged_cassettes(
                 )
             )
 
-        raw_head = p.read_bytes()[:4096]
+        with p.open("rb") as fh:
+            raw_head = fh.read(4096)
         is_enc = is_encrypted_cassette_path(p.name) or is_encrypted_envelope(raw_head)
         if is_enc and encryption_key is None:
             continue
@@ -159,13 +161,18 @@ def render_pre_commit_config_yaml() -> str:
         "        name: rhinotape pre-commit cassette gate\n"
         "        entry: rhinotape pre-commit\n"
         "        language: system\n"
-        "        files: \\.tape\\.json(\\.gz|\\.enc)?$\n"
+        "        files: \\.tape\\.json(\\.gz)?(\\.enc)?$\n"
     )
 
 
 def render_gitattributes_snippet() -> str:
     """Return a `.gitattributes` snippet wiring `rhinotape textconv` diffs."""
-    return "*.tape.json diff=rhinotape\n*.tape.json.gz diff=rhinotape\n*.tape.json.enc binary\n"
+    return (
+        "*.tape.json diff=rhinotape\n"
+        "*.tape.json.gz diff=rhinotape\n"
+        "*.tape.json.enc binary\n"
+        "*.tape.json.gz.enc binary\n"
+    )
 
 
 def install_git_pre_commit_hook(
@@ -173,15 +180,25 @@ def install_git_pre_commit_hook(
     *,
     force: bool = False,
 ) -> Path:
-    """Install an executable `.git/hooks/pre-commit` script invoking `rhinotape pre-commit`."""
+    """Install `rhinotape pre-commit` in Git's configured hooks directory."""
     root = Path(repo_root)
     git_dir = root / ".git"
     if not git_dir.exists():
         raise TapeNotFoundError(f"Git repository directory not found under {root}")
 
-    hooks_dir = git_dir / "hooks"
-    hooks_dir.mkdir(parents=True, exist_ok=True)
-    hook_path = hooks_dir / "pre-commit"
+    # Let Git resolve gitdir/commondir pointers and core.hooksPath consistently.
+    try:
+        hook_name = os.fsdecode(
+            subprocess.check_output(
+                ["git", "rev-parse", "--git-path", "hooks/pre-commit"],
+                cwd=root,
+                stderr=subprocess.PIPE,
+            )
+        ).removesuffix("\n")
+    except subprocess.CalledProcessError as exc:
+        raise TapeNotFoundError(f"Invalid Git repository under {root}") from exc
+    hook_path = root / hook_name
+    hook_path.parent.mkdir(parents=True, exist_ok=True)
 
     if hook_path.exists() and not force:
         existing = hook_path.read_text(encoding="utf-8", errors="replace")
@@ -195,12 +212,15 @@ def install_git_pre_commit_hook(
         "#!/usr/bin/env bash\n"
         f"{_MANAGED_MARKER}\n"
         "set -euo pipefail\n"
-        "mapfile -t staged < <(git diff --cached --name-only --diff-filter=ACM "
-        "-- '*.tape.json' '*.tape.json.gz' '*.tape.json.enc')\n"
+        "staged=()\n"
+        "while IFS= read -r -d '' file; do\n"
+        '  staged+=("$file")\n'
+        "done < <(git diff --cached --name-only -z --diff-filter=ACM "
+        "-- '*.tape.json' '*.tape.json.gz' '*.tape.json.enc' '*.tape.json.gz.enc')\n"
         'if [ "${#staged[@]}" -eq 0 ]; then\n'
         "  exit 0\n"
         "fi\n"
-        'exec rhinotape pre-commit "${staged[@]}"\n'
+        'exec rhinotape pre-commit -- "${staged[@]}"\n'
     )
     hook_path.write_text(script, encoding="utf-8")
     os.chmod(hook_path, 0o755)
