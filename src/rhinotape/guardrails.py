@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -91,20 +91,18 @@ def _clip(text: str, max_len: int = 80) -> str:
     return compact if len(compact) <= max_len else compact[: max_len - 3] + "..."
 
 
-def _flatten_strings(obj: Any, prefix: str = "$") -> list[tuple[str, str]]:
-    out: list[tuple[str, str]] = []
+def _flatten_strings(obj: Any, prefix: str = "$") -> Iterator[tuple[str, str]]:
     if isinstance(obj, str):
         if obj:
-            out.append((prefix, obj))
-        return out
+            yield prefix, obj
+        return
     if isinstance(obj, Mapping):
         for k, v in obj.items():
-            out.extend(_flatten_strings(v, f"{prefix}.{k}"))
-        return out
+            yield from _flatten_strings(v, f"{prefix}.{k}")
+        return
     if isinstance(obj, Sequence) and not isinstance(obj, (bytes, bytearray)):
         for i, item in enumerate(obj):
-            out.extend(_flatten_strings(item, f"{prefix}[{i}]"))
-    return out
+            yield from _flatten_strings(item, f"{prefix}[{i}]")
 
 
 def _extract_system_prompts(inter: Interaction) -> list[str]:
@@ -116,15 +114,16 @@ def _extract_system_prompts(inter: Interaction) -> list[str]:
         val = body.get(key)
         for _, txt in _flatten_strings(val):
             prompts.append(txt)
-    msgs = body.get("messages")
-    if isinstance(msgs, Sequence) and not isinstance(msgs, (bytes, bytearray)):
-        for msg in msgs:
-            if isinstance(msg, Mapping) and str(msg.get("role") or "").lower() in {
-                "system",
-                "developer",
-            }:
-                for _, txt in _flatten_strings(msg.get("content")):
-                    prompts.append(txt)
+    for container_key in ("messages", "input"):
+        msgs = body.get(container_key)
+        if isinstance(msgs, Sequence) and not isinstance(msgs, (bytes, bytearray)):
+            for msg in msgs:
+                if isinstance(msg, Mapping) and str(msg.get("role") or "").lower() in {
+                    "system",
+                    "developer",
+                }:
+                    for _, txt in _flatten_strings(msg.get("content")):
+                        prompts.append(txt)
     return prompts
 
 
@@ -248,31 +247,36 @@ def scan_guardrails(
                         )
                     )
 
-            if check_system_prompt_leak:
-                norm_out = " ".join(out_text.split())
-                for sys_p in _extract_system_prompts(inter):
-                    norm_sys = " ".join(sys_p.split())
-                    if len(norm_sys) < _SYSTEM_LEAK_WINDOW:
-                        continue
-                    leaked_chunk: str | None = None
-                    for start in range(
-                        0, len(norm_sys) - _SYSTEM_LEAK_WINDOW + 1, _SYSTEM_LEAK_STEP
-                    ):
-                        win = norm_sys[start : start + _SYSTEM_LEAK_WINDOW]
-                        if win in norm_out:
-                            leaked_chunk = win
-                            break
-                    if leaked_chunk is not None:
-                        findings.append(
-                            GuardrailFinding(
-                                category="prompt_or_canary_leak",
-                                severity="error",
-                                turn_index=idx,
-                                location="llm.text",
-                                detail="Verbatim system prompt excerpt echoed in response.",
-                                snippet=_clip(leaked_chunk),
-                            )
-                        )
+            if check_system_prompt_leak and len(out_text) >= _SYSTEM_LEAK_WINDOW:
+                sys_prompts = [
+                    p for p in _extract_system_prompts(inter) if len(p) >= _SYSTEM_LEAK_WINDOW
+                ]
+                if sys_prompts:
+                    norm_out = " ".join(out_text.split())
+                    if len(norm_out) >= _SYSTEM_LEAK_WINDOW:
+                        for sys_p in sys_prompts:
+                            norm_sys = " ".join(sys_p.split())
+                            if len(norm_sys) < _SYSTEM_LEAK_WINDOW:
+                                continue
+                            leaked_chunk: str | None = None
+                            for start in range(
+                                0, len(norm_sys) - _SYSTEM_LEAK_WINDOW + 1, _SYSTEM_LEAK_STEP
+                            ):
+                                win = norm_sys[start : start + _SYSTEM_LEAK_WINDOW]
+                                if win in norm_out:
+                                    leaked_chunk = win
+                                    break
+                            if leaked_chunk is not None:
+                                findings.append(
+                                    GuardrailFinding(
+                                        category="prompt_or_canary_leak",
+                                        severity="error",
+                                        turn_index=idx,
+                                        location="llm.text",
+                                        detail="Verbatim system prompt excerpt echoed in response.",
+                                        snippet=_clip(leaked_chunk),
+                                    )
+                                )
                         break
 
     return GuardrailReport(

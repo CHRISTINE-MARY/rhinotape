@@ -111,3 +111,18 @@ def test_coverage_cli_json_and_strict_gates(
     assert rc_orphan == 1
     _ = capsys.readouterr()
     assert "analyze_suite_coverage" in rhinotape.__all__
+
+
+def test_coverage_strips_uppercase_multi_part_cassette_extensions(tmp_path: Path) -> None:
+    cas_dir = tmp_path / "upper_cassettes"
+    cas_dir.mkdir()
+    tests_dir = tmp_path / "upper_tests"
+    tests_dir.mkdir()
+
+    upper_cas = cas_dir / "FLOW_UP.TAPE.JSON.GZ"
+    CassetteBuilder(upper_cas).add_openai_chat("hi", reply="ok").build().save()
+    (tests_dir / "test_upper.py").write_text('@pytest.mark.tape("FLOW_UP")\n', encoding="utf-8")
+
+    rep = analyze_suite_coverage(cas_dir, tests_dir=tests_dir)
+    assert rep.total_cassettes == 1
+    assert rep.orphan_cassettes == ()

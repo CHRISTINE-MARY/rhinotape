@@ -80,3 +80,22 @@ def test_doctor_cli_json_and_warn_only(tmp_path: Path, capsys: pytest.CaptureFix
     assert rc_warn == 0
     assert "## Production Readiness Doctor" in capsys.readouterr().out
     assert "run_doctor" in rhinotape.__all__
+
+
+def test_doctor_secrets_prescription_uses_valid_redact_pii_flag(tmp_path: Path) -> None:
+    from rhinotape.cli import build_parser
+
+    cas_path = tmp_path / "rx.tape.json"
+    CassetteBuilder(cas_path).add_openai_chat(
+        "Email admin@corp.example for details",
+        reply="Sent.",
+    ).build().save()
+    rep = run_doctor(cas_path)
+    sec_check = next(c for c in rep.checks if c.pillar == "secrets_and_pii")
+    assert sec_check.status == "fail"
+    assert "--pii all" in sec_check.prescription
+    assert "--redact-pii" not in sec_check.prescription
+
+    parsed = build_parser().parse_args(["redact", str(cas_path), "--pii", "all"])
+    assert parsed.command == "redact"
+    assert parsed.pii == "all"
