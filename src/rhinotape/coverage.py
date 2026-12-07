@@ -13,6 +13,10 @@ from rhinotape.cassette import CASSETTE_EXTENSIONS, Cassette, iter_cassette_file
 from rhinotape.mcp import extract_mcp_tool_calls
 from rhinotape.models import TapeNotFoundError
 
+_SORTED_CASSETTE_EXTENSIONS: tuple[str, ...] = tuple(
+    sorted((ext.lower() for ext in CASSETTE_EXTENSIONS), key=len, reverse=True)
+)
+
 __all__ = [
     "CassetteCoverageEntry",
     "SuiteCoverageReport",
@@ -89,8 +93,9 @@ class SuiteCoverageReport:
 
 
 def _strip_cassette_suffix(filename: str) -> str:
-    for ext in sorted(CASSETTE_EXTENSIONS, key=len, reverse=True):
-        if filename.endswith(ext):
+    lower = filename.lower()
+    for ext in _SORTED_CASSETTE_EXTENSIONS:
+        if lower.endswith(ext):
             return filename[: -len(ext)]
     return Path(filename).stem
 

@@ -5,7 +5,8 @@ from __future__ import annotations
 import html
 import json
 import math
-from collections.abc import Sequence
+import sys
+from collections.abc import Iterable, Sequence
 from io import StringIO
 from typing import Any
 
@@ -13,6 +14,9 @@ from rhinotape.cassette import Cassette
 from rhinotape.models import Interaction
 
 _MAX_SEARCH_CHARS = 2000
+# Python <3.13 uses pure-Python _make_iterencode for indent!=None; >=3.13 uses C _json.
+_USE_ITERENCODE_PREFIX: bool = sys.hexversion < 0x030D0000
+_PLAIN_JSON_SCALARS = frozenset((str, int, float, bool, type(None)))
 
 _BASE_CSS = """
 :root { color-scheme: light dark; --bg: #0f172a; --card: #1e293b; --fg: #e2e8f0;
@@ -126,23 +130,30 @@ def _join_chunks_bounded(chunks: tuple[str, ...], max_chars: int) -> str:
 
 
 def _is_plain_json(value: Any, active: set[int]) -> bool:
-    # Programmatic cassettes can contain subclasses handled differently by the C encoder.
+    """Return True if Python iterencode(indent=2) matches C json.dumps(indent=2)."""
     kind = type(value)
+    if kind in _PLAIN_JSON_SCALARS:
+        return True
     if kind is dict:
-        if not all(type(key) is str for key in value):
-            return False
-        children = value.values()
-    elif kind in (list, tuple):
+        for key in value:
+            if type(key) is not str:
+                return False
+        children: Iterable[Any] = value.values()
+    elif kind is list or kind is tuple:
         children = value
     else:
-        return kind in (str, int, float, bool, type(None))
+        return False
     identity = id(value)
     if identity in active:
         return False
     active.add(identity)
-    plain = all(_is_plain_json(child, active) for child in children)
-    active.remove(identity)
-    return plain
+    try:
+        for child in children:
+            if type(child) not in _PLAIN_JSON_SCALARS and not _is_plain_json(child, active):
+                return False
+        return True
+    finally:
+        active.remove(identity)
 
 
 def _fmt_json_prefix(body: Any, max_chars: int) -> str:
@@ -166,7 +177,7 @@ def _fmt_body(body: Any, max_chars: int) -> str:
         return ""
     if isinstance(body, (dict, list)):
         try:
-            if _is_plain_json(body, set()):
+            if _USE_ITERENCODE_PREFIX or _is_plain_json(body, set()):
                 return _fmt_json_prefix(body, max_chars)
         except RecursionError:
             # The accelerated encoder can handle deeper nesting on some Python versions.

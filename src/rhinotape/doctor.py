@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -146,7 +146,17 @@ def run_doctor(
             if not files:
                 raise TapeNotFoundError(f"No cassette files found under {path}")
             cassettes = [Cassette.load(fp, encryption_key=encryption_key) for fp in files]
+    return _evaluate_doctor(label, cassettes, min_score=min_score)
 
+
+def _evaluate_doctor(
+    label: str,
+    cassettes: Sequence[Cassette],
+    *,
+    min_score: float = 80.0,
+    guardrail_findings_total: int | None = None,
+) -> DoctorReport:
+    """Evaluate 8 weighted readiness pillars on pre-loaded cassette objects."""
     all_inters = [inter for cas in cassettes for inter in cas.interactions]
     total_calls = len(all_inters)
 
@@ -169,10 +179,14 @@ def run_doctor(
         score=sec_score,
         status="pass" if sec_hits == 0 else "fail",
         findings=sec_hits,
-        prescription=("OK" if sec_hits == 0 else f"Run rhinotape redact {label} --redact-pii all."),
+        prescription=("OK" if sec_hits == 0 else f"Run rhinotape redact {label} --pii all."),
     )
 
-    guard_hits = sum(len(scan_guardrails(cas).findings) for cas in cassettes)
+    guard_hits = (
+        guardrail_findings_total
+        if guardrail_findings_total is not None
+        else sum(len(scan_guardrails(cas).findings) for cas in cassettes)
+    )
     guard_score = max(0.0, 100.0 - 40.0 * guard_hits)
     check_guardrails = DoctorCheckResult(
         pillar="output_guardrails",

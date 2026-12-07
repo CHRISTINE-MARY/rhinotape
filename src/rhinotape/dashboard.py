@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from rhinotape.cassette import Cassette, iter_cassette_files
-from rhinotape.doctor import run_doctor
+from rhinotape.doctor import _evaluate_doctor
 from rhinotape.guardrails import scan_guardrails
 from rhinotape.models import Interaction, TapeNotFoundError
 from rhinotape.pricing import estimate_cost_usd
@@ -88,6 +88,7 @@ def _interaction_cost_usd(inter: Interaction) -> float:
             inter.llm.usage.input_tokens,
             inter.llm.usage.output_tokens,
             cached_input_tokens=inter.llm.usage.cached_input_tokens,
+            cache_creation_tokens=inter.llm.usage.cache_creation_tokens,
         )
         if math.isfinite(est) and est > 0.0:
             return est
@@ -111,7 +112,7 @@ def build_suite_dashboard_summary(
     if not files:
         raise TapeNotFoundError(f"No cassette files found under {path}")
 
-    doc = run_doctor(path, encryption_key=encryption_key)
+    cassettes = [Cassette.load(fpath, encryption_key=encryption_key) for fpath in files]
 
     cost_by_model: dict[str, float] = defaultdict(float)
     calls_by_model: Counter[str] = Counter()
@@ -120,9 +121,9 @@ def build_suite_dashboard_summary(
     total_calls = 0
     total_errors = 0
     total_cost = 0.0
+    total_guard_hits = 0
 
-    for fpath in files:
-        cas = Cassette.load(fpath, encryption_key=encryption_key)
+    for fpath, cas in zip(files, cassettes, strict=True):
         c_calls = len(cas.interactions)
         c_errors = 0
         c_lats: list[float] = []
@@ -146,6 +147,7 @@ def build_suite_dashboard_summary(
 
         c_p95 = percentile(c_lats, 95.0) if c_lats else 0.0
         findings = len(scan_guardrails(cas).findings)
+        total_guard_hits += findings
         if c_errors > 0 or findings > 0:
             status = "critical"
         elif c_p95 > 5000.0:
@@ -164,6 +166,12 @@ def build_suite_dashboard_summary(
                 status=status,
             )
         )
+
+    doc = _evaluate_doctor(
+        str(path),
+        cassettes,
+        guardrail_findings_total=total_guard_hits,
+    )
 
     suite_p95 = percentile(all_latencies, 95.0) if all_latencies else 0.0
     sorted_models = sorted(

@@ -126,3 +126,55 @@ def test_dashboard_exports_in_all() -> None:
         "render_suite_dashboard_html",
     ):
         assert sym in rhinotape.__all__
+
+
+def test_dashboard_single_pass_load_and_cache_creation_cost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import rhinotape.dashboard as dash_mod
+    from rhinotape.cassette import Cassette
+
+    suite = tmp_path / "single_pass"
+    suite.mkdir()
+    b = CassetteBuilder(suite / "cache_write.tape.json")
+    b.add_anthropic_message(
+        "Prompt cache write",
+        reply="Cached",
+        model="claude-sonnet-4",
+        input_tokens=100,
+        output_tokens=20,
+    )
+    cas = b.build()
+    cas.interactions[0] = replace(
+        cas.interactions[0],
+        llm=replace(
+            cas.interactions[0].llm,
+            usage=replace(cas.interactions[0].llm.usage, cache_creation_tokens=10_000),
+        ),
+    )
+    cas.save()
+
+    load_calls = 0
+    guardrail_calls = 0
+    orig_load = Cassette.load
+    orig_scan = dash_mod.scan_guardrails
+
+    def _counting_load(*args: object, **kwargs: object) -> Cassette:
+        nonlocal load_calls
+        load_calls += 1
+        return orig_load(*args, **kwargs)  # type: ignore[arg-type]
+
+    def _counting_scan(target: object, **kwargs: object) -> object:
+        nonlocal guardrail_calls
+        guardrail_calls += 1
+        return orig_scan(target, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(dash_mod.Cassette, "load", _counting_load)
+    monkeypatch.setattr(dash_mod, "scan_guardrails", _counting_scan)
+
+    summary = build_suite_dashboard_summary(suite)
+    assert load_calls == 1
+    assert guardrail_calls == 1
+
+    base_only = (100 * 3.0 + 20 * 15.0) / 1_000_000.0
+    assert summary.total_cost_usd > base_only
